@@ -51,6 +51,7 @@ model Agency {
   btkZone          String?        @map("btk_zone")
   website          String?
   authorizedPerson String?        @map("authorized_person")
+  sector           String?
   status           AgencyStatus   @default(PASSIVE)
   isUnsubscribed   Boolean        @default(false) @map("is_unsubscribed")
   unsubscribeToken String?        @unique @default(uuid()) @map("unsubscribe_token")

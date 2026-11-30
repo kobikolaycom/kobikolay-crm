@@ -97,12 +97,14 @@ export function businessExportValues(formType: BusinessFormType, agency: {
   authorizedPerson: string | null;
   website: string | null;
   btkZone: string | null;
+  sector: string | null;
   contacts: ExportContact[];
 }): BusinessFormValues {
   const joined = (key: keyof ExportContact) => agency.contacts.map(contact => contact[key] ?? "").join("\n");
   return {
     companyName: agency.companyName, documentNo: agency.documentNo,
     authorizedPerson: agency.authorizedPerson || "", website: agency.website || "", btkZone: agency.btkZone || "",
+    sector: agency.sector || "",
     phone: joined("phone"), email: joined("email"),
     address: formType === "SHORT"
       ? agency.contacts.map(c => [c.address, c.district, c.province].filter(Boolean).join(", ")).join("\n")

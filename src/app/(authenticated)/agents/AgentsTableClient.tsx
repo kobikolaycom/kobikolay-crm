@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, type SetStateAction } from "react";
 import { MailingComposer } from "@/components/mailings/MailingComposer";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
@@ -47,12 +47,14 @@ import { deleteAgencyAction, createAgencyAction, resetBatchImportedAgenciesActio
 import { useRouter, useSearchParams, usePathname } from "next/navigation";
 import { useDebouncedCallback } from "use-debounce";
 import { businessForms, fieldHeader, formValues, missingRequiredFields, type BusinessFormType, type BusinessFormValues } from "@/lib/business-forms";
+import { foldTurkish } from "@/lib/report-params";
 
 interface AgentsTableClientProps {
   agencies: any[];
   categories: { id: string; name: string; formType: BusinessFormType }[];
   users: any[];
   btkZones: string[];
+  sectors: string[];
   provinces: string[];
   districts: string[];
   mailInteractions: string[];
@@ -70,6 +72,7 @@ interface AgentsTableClientProps {
   initialBtkZone?: string;
   initialProvince?: string;
   initialDistrict?: string;
+  initialSector?: string;
   initialSortBy?: string;
   initialSortOrder?: string;
   initialCategoryId: string;
@@ -135,7 +138,7 @@ function callStatusBadge(status: string) {
   return <Badge variant="outline" className={`text-[10px] font-semibold ${v.cls}`}>{v.label}</Badge>;
 }
 
-export function AgentsTableClient({ agencies, categories, users, btkZones, provinces, districts, mailInteractions, canResetTestData, callStatuses = ["none", ...Object.keys(callStatusStyles)], total, currentPage, pageSize, initialCampaignFilter = "all", initialDateFrom = "", initialDateTo = "", initialMailInteraction = "all", initialRepresentativeId = "", initialCallStatusFilter = "all", initialBtkZone = "all", initialProvince = "all", initialDistrict = "all", initialSortBy = "", initialSortOrder = "", initialCategoryId }: AgentsTableClientProps) {
+export function AgentsTableClient({ agencies, categories, users, btkZones, sectors, provinces, districts, mailInteractions, canResetTestData, callStatuses = ["none", ...Object.keys(callStatusStyles)], total, currentPage, pageSize, initialCampaignFilter = "all", initialDateFrom = "", initialDateTo = "", initialMailInteraction = "all", initialRepresentativeId = "", initialCallStatusFilter = "all", initialBtkZone = "all", initialProvince = "all", initialDistrict = "all", initialSector = "", initialSortBy = "", initialSortOrder = "", initialCategoryId }: AgentsTableClientProps) {
   const { data: session } = useSession();
   const user = session?.user;
   const canExport = user && user.isActive !== false && (
@@ -145,8 +148,25 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
   const pathname = usePathname();
   const searchParams = useSearchParams();
 
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  // A change of filters must not carry mailing recipients from the old result
+  // set. Pagination and sorting within the same result set keep selection.
+  const scopeParams = new URLSearchParams(searchParams.toString());
+  for (const key of ["page", "sortBy", "sortOrder", "mailing"]) scopeParams.delete(key);
+  scopeParams.sort();
+  const selectionScope = scopeParams.toString();
+  const [selection, setSelection] = useState({ scope: selectionScope, ids: [] as string[] });
+  const selectedIds = selection.scope === selectionScope ? selection.ids : [];
+  const setSelectedIds = (next: SetStateAction<string[]>) => setSelection(previous => ({
+    scope: selectionScope,
+    ids: typeof next === "function" ? next(previous.scope === selectionScope ? previous.ids : []) : next,
+  }));
   const [isModalOpen, setIsModalOpen] = useState(false);
+  useEffect(() => {
+    if (selection.scope !== selectionScope) {
+      setSelection({ scope: selectionScope, ids: [] });
+      setIsModalOpen(false);
+    }
+  }, [selection.scope, selectionScope]);
   const [searchTerm, setSearchTerm] = useState(searchParams.get("search") || "");
   const applySearch = useDebouncedCallback((value: string) => {
     const current = new URL(window.location.href);
@@ -206,6 +226,8 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
   const [isCreating, setIsCreating] = useState(false);
   const [newValues, setNewValues] = useState<BusinessFormValues>({});
   const newCategory = categories.find(category => category.id === initialCategoryId);
+  const shortForm = newCategory?.formType === "SHORT";
+  const selectedSector = sectors.find(sector => foldTurkish(sector) === foldTurkish(initialSector)) || initialSector;
   const canCreate = !!newCategory && !missingRequiredFields(newCategory.formType, newValues).length;
 
   // Edit Agency State
@@ -226,6 +248,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
       authorizedPerson: agency.authorizedPerson || "",
       website: agency.website || "",
       btkZone: agency.btkZone || "",
+      sector: agency.sector || "",
       phone: contact?.phone || "",
       email: contact?.email || "",
       address: contact?.address || "",
@@ -269,13 +292,12 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
     );
   };
 
+  const selectableIds = agencies.filter(a => !a.isUnsubscribed).map(a => a.id as string);
+  const allPageSelected = selectableIds.length > 0 && selectableIds.every(id => selectedIds.includes(id));
   const toggleAll = () => {
-    const selectableAgencies = agencies.filter(a => !a.isUnsubscribed);
-    if (selectedIds.length === selectableAgencies.length) {
-      setSelectedIds([]);
-    } else {
-      setSelectedIds(selectableAgencies.map((a) => a.id));
-    }
+    setSelectedIds(previous => allPageSelected
+      ? previous.filter(id => !selectableIds.includes(id))
+      : [...new Set([...previous, ...selectableIds])]);
   };
 
   // Pagination
@@ -486,7 +508,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
         <div className="relative flex-1 sm:max-w-md">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" size={16} />
           <Input
-            placeholder="İşletme ara (isim, belge no)..."
+            placeholder={shortForm ? "İşletme ara (isim)..." : "İşletme ara (isim, belge no)..."}
             className="pl-9 rounded-xl"
             value={searchTerm}
             onChange={(e) => {
@@ -616,6 +638,28 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
             ))}
           </SelectContent>
         </Select>
+
+        {shortForm && <Select
+          value={selectedSector ? "sector:" + selectedSector : "all"}
+          onValueChange={value => {
+            const params = new URLSearchParams(searchParams.toString());
+            params.delete("page");
+            if (value === "all") params.delete("sector");
+            else params.set("sector", value.slice("sector:".length));
+            setSelectedIds([]);
+            setIsModalOpen(false);
+            router.push(`${pathname}?${params}`);
+          }}
+        >
+          <SelectTrigger aria-label="Sektör" className="w-[180px] rounded-xl text-xs h-9">
+            <SelectValue placeholder="Sektör" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">Tüm Sektörler</SelectItem>
+            {sectors.map(sector => <SelectItem key={sector} value={"sector:" + sector}>{sector}</SelectItem>)}
+            {selectedSector && !sectors.includes(selectedSector) && <SelectItem value={"sector:" + selectedSector}>{selectedSector}</SelectItem>}
+          </SelectContent>
+        </Select>}
 
         {/* Representative filter */}
         <Select
@@ -796,7 +840,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
                 <span className="text-xs text-muted-foreground">
                   <strong>{total.toLocaleString()}</strong> işletme · Sayfa {currentPage}/{totalPages}
                 </span>
-                <button
+                {!shortForm && <button
                   onClick={() => toggleSort("documentNo")}
                   className="flex items-center gap-1 text-xs font-medium text-slate-600 px-2 py-1 rounded-lg hover:bg-slate-100 transition-colors"
                 >
@@ -804,7 +848,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
                     initialSortOrder === "asc" ? <ArrowUp size={12} /> : <ArrowDown size={12} />
                   ) : <ArrowUpDown size={12} />}
                   Belge No
-                </button>
+                </button>}
               </div>
               <div className="flex items-center gap-1 overflow-x-auto pb-1">
                 <Link
@@ -872,7 +916,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
                         {agency.companyName}
                       </Link>
                       <p className="text-[10px] text-slate-400 font-mono mt-0.5">
-                        {agency.documentNo}
+                        {shortForm ? agency.sector || "Sektör belirtilmemiş" : agency.documentNo}
                         {agency.contacts?.[0]?.province && (
                           <span className="ml-1.5 font-sans text-slate-500">📍 {agency.contacts[0].province}</span>
                         )}
@@ -937,15 +981,13 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
               <tr className="border-b bg-slate-50/50">
                 <th className="text-left px-4 py-3 w-10">
                   <Checkbox
-                    checked={
-                      agencies.length > 0 &&
-                      selectedIds.length === agencies.filter(a => !a.isUnsubscribed).length
-                    }
+                    aria-label="Bu sayfadaki işletmeleri seç"
+                    checked={allPageSelected}
                     onCheckedChange={toggleAll}
                   />
                 </th>
                 <th className="text-left px-4 py-3 font-semibold text-slate-600">Şirket Adı</th>
-                <th
+                {shortForm ? <th className="text-left px-4 py-3 font-semibold text-slate-600">Sektör</th> : <th
                   className="text-left px-4 py-3 font-semibold text-slate-600 cursor-pointer select-none hover:text-primary transition-colors group"
                   onClick={() => toggleSort("documentNo")}
                   title="Belge No'ya göre sırala"
@@ -962,7 +1004,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
                       <ArrowUpDown size={14} className="text-slate-300 group-hover:text-slate-500 transition-colors" />
                     )}
                   </span>
-                </th>
+                </th>}
                 <th className="text-left px-4 py-3 font-semibold text-slate-600">Yetkili</th>
                 <th className="text-left px-4 py-3 font-semibold text-slate-600">Kategoriler</th>
                 <th className="text-left px-4 py-3 font-semibold text-slate-600">Durum</th>
@@ -1007,7 +1049,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
                       </Link>
                     </td>
                     <td className="px-4 py-3 text-muted-foreground font-mono text-xs">
-                      {agency.documentNo}
+                      {shortForm ? agency.sector || "—" : agency.documentNo}
                     </td>
                     <td className="px-4 py-3 text-muted-foreground">
                       {agency.authorizedPerson || "—"}
@@ -1208,7 +1250,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
       </div>
 
       {/* Bulk Send Modal */}
-      {(isModalOpen || searchParams.get("mailing")) && <MailingComposer
+      {((isModalOpen && selectedIds.length > 0) || searchParams.get("mailing")) && <MailingComposer
         categoryId={initialCategoryId} ids={selectedIds} runId={searchParams.get("mailing") || undefined}
         onClose={() => {
           setIsModalOpen(false);

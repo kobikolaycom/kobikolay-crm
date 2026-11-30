@@ -4,7 +4,7 @@ export type { BusinessFormType };
 
 export type BusinessFieldKey =
   | "companyName" | "documentNo" | "authorizedPerson" | "phone" | "email"
-  | "address" | "province" | "district" | "website" | "btkZone";
+  | "address" | "province" | "district" | "website" | "btkZone" | "sector";
 
 export type BusinessFormValues = Partial<Record<BusinessFieldKey, string>>;
 
@@ -65,7 +65,9 @@ export const businessForms: Record<BusinessFormType, {
   SHORT: {
     label: "Kısa Form",
     templateFilename: "ornek-kisa-form.xlsx",
-    fields: [company, address, phone, email, person],
+    fields: [company, address, phone, email, person,
+      { key: "sector", label: "Sektör", required: false, format: "Sektör adı (metin)", example: "Sağlık", placeholder: "Örn: Sağlık, Lojistik", width: 30 },
+    ],
   },
 };
 

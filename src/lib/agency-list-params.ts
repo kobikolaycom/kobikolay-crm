@@ -13,6 +13,7 @@ export function parseAgencyListParams(params: URLSearchParams, categoryId: strin
     btkZone: value("btkZone") || "all",
     province: value("province") || "all",
     district: value("district") || "all",
+    sector: value("sector"),
     pitchStatus: value("pitchStatus") || "all",
     campaignFilter: value("campaignFilter") || "all",
     sortBy: value("sortBy"),

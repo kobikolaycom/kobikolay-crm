@@ -37,6 +37,7 @@ export default async function AgentsPage({ searchParams }: PageProps) {
   if (!category) redirect(`/agents?categoryId=${encodeURIComponent(categories[0].id)}`);
 
   const filters = parseAgencyListParams(params, category.id);
+  if (category.formType !== "SHORT") filters.sector = "";
   const dateError = getAgencyDateError(filters.dateFrom, filters.dateTo);
   if (dateError) {
     params.delete("dateFrom");
@@ -67,6 +68,7 @@ export default async function AgentsPage({ searchParams }: PageProps) {
         categories={JSON.parse(JSON.stringify(categories))}
         users={options.representatives}
         btkZones={options.btkZones}
+        sectors={options.sectors}
         provinces={options.provinces}
         districts={options.districts}
         mailInteractions={options.mailInteractions}
@@ -84,6 +86,7 @@ export default async function AgentsPage({ searchParams }: PageProps) {
         initialBtkZone={filters.btkZone}
         initialProvince={filters.province}
         initialDistrict={filters.district}
+        initialSector={filters.sector}
         initialSortBy={filters.sortBy}
         initialSortOrder={filters.sortOrder}
         initialCategoryId={category.id}

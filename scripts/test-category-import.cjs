@@ -24,6 +24,15 @@ async function run() {
     id: "fixture-" + i, name, slug: "fixture-" + i, formType: "TRAVEL_AGENCY",
   }));
   await db.businessCategory.createMany({ data: categories });
+  await db.businessCategory.create({ data: { id: "fixture-short", name: "Fixture Short", slug: "fixture-short", formType: "SHORT" } });
+  await db.$executeRaw`INSERT INTO agencies(id, company_name, document_no, category_id, updated_at)
+    VALUES ('legacy-short', 'Legacy Short', 'OLD-SHORT', 'fixture-short', now())`;
+  await db.contact.create({ data: { agencyId: "legacy-short", phone: "02123333333", email: "legacy@example.test" } });
+  for (let i = 0; i < 2; i++) {
+    execFileSync("node_modules/.bin/prisma", ["db", "execute", "--schema", "prisma/schema.prisma",
+      "--file", "prisma/migrations/20261130_agency_sector/migration.sql"], { stdio: "inherit" });
+  }
+  assert.equal((await db.agency.findUniqueOrThrow({ where: { id: "legacy-short" } })).sector, null);
 
   const cookies = new Map();
   async function request(path, options = {}) {
@@ -55,10 +64,10 @@ async function run() {
     ["Çığ Turizm", "0012346", "", "02122222222", "second@example.test", "", "İzmir", "", "", ""],
   ]), "Veri");
   const bytes = XLSX.write(workbook, { type: "buffer", bookType: "xlsx" });
-  async function upload(id) {
+  async function upload(id, fileBytes = bytes) {
     const body = new FormData();
     body.append("categoryId", id);
-    body.append("file", new Blob([bytes]), "fixture.xlsx");
+    body.append("file", new Blob([fileBytes]), "fixture.xlsx");
     const response = await request("/api/agencies/import", { method: "POST", body });
     assert.equal(response.status, 200);
     const lines = (await response.text()).trim().split("\n").map(JSON.parse);
@@ -107,7 +116,7 @@ async function run() {
     const html = await (await request("/agents?categoryId=" + category.id)).text();
     assert.ok(html.includes("Şeker Turizm") && html.includes("Çığ Turizm"));
   }
-  assert.equal(await db.agency.count(), 6);
+  assert.equal(await db.agency.count({ where: { categoryId: { in: categories.map(c => c.id) } } }), 6);
   assert.equal(await db.agency.count({ where: { documentNo: "0012345" } }), 3);
   const preserved = await db.agency.findUniqueOrThrow({
     where: { id: original.id }, include: { contacts: true, activities: true },
@@ -115,8 +124,46 @@ async function run() {
   assert.equal(preserved.representativeId, user.id);
   assert.equal(preserved.contacts[0].id, original.contacts[0].id);
   assert.equal(preserved.activities.length, 1);
-  assert.equal(new Set((await db.agency.findMany()).map(row => row.unsubscribeToken)).size, 6);
+  assert.equal(new Set((await db.agency.findMany({ where: { categoryId: { in: categories.map(c => c.id) } } })).map(row => row.unsubscribeToken)).size, 6);
   console.log("PASS: exact workbook imported separately to three categories; repeat imports create zero duplicates; original contact, representative and history preserved.");
+
+  const shortTemplate = await request("/api/agencies/import/template?categoryId=fixture-short");
+  assert.equal(shortTemplate.status, 200);
+  const shortBook = XLSX.read(Buffer.from(await shortTemplate.arrayBuffer()));
+  const shortRows = XLSX.utils.sheet_to_json(shortBook.Sheets.Veri, { header: 1 });
+  assert.deepEqual(shortRows[0], ["İşletme adı *", "Adres", "Telefon *", "E-posta *", "Yetkili kişi adı", "Sektör"]);
+  shortBook.Sheets.Veri = XLSX.utils.aoa_to_sheet([
+    ...shortRows,
+    ["Sağlık Firması 1", "", "02121111111", "health@example.test", "", " Sağlık "],
+    ["Sağlık Firması 2", "", "02121111112", "health2@example.test", "", "saglik"],
+    ["Lojistik Firması", "", "02121111113", "logistics@example.test", "", "Lojistik"],
+    ["Sektörsüz Firma", "", "02121111114", "unknown@example.test", "", ""],
+  ]);
+  const shortResult = await upload("fixture-short", XLSX.write(shortBook, { type: "buffer", bookType: "xlsx" }));
+  assert.equal(shortResult.created, 4);
+  assert.equal((await db.agency.findFirstOrThrow({ where: { companyName: "Sağlık Firması 1" } })).sector, "Sağlık");
+  assert.equal((await db.agency.findFirstOrThrow({ where: { companyName: "Sektörsüz Firma" } })).sector, null);
+
+  async function exportRows(categoryId, sector) {
+    const params = new URLSearchParams({ categoryId, ...(sector && { sector }) });
+    const response = await request("/api/agencies/export?" + params);
+    assert.equal(response.status, 200);
+    const book = XLSX.read(Buffer.from(await response.arrayBuffer()));
+    return XLSX.utils.sheet_to_json(book.Sheets.Veri, { header: 1, defval: "" });
+  }
+  const filtered = await exportRows("fixture-short", "SAĞLIK");
+  assert.deepEqual(filtered[0], shortRows[0]);
+  assert.deepEqual(filtered.slice(1).map(row => row[0]).sort(), ["Sağlık Firması 1", "Sağlık Firması 2"]);
+  assert.equal((await exportRows("fixture-short")).length, 6);
+  const travel = await exportRows(categories[0].id, "SAĞLIK");
+  assert.equal(travel.length, 3);
+  assert.ok(!travel[0].includes("Sektör"));
+  const filteredResponse = await request("/agents?categoryId=fixture-short&sector=SA%C4%9ELIK");
+  assert.equal(filteredResponse.status, 200);
+  const filteredHtml = await filteredResponse.text();
+  assert.ok(filteredHtml.includes("Sağlık Firması 1") && filteredHtml.includes("Sağlık Firması 2"));
+  assert.ok(!filteredHtml.includes("Lojistik Firması") && !filteredHtml.includes("Legacy Short"));
+  console.log("PASS: short-form sector template/import, legacy record, Turkish-insensitive filter, filtered Excel export and unchanged travel Excel format.");
 }
 
 run().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => db.$disconnect());

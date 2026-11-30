@@ -144,6 +144,7 @@ export async function createAgencyAction(data: AgencyFormInput) {
       authorizedPerson: values.authorizedPerson || null,
       website: values.website || null,
       btkZone: values.btkZone || null,
+      sector: values.sector || null,
       status: "ACTIVE",
       categoryId: category.id,
       contacts: {
@@ -207,7 +208,7 @@ export async function updateAgencyAction(id: string, data: AgencyFormInput) {
           documentNo: values.documentNo!,
           website: values.website || null,
           btkZone: values.btkZone || null,
-        } : {}),
+        } : { sector: values.sector || null }),
       },
     });
 

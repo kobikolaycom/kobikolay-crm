@@ -92,6 +92,7 @@ export async function POST(req: NextRequest) {
                   authorizedPerson: values.authorizedPerson?.trim() || null,
                   website: values.website?.trim() || null,
                   btkZone: values.btkZone?.trim() || null,
+                  sector: values.sector?.trim() || null,
                   status: "PASSIVE",
                 },
                 contacts: importContacts(agencyId, values),

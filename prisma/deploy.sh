@@ -12,6 +12,7 @@ if [ -n "${CRM_YENI_DATABASE_URL:-}" ] && [ "${VERCEL_ENV:-}" = production ]; th
   node scripts/apply-bulk-schema.cjs
   node prisma/migrations/20261130_category_reports/apply.cjs
   npx --no-install prisma db execute --schema prisma/schema.prisma --file prisma/migrations/20261130_category_document_numbers/migration.sql
+  npx --no-install prisma db execute --schema prisma/schema.prisma --file prisma/migrations/20261130_agency_sector/migration.sql
   exit 0
 fi
 if [ "${VERCEL_ENV:?Missing Vercel deployment environment}" = production ]; then
@@ -21,3 +22,4 @@ sh prisma/migrations/20261130_retire_calendar_templates/deploy.sh
 node prisma/migrations/20261130_business_form_types/apply.cjs
 node prisma/migrations/20261130_category_reports/apply.cjs
 npx --no-install prisma db execute --schema prisma/schema.prisma --file prisma/migrations/20261130_category_document_numbers/migration.sql
+npx --no-install prisma db execute --schema prisma/schema.prisma --file prisma/migrations/20261130_agency_sector/migration.sql

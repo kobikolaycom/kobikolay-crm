@@ -23,7 +23,7 @@ const excel = loadTypeScript("business-excel.ts", { "./business-forms": forms })
 
 const expected = {
   TRAVEL_AGENCY: ["Firma Adı *", "TÜRSAB / Belge No *", "Yetkili Kişi", "Telefon *", "E-posta *", "Adres", "İl", "İlçe", "Web Sitesi", "BTK Bölgesi"],
-  SHORT: ["İşletme adı *", "Adres", "Telefon *", "E-posta *", "Yetkili kişi adı"],
+  SHORT: ["İşletme adı *", "Adres", "Telefon *", "E-posta *", "Yetkili kişi adı", "Sektör"],
 };
 
 function fromRows(rows) {
@@ -39,7 +39,10 @@ test("only explicit category form types are valid and short form strips full-for
   assert.equal(forms.isBusinessFormType("TRAVEL_AGENCY"), true);
   assert.deepEqual(forms.formValues("SHORT", {
     companyName: "Şeker ", documentNo: "1234", phone: "0212", email: "x@example.test",
-  }), { companyName: "Şeker", address: "", phone: "0212", email: "x@example.test", authorizedPerson: "" });
+  }), { companyName: "Şeker", address: "", phone: "0212", email: "x@example.test", authorizedPerson: "", sector: "" });
+  assert.equal(forms.formValues("SHORT", { sector: "  Sağlık " }).sector, "Sağlık");
+  assert.equal(forms.formValues("TRAVEL_AGENCY", { sector: "Sağlık" }).sector, undefined);
+  assert.deepEqual(forms.missingRequiredFields("SHORT", { companyName: "Şeker", phone: "0", email: "x@example.test" }), []);
   assert.deepEqual(forms.missingRequiredFields("TRAVEL_AGENCY", { companyName: "Şeker", phone: "0", email: "x@example.test" }), ["TÜRSAB / Belge No"]);
 });
 
@@ -64,6 +67,7 @@ for (const type of forms.businessFormTypes) {
     assert.equal(rows[1].example, false);
     assert.equal(rows[1].values.companyName, filled[0]);
     if (type === "TRAVEL_AGENCY") assert.equal(rows[1].values.documentNo, "0012345");
+    if (type === "SHORT") assert.equal(rows[1].values.sector, "Sağlık");
 
     const saved = excel.exportBusinessWorkbook(type, [rows[1].values]);
     assert.deepEqual(excel.parseBusinessWorkbook(saved, type)[0].values, rows[1].values);
@@ -72,10 +76,10 @@ for (const type of forms.businessFormTypes) {
 
 test("missing, extra, changed, duplicate and out-of-order columns are rejected before import", () => {
   const headers = expected.SHORT;
-  assert.throws(() => excel.parseBusinessWorkbook(fromRows([headers.slice(0, -1)]), "SHORT"), /Eksik sütunlar: Yetkili kişi adı/);
+  assert.throws(() => excel.parseBusinessWorkbook(fromRows([headers.slice(0, -1)]), "SHORT"), /Eksik sütunlar: Sektör/);
   assert.throws(() => excel.parseBusinessWorkbook(fromRows([[...headers, "Belge No"]]), "SHORT"), /Fazla veya geçersiz sütunlar: Belge No/);
   assert.throws(() => excel.parseBusinessWorkbook(fromRows([[...headers.slice(0, 3), "Mail", ...headers.slice(4)]]), "SHORT"), /E-posta \*/);
   assert.throws(() => excel.parseBusinessWorkbook(fromRows([[...headers, headers[0]]]), "SHORT"), /Tekrarlanan sütunlar/);
   assert.throws(() => excel.parseBusinessWorkbook(fromRows([[headers[1], headers[0], ...headers.slice(2)]]), "SHORT"), /Sütun sırası/);
-  assert.throws(() => excel.parseBusinessWorkbook(fromRows([headers, ["Şeker", "Adres", "0", "x@example.test", "", "Beklenmeyen değer"]]), "SHORT"), /Sütun 6 \(boş başlık\)/);
+  assert.throws(() => excel.parseBusinessWorkbook(fromRows([headers, ["Şeker", "Adres", "0", "x@example.test", "", "Sağlık", "Beklenmeyen değer"]]), "SHORT"), /Sütun 7 \(boş başlık\)/);
 });

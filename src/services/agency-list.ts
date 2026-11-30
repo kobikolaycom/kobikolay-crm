@@ -14,6 +14,7 @@ export interface AgencyListFilters {
   btkZone?: string;
   province?: string;
   district?: string;
+  sector?: string;
   sortBy?: string;
   sortOrder?: string;
 }
@@ -25,7 +26,7 @@ const { sql, empty } = Prisma;
 function categoryScope(categoryId: string) {
   if (!categoryId?.trim() || categoryId === "all") throw new Error("Bir kategori seçin.");
   return sql`SELECT id, company_name, document_no, created_at, authorized_person,
-             representative_id, is_unsubscribed, btk_zone FROM agencies
+             representative_id, is_unsubscribed, btk_zone, sector FROM agencies
              WHERE category_id = ${categoryId} AND status <> 'DELETED'`;
 }
 
@@ -51,6 +52,7 @@ function projections(categoryId: string) {
       SELECT a.id, a.company_name, a.document_no, a.created_at, a.authorized_person,
              a.representative_id, a.is_unsubscribed, NULLIF(trim(a.btk_zone),'') AS zone,
              NULLIF(trim(c.province),'') AS province, NULLIF(trim(c.district),'') AS district,
+             NULLIF(trim(a.sector),'') AS sector,
              CASE WHEN v.agency_id IS NULL THEN 'none'
                   ELSE COALESCE(v.call_status::text, 'unknown') END AS call_result,
              CASE WHEN m.agency_id IS NULL THEN 'no_mail'
@@ -122,6 +124,7 @@ function filtered(filters: AgencyListFilters) {
   if (selected(filters.province)) predicates.push(sql`b.province = ${filters.province}`);
   if (selected(filters.district)) predicates.push(sql`b.district = ${filters.district}`);
   if (selected(filters.btkZone)) predicates.push(sql`b.zone = ${filters.btkZone}`);
+  if (filters.sector) predicates.push(sql`${fold(sql`b.sector`)} = ${fold(sql`${filters.sector}::text`)}`);
   if (selected(filters.callStatusFilter)) predicates.push(sql`b.call_result = ${filters.callStatusFilter}`);
   if (selected(filters.representativeId)) {
     predicates.push(filters.representativeId === "unassigned" ? sql`b.representative_id IS NULL` : sql`b.representative_id = ${filters.representativeId}`);
@@ -166,7 +169,7 @@ export async function listCategoryAgencies(params: ListParams) {
     const items = ids.length ? await tx.agency.findMany({
       where: {categoryId: params.categoryId, id: {in: ids}},
       select: {
-        id: true, companyName: true, documentNo: true, website: true, btkZone: true,
+        id: true, companyName: true, documentNo: true, website: true, btkZone: true, sector: true,
         authorizedPerson: true, status: true, isUnsubscribed: true, lastInteractionAt: true,
         categoryId: true, category: {select: {id: true, name: true}},
         contacts: {orderBy: contactOrder, take: 1},
@@ -192,7 +195,7 @@ export async function exportCategoryAgencies(filters: AgencyListFilters, db: Pri
   type ExportContact = {phone: string | null; email: string | null; address: string | null; province: string | null; district: string | null};
   type ExportRow = {
     id: string; companyName: string; documentNo: string; authorizedPerson: string | null;
-    website: string | null; btkZone: string | null; category: {name: string; slug: string}; contacts: ExportContact[];
+    website: string | null; btkZone: string | null; sector: string | null; category: {name: string; slug: string}; contacts: ExportContact[];
   };
   return db.$queryRaw<ExportRow[]>(sql`
     ${filtered(filters)}, addresses AS (
@@ -202,7 +205,7 @@ export async function exportCategoryAgencies(filters: AgencyListFilters, db: Pri
       FROM contacts c JOIN matched b ON b.id = c.agency_id GROUP BY c.agency_id
     )
     SELECT b.id, b.company_name AS "companyName", b.document_no AS "documentNo",
-      b.authorized_person AS "authorizedPerson", a.website, a.btk_zone AS "btkZone",
+      b.authorized_person AS "authorizedPerson", a.website, a.btk_zone AS "btkZone", a.sector,
       jsonb_build_object('name', cat.name, 'slug', cat.slug) AS category, COALESCE(c.contacts, '[]'::jsonb) AS contacts
     FROM matched b
     JOIN agencies a ON a.id = b.id
@@ -226,13 +229,14 @@ const qualityCounts = sql`
 
 export async function categoryFilterOptions(categoryId: string, btkZone?: string, province?: string) {
   type Options = {
-    btkZones: string[]; provinces: string[]; districts: string[]; mailInteractions: string[];
+    btkZones: string[]; provinces: string[]; districts: string[]; mailInteractions: string[]; sectors: string[];
     callStatuses: string[]; representatives: {id: string; name: string | null}[]; quality: QualityCounts;
   };
   const zoneCondition = selected(btkZone) ? sql`AND zone = ${btkZone}` : empty;
   const options = await prisma.$queryRaw<Options[]>(sql`
     ${projections(categoryId)}
     SELECT ARRAY(SELECT DISTINCT zone FROM businesses WHERE zone IS NOT NULL ORDER BY 1) AS "btkZones",
+      ARRAY(SELECT min(sector) FROM businesses WHERE sector IS NOT NULL GROUP BY ${fold(sql`sector`)} ORDER BY 1) AS sectors,
       ARRAY(SELECT DISTINCT province FROM businesses WHERE province IS NOT NULL ${zoneCondition} ORDER BY 1) AS provinces,
       ARRAY(SELECT DISTINCT district FROM businesses WHERE district IS NOT NULL ${zoneCondition}
         AND province = ${selected(province) ? province : null}::text ORDER BY 1) AS districts,

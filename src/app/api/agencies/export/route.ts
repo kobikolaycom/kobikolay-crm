@@ -33,6 +33,7 @@ export async function GET(request: NextRequest) {
     const result = await prisma.$transaction(async (tx) => {
       const category = await tx.businessCategory.findUnique({ where: { id: categoryId }, select: { slug: true, formType: true } });
       if (!category) return null;
+      if (category.formType !== "SHORT") filters.sector = "";
       const agencies = await AgencyService.listForExport(filters, tx);
       return { ...category, agencies };
     }, { isolationLevel: "RepeatableRead", timeout: 180_000 });

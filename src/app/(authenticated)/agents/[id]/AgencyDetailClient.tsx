@@ -694,16 +694,20 @@ export function AgencyDetailClient({ agency, categories = [], notes, conversatio
             <h3 className="font-bold text-[11px] text-slate-400 uppercase tracking-widest mb-3 flex items-center gap-2">
               <Tag size={12} /> Kategoriler
             </h3>
-            {agency.sectors?.length > 0 ? (
+            {agency.category ? (
               <div className="flex flex-wrap gap-2">
-                {agency.sectors.map((s: any) => (
-                  <Badge key={s.id} variant="secondary" className="bg-gradient-to-r from-indigo-50 to-purple-50 text-indigo-700 border-indigo-200 text-xs gap-1.5 px-3 py-1.5 font-bold">
-                    <Briefcase size={10} /> {s.name}
+                  <Badge variant="secondary" className="bg-gradient-to-r from-indigo-50 to-purple-50 text-indigo-700 border-indigo-200 text-xs gap-1.5 px-3 py-1.5 font-bold">
+                    <Briefcase size={10} /> {agency.category.name}
                   </Badge>
-                ))}
               </div>
             ) : (
               <p className="text-xs text-slate-400 font-medium">Kategori atanmamış</p>
+            )}
+            {agency.category?.formType === "SHORT" && (
+              <div className="mt-4 border-t pt-3">
+                <h4 className="text-[11px] font-bold text-slate-400 uppercase tracking-widest mb-1">Sektör</h4>
+                <p className="text-sm font-medium">{agency.sector || "Belirtilmemiş"}</p>
+              </div>
             )}
           </div>
 
