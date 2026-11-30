@@ -1,6 +1,7 @@
 import { SystemSettingService } from "./SystemSettingService";
 import { ConversationService } from "./ConversationService";
 import prisma from "@/lib/prisma";
+import { requireCrmWrites } from "@/lib/crm-reset-maintenance";
 
 export interface InstagramProfile {
   name?: string;
@@ -32,6 +33,7 @@ export class InstagramService {
    * Önce Instagram Graph API, sonra Facebook Graph API dener.
    */
   static async sendMessage(recipientId: string, messageText: string) {
+    await requireCrmWrites();
     const creds = await this.getCredentials();
     if (!creds.pageToken) {
       throw new Error("Instagram Page Access Token yapılandırılmamış. Ayarlar > Entegrasyonlar bölümünden yapılandırın.");

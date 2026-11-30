@@ -4,6 +4,7 @@ import prisma from "@/lib/prisma";
 import { auth } from "@/auth";
 import { put, del } from "@vercel/blob";
 import { revalidatePath } from "next/cache";
+import { crmResetPaused, crmResetMessage } from "@/lib/crm-reset-maintenance";
 
 export async function getLogoAction(): Promise<string | null> {
   try {
@@ -19,6 +20,7 @@ export async function getLogoAction(): Promise<string | null> {
 export async function uploadLogoAction(formData: FormData): Promise<{ success: boolean; url?: string; error?: string }> {
   const session = await auth();
   if (!session?.user) return { success: false, error: "Yetkisiz erişim" };
+  if (await crmResetPaused()) return { success: false, error: crmResetMessage };
 
   const file = formData.get("logo") as File;
   if (!file || file.size === 0) {
@@ -69,6 +71,7 @@ export async function uploadLogoAction(formData: FormData): Promise<{ success: b
 export async function deleteLogoAction(): Promise<{ success: boolean; error?: string }> {
   const session = await auth();
   if (!session?.user) return { success: false, error: "Yetkisiz erişim" };
+  if (await crmResetPaused()) return { success: false, error: crmResetMessage };
 
   try {
     const setting = await prisma.systemSetting.findUnique({

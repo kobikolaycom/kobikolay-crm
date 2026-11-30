@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ReportService } from "@/services/ReportService";
+import { crmResetPaused } from "@/lib/crm-reset-maintenance";
 
 // Vercel Cron Job security
 const CRON_SECRET = process.env.CRON_SECRET;
@@ -39,6 +40,7 @@ export async function GET(request: NextRequest) {
   }
 
   try {
+    if (await crmResetPaused()) return NextResponse.json({ message: "CRM data reset in progress; report skipped." });
     let result;
 
     if (isTest && testEmail) {

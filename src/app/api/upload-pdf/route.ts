@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { put } from "@vercel/blob";
+import { crmResetPaused, crmResetResponse } from "@/lib/crm-reset-maintenance";
 
 export async function POST(request: NextRequest) {
   const session = await auth();
@@ -19,6 +20,7 @@ export async function POST(request: NextRequest) {
   }
 
   try {
+    if (await crmResetPaused()) return crmResetResponse();
     const formData = await request.formData();
     const file = formData.get("file") as File | null;
 
@@ -48,6 +50,7 @@ export async function POST(request: NextRequest) {
     const buffer = Buffer.from(arrayBuffer);
 
     // Upload to Vercel Blob
+    if (await crmResetPaused()) return crmResetResponse();
     const blob = await put(blobPath, buffer, {
       access: "public",
       addRandomSuffix: false,

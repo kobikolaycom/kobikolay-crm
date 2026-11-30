@@ -246,9 +246,7 @@ export async function getQuickRepliesAction(): Promise<QuickReply[]> {
       { id: "3", label: "Teklif Bekle", value: "Teklifimizi en kısa sürede göndereceğiz." },
       { id: "4", label: "Dönüş Yapılacak", value: "Size geri dönüş yapacağız, teşekkürler." },
     ];
-    await prisma.systemSetting.create({
-      data: { category: "quick_replies", key: "list", value: JSON.stringify(defaultReplies) }
-    });
+    // A read must not create configuration or test/CRM records in an empty system.
     return defaultReplies;
   }
 
@@ -290,9 +288,10 @@ export async function deleteQuickReplyAction(id: string) {
   const replies = await getQuickRepliesAction();
   const filtered = replies.filter(r => r.id !== id);
 
-  await prisma.systemSetting.update({
+  await prisma.systemSetting.upsert({
     where: { category_key: { category: "quick_replies", key: "list" } },
-    data: { value: JSON.stringify(filtered) }
+    create: { category: "quick_replies", key: "list", value: JSON.stringify(filtered) },
+    update: { value: JSON.stringify(filtered) }
   });
 
   return filtered;

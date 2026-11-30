@@ -1,4 +1,5 @@
 import { SystemSettingService } from "./SystemSettingService";
+import { crmResetPaused, crmResetMessage } from "@/lib/crm-reset-maintenance";
 import crypto from "crypto";
 
 /**
@@ -44,6 +45,7 @@ export class MetaConversionsService {
     leadId?: string | null;
     customData?: Record<string, any>;
   }): Promise<{ success: boolean; message: string }> {
+    if (await crmResetPaused()) return { success: false, message: crmResetMessage };
     // Meta CAPI ayarlarını DB'den al
     const metaCapi = await SystemSettingService.getByCategory("meta_capi");
     const accessToken = metaCapi.accessToken?.trim();

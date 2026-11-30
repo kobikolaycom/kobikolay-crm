@@ -1,4 +1,5 @@
 import prisma from "@/lib/prisma";
+import { crmResetPaused, crmResetMessage } from "@/lib/crm-reset-maintenance";
 import { accountPassword, createMailTransport, smtpFailure } from "./SmtpService";
 
 export interface MailAttachment {
@@ -21,6 +22,7 @@ export class MailDeliveryError extends Error {}
 
 export class MailService {
   static async sendEmail({ to, subject, html, text, attachments, accountId, mailLogId }: SendEmailArgs) {
+    if (await crmResetPaused()) throw new MailDeliveryError(crmResetMessage);
     // Automated staff reports and task notifications keep the first active system account.
     const account = await prisma.smtpAccount.findFirst({
       where: { active: true, ...(accountId !== undefined ? { id: accountId } : {}) },

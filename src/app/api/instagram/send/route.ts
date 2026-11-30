@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { InstagramService } from "@/services/InstagramService";
+import { crmResetPaused, crmResetResponse } from "@/lib/crm-reset-maintenance";
 
 /**
  * POST: Instagram DM mesajı gönderir.
@@ -13,6 +14,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
+    if (await crmResetPaused()) return crmResetResponse();
     const { recipientId, message } = await req.json();
 
     if (!recipientId || !message) {

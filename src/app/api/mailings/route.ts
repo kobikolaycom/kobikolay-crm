@@ -1,5 +1,6 @@
 import { auth } from "@/auth";
 import prisma from "@/lib/prisma";
+import { crmResetPaused, crmResetResponse } from "@/lib/crm-reset-maintenance";
 import { activeSenders } from "@/services/SmtpService";
 import { previewMailing, startMailing, stepMailing, decideMailing, MailingError, runSummary, mailingRunFields } from "@/services/MailingService";
 
@@ -25,6 +26,7 @@ export async function POST(request: Request) {
   const user = (await auth())?.user;
   if (!user?.id || user.isActive === false) return Response.json({ error: "Oturum gerekli." }, { status: 401 });
   try {
+    if (await crmResetPaused()) return crmResetResponse();
     const data = await request.json();
     if (data.action === "preview") return Response.json(await previewMailing(data));
     if (data.action === "start") return Response.json(await startMailing(data, user.id, data.requestId, data.signature));

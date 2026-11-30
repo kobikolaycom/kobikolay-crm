@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { auth } from "@/auth";
 import prisma from "@/lib/prisma";
+import { crmResetPaused, crmResetResponse } from "@/lib/crm-reset-maintenance";
 import { businessHeaders, BusinessSpreadsheetError, parseBusinessWorkbook } from "@/lib/business-excel";
 import { missingRequiredFields, type BusinessFormValues } from "@/lib/business-forms";
 
@@ -35,6 +36,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
+    if (await crmResetPaused()) return crmResetResponse();
     const form = await req.formData();
     const file = form.get("file");
     const rawCategory = form.get("categoryId");

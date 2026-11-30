@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { verifyWebhookSignature, verifyChallenge } from "@/lib/webhook-verify";
+import { crmResetPaused, crmResetResponse } from "@/lib/crm-reset-maintenance";
 
 /**
  * GET: Meta Webhook Doğrulama (Verification Challenge)
@@ -29,6 +30,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Invalid signature" }, { status: 403 });
     }
 
+    if (await crmResetPaused()) return crmResetResponse();
     const body = JSON.parse(rawBody);
     console.log("[Instagram Webhook] Incoming event:", body.object, "entries:", body.entry?.length || 0);
 
