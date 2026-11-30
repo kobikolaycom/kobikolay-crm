@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
+import { crmBlobToken } from "@/lib/crm-blob";
 import { put } from "@vercel/blob";
 import { crmResetPaused, crmResetResponse } from "@/lib/crm-reset-maintenance";
 
@@ -10,7 +11,7 @@ export async function POST(request: NextRequest) {
   }
 
   // Check if BLOB_READ_WRITE_TOKEN is configured
-  if (!process.env.BLOB_READ_WRITE_TOKEN) {
+  if (!crmBlobToken()) {
     return NextResponse.json(
       { 
         error: "Vercel Blob token bulunamadı! Lütfen Vercel Dashboard -> Settings -> Environment Variables sayfasından BLOB_READ_WRITE_TOKEN değişkenini tanımlayın. (Değer olarak size verilen tokenı eklemelisiniz)" 
@@ -43,7 +44,7 @@ export async function POST(request: NextRequest) {
     const safeName = file.name
       .replace(/[^a-zA-Z0-9._-]/g, "_")
       .replace(/_+/g, "_");
-    const blobPath = `categories/${timestamp}_${safeName}`;
+    const blobPath = `crm-yeni/categories/${timestamp}_${safeName}`;
 
     // Convert file to Buffer for robust compatibility in serverless environments
     const arrayBuffer = await file.arrayBuffer();
@@ -52,7 +53,7 @@ export async function POST(request: NextRequest) {
     // Upload to Vercel Blob
     if (await crmResetPaused()) return crmResetResponse();
     const blob = await put(blobPath, buffer, {
-      access: "public",
+      access: "public", token: crmBlobToken(),
       addRandomSuffix: false,
     });
 

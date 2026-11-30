@@ -1,13 +1,19 @@
 #!/bin/sh
 set -eu
 
+if [ "${VERCEL_ENV:-}" = production ]; then
+  export DATABASE_URL="${CRM_YENI_DATABASE_URL:?Missing fresh CRM connection}"
+  export DIRECT_URL="${CRM_YENI_DATABASE_URL_UNPOOLED:?Missing direct connection}"
+fi
 npm run build
+# The fresh database was provisioned from the fully migrated schema.
+if [ -n "${CRM_YENI_DATABASE_URL:-}" ] && [ "${VERCEL_ENV:-}" = production ]; then
+  node prisma/migrations/20261130_category_reports/apply.cjs
+  exit 0
+fi
 if [ "${VERCEL_ENV:?Missing Vercel deployment environment}" = production ]; then
   node prisma/migrations/20261130_smtp_accounts/apply.cjs --apply-vercel
 fi
 sh prisma/migrations/20261130_retire_calendar_templates/deploy.sh
 node prisma/migrations/20261130_business_form_types/apply.cjs
 node prisma/migrations/20261130_category_reports/apply.cjs
-if [ "${VERCEL_ENV}" = production ] && [ -n "${CRM_YENI_DATABASE_URL_UNPOOLED:-}" ]; then
-  node scripts/provision-empty-crm.cjs
-fi

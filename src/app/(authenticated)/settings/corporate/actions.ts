@@ -2,6 +2,7 @@
 
 import prisma from "@/lib/prisma";
 import { auth } from "@/auth";
+import { crmBlobToken } from "@/lib/crm-blob";
 import { put, del } from "@vercel/blob";
 import { revalidatePath } from "next/cache";
 import { crmResetPaused, crmResetMessage } from "@/lib/crm-reset-maintenance";
@@ -44,12 +45,12 @@ export async function uploadLogoAction(formData: FormData): Promise<{ success: b
       where: { category_key: { category: "corporate", key: "logo_url" } },
     });
     if (oldSetting?.value) {
-      try { await del(oldSetting.value); } catch {}
+      try { await del(oldSetting.value, {token: crmBlobToken()}); } catch {}
     }
 
     // Upload new logo
-    const blob = await put(`corporate/logo-${Date.now()}.${file.type.split("/")[1]}`, file, {
-      access: "public",
+    const blob = await put(`crm-yeni/corporate/logo-${Date.now()}.${file.type.split("/")[1]}`, file, {
+      access: "public", token: crmBlobToken(),
     });
 
     // Save URL to SystemSetting
@@ -79,7 +80,7 @@ export async function deleteLogoAction(): Promise<{ success: boolean; error?: st
     });
 
     if (setting?.value) {
-      try { await del(setting.value); } catch {}
+      try { await del(setting.value, {token: crmBlobToken()}); } catch {}
     }
 
     await prisma.systemSetting.deleteMany({

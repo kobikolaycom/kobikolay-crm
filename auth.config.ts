@@ -7,6 +7,9 @@ import type { NextAuthConfig } from "next-auth";
  * to ensure maximum performance and compatibility.
  */
 export const authConfig = {
+  secret: process.env.VERCEL_ENV === "production" && (process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET)
+    ? (process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET) + ":crm-yeni"
+    : undefined,
   pages: {
     signIn: "/",
   },
