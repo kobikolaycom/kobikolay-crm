@@ -7,4 +7,3 @@ if [ "${VERCEL_ENV:?Missing Vercel deployment environment}" = production ]; then
 fi
 sh prisma/migrations/20261130_retire_calendar_templates/deploy.sh
 node prisma/migrations/20261130_business_form_types/apply.cjs
-node scripts/reset-crm-data.cjs --abort
