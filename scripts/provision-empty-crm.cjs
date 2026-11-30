@@ -7,6 +7,7 @@ const source = process.env.DIRECT_URL || process.env.DATABASE_URL;
 const email = 'onurhan@kobikolay.com';
 function run(bin, args, env, input) {
   const result = spawnSync(bin, args, {env, input, maxBuffer: 16*1024*1024});
+  if (result.status !== 0 && bin==='psql') console.error('Schema SQL failure', result.stderr?.toString().match(/ERROR:\s+[^\n]{0,200}/)?.[0] || 'connection failed');
   if (result.status !== 0) throw new Error(bin + ' failed');
   return result.stdout;
 }
@@ -28,8 +29,8 @@ async function main() {
         major = Math.floor(row.version/10000);
       } finally { await old.$disconnect(); }
       run('dnf',['install','-y','--quiet','postgresql'+major],process.env);
-      const schema = run('pg_dump',['--schema-only','--schema=public','--no-owner','--no-privileges','--format=custom'],pgEnv(source));
-      run('pg_restore',['--single-transaction','--exit-on-error','--no-owner','--no-privileges','--dbname='+pgEnv(target).PGDATABASE],pgEnv(target),schema);
+      const schema = run('pg_dump',['--schema-only','--schema=public','--no-owner','--no-privileges','--format=plain'],pgEnv(source));
+      run('psql',['-X','-q','-v','ON_ERROR_STOP=1','--single-transaction','-f','-'],pgEnv(target), schema.toString().replace(/^CREATE SCHEMA public;$/gm, 'CREATE SCHEMA IF NOT EXISTS public;'));
     }
     await db.$transaction(async tx => {
       for (const {tablename} of await tx.$queryRaw`select tablename from pg_tables where schemaname='public'`) {
