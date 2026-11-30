@@ -2,6 +2,7 @@
 
 import { useState, useTransition, useMemo, useRef } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -43,6 +44,7 @@ interface EmailTemplate {
   id: string;
   name: string;
   category: string;
+  categoryId: string | null;
   subject?: string | null;
   content: string;
   isDefault: boolean;
@@ -81,7 +83,13 @@ function parseTemplate(content: string): string {
 }
 
 // ─── Ana Bileşen ───
-export function MailTemplatesClient({ templates }: { templates: EmailTemplate[] }) {
+export function MailTemplatesClient({
+  templates, categories, initialCategoryId,
+}: {
+  templates: EmailTemplate[];
+  categories: { id: string; name: string }[];
+  initialCategoryId: string;
+}) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -139,12 +147,13 @@ export function MailTemplatesClient({ templates }: { templates: EmailTemplate[] 
 
   // Form durumları
   const [formName, setFormName] = useState("");
+  const [formCategoryId, setFormCategoryId] = useState("");
   const [formSubject, setFormSubject] = useState("");
   const [formContent, setFormContent] = useState("");
   const [formIsDefault, setFormIsDefault] = useState(false);
 
-  // Şablonları kategoriye göre ayır
-  const offerIntroTemplates = templates.filter((t) => t.category === "offer_intro");
+  const categoryNames = new Map(categories.map(c => [c.id, c.name]));
+  const hasUnassignedTemplates = templates.some(t => !t.categoryId);
 
   // Önizleme
   const previewContent = useMemo(() => parseTemplate(formContent), [formContent]);
@@ -153,6 +162,7 @@ export function MailTemplatesClient({ templates }: { templates: EmailTemplate[] 
   const openCreate = () => {
     setEditingTemplate(null);
     setFormName("");
+    setFormCategoryId(initialCategoryId);
     setFormSubject("");
     setFormContent("");
     setFormIsDefault(false);
@@ -162,6 +172,7 @@ export function MailTemplatesClient({ templates }: { templates: EmailTemplate[] 
   const openEdit = (template: EmailTemplate) => {
     setEditingTemplate(template);
     setFormName(template.name);
+    setFormCategoryId(template.categoryId || "");
     setFormSubject(template.subject || "");
     setFormContent(template.content);
     setFormIsDefault(template.isDefault);
@@ -173,22 +184,29 @@ export function MailTemplatesClient({ templates }: { templates: EmailTemplate[] 
       toast.error("Ad ve içerik alanları zorunludur");
       return;
     }
+    if (!categoryNames.has(formCategoryId)) {
+      toast.error("İşletme kategorisi seçin.");
+      return;
+    }
 
     startTransition(async () => {
       try {
         const fd = new FormData();
         fd.set("name", formName.trim());
         fd.set("category", editingTemplate?.category ?? "offer_intro");
+        fd.set("categoryId", formCategoryId);
         fd.set("subject", formSubject.trim());
         fd.set("content", formContent);
         fd.set("isDefault", String(formIsDefault));
 
         if (editingTemplate) {
           fd.set("id", editingTemplate.id);
-          await updateTemplateAction(fd);
+          const result = await updateTemplateAction(fd);
+          if (!result.success) throw new Error(result.error);
           toast.success("Şablon güncellendi");
         } else {
-          await createTemplateAction(fd);
+          const result = await createTemplateAction(fd);
+          if (!result.success) throw new Error(result.error);
           toast.success("Şablon oluşturuldu");
         }
         setShowEditDialog(false);
@@ -219,19 +237,23 @@ export function MailTemplatesClient({ templates }: { templates: EmailTemplate[] 
   };
 
   const handleSetDefault = (template: EmailTemplate) => {
-    if (template.isDefault) return; // Zaten aktif
+    if (template.isDefault || !template.categoryId) return;
     startTransition(async () => {
       try {
         await setDefaultTemplateAction(template.id);
-        toast.success(`"${template.name}" şablonu aktif yapıldı`);
+        toast.success(`"${template.name}" varsayılan şablon olarak işaretlendi`);
         router.refresh();
       } catch (err: any) {
-        toast.error(err.message || "Şablon aktif yapılamadı");
+        toast.error(err.message || "Varsayılan şablon ayarlanamadı");
       }
     });
   };
 
   const handleDuplicate = (template: EmailTemplate) => {
+    if (!template.categoryId) {
+      toast.error("Önce şablona bir işletme kategorisi atayın.");
+      return;
+    }
     startTransition(async () => {
       try {
         await duplicateTemplateAction(template.id);
@@ -261,11 +283,11 @@ export function MailTemplatesClient({ templates }: { templates: EmailTemplate[] 
                   variant="outline"
                   className="text-[10px] font-semibold bg-blue-100 text-blue-700 border-blue-200"
                 >
-                  {offerIntroTemplates.length} şablon
+                  {templates.length} şablon
                 </Badge>
               </div>
               <p className="text-xs text-muted-foreground mt-0.5">
-                Tanıtım e-postalarında kullanılan giriş metinleri. Aktif olan şablon gönderilecek maillerde kullanılır.
+                İşletme kategorisine göre tanıtım şablonları. Tek şablon otomatik seçilir, birden fazla şablonda gönderim sırasında seçim yapılır.
               </p>
             </div>
           </div>
@@ -274,7 +296,12 @@ export function MailTemplatesClient({ templates }: { templates: EmailTemplate[] 
           </Button>
         </div>
 
-        {offerIntroTemplates.length === 0 ? (
+        {hasUnassignedTemplates && (
+          <p className="px-6 py-3 border-b text-sm text-amber-800 bg-amber-50">
+            Kategori atanmamış şablonlar gönderimde kullanılamaz. Düzenle düğmesiyle bu şablonları bir işletme kategorisine atayın.
+          </p>
+        )}
+        {templates.length === 0 ? (
           <div className="text-center py-16">
             <Mail
               size={40}
@@ -293,19 +320,19 @@ export function MailTemplatesClient({ templates }: { templates: EmailTemplate[] 
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 p-6">
-            {offerIntroTemplates.map((template) => (
+            {templates.map((template) => (
               <div
                 key={template.id}
                 className={`relative border-2 rounded-xl p-4 transition-all group ${
-                  template.isDefault
+                  template.categoryId && template.isDefault
                     ? "border-emerald-400 bg-emerald-50/40 shadow-sm shadow-emerald-100"
                     : "border-slate-200 hover:border-slate-300 hover:shadow-md"
                 }`}
               >
-                {/* Aktif / Pasif Göstergesi */}
+                {/* Varsayılan şablon göstergesi */}
                 <div className="flex items-start justify-between mb-2">
                   <div className="flex items-center gap-2 min-w-0 flex-1">
-                    {template.isDefault ? (
+                    {template.categoryId && template.isDefault ? (
                       <CheckCircle2 size={18} className="text-emerald-600 shrink-0" />
                     ) : (
                       <Circle size={18} className="text-slate-300 shrink-0" />
@@ -314,12 +341,16 @@ export function MailTemplatesClient({ templates }: { templates: EmailTemplate[] 
                       {template.name}
                     </h4>
                   </div>
-                  {template.isDefault && (
+                  {template.categoryId && template.isDefault && (
                     <Badge className="bg-emerald-600 text-white text-[10px] shrink-0 ml-2">
-                      ✓ Aktif
+                      Varsayılan
                     </Badge>
                   )}
                 </div>
+
+                <p className={`text-xs mb-2 pl-[26px] font-medium ${template.categoryId ? "text-slate-600" : "text-amber-700"}`}>
+                  {categoryNames.get(template.categoryId || "") || "Kategori atanmamış"}
+                </p>
 
                 {/* Konu */}
                 {template.subject && (
@@ -336,7 +367,7 @@ export function MailTemplatesClient({ templates }: { templates: EmailTemplate[] 
 
                 {/* Aksiyonlar */}
                 <div className="flex items-center gap-1.5 mt-3 pt-3 border-t border-slate-100 pl-[26px]">
-                  {!template.isDefault && (
+                  {template.categoryId && !template.isDefault && (
                     <Button
                       variant="outline"
                       size="sm"
@@ -345,7 +376,7 @@ export function MailTemplatesClient({ templates }: { templates: EmailTemplate[] 
                       disabled={isPending}
                     >
                       <CheckCircle2 size={12} />
-                      Aktif Yap
+                      Varsayılan Yap
                     </Button>
                   )}
                   <Button
@@ -363,7 +394,7 @@ export function MailTemplatesClient({ templates }: { templates: EmailTemplate[] 
                     size="icon"
                     className="h-7 w-7 rounded-lg text-muted-foreground hover:text-blue-600"
                     onClick={() => handleDuplicate(template)}
-                    disabled={isPending}
+                    disabled={isPending || !template.categoryId}
                     title="Kopyala"
                   >
                     <Copy size={13} />
@@ -430,8 +461,9 @@ export function MailTemplatesClient({ templates }: { templates: EmailTemplate[] 
               <div className="space-y-4">
                 {/* Ad */}
                 <div className="space-y-2">
-                  <Label>Şablon Adı *</Label>
+                  <Label htmlFor="form-name">Şablon Adı *</Label>
                   <Input
+                    id="form-name"
                     value={formName}
                     onChange={(e) => setFormName(e.target.value)}
                     placeholder="Örn: Acentelere Tanıtım"
@@ -439,9 +471,30 @@ export function MailTemplatesClient({ templates }: { templates: EmailTemplate[] 
                   />
                 </div>
 
+                <div className="space-y-2">
+                  <Label htmlFor="form-business-category">İşletme kategorisi *</Label>
+                  <select
+                    id="form-business-category"
+                    value={formCategoryId}
+                    onChange={(e) => setFormCategoryId(e.target.value)}
+                    required
+                    className="w-full border border-input bg-background rounded-xl px-3 py-2 text-sm"
+                  >
+                    <option value="">İşletme kategorisi seçin</option>
+                    {categories.map(category => (
+                      <option key={category.id} value={category.id}>{category.name}</option>
+                    ))}
+                  </select>
+                  {!categories.length && (
+                    <p className="text-xs text-muted-foreground">
+                      Önce <Link href="/categories" className="underline">bir işletme kategorisi</Link> oluşturun.
+                    </p>
+                  )}
+                </div>
+
                 {/* Konu */}
                 <div className="space-y-2">
-                  <Label>Konu (opsiyonel)</Label>
+                  <Label htmlFor="form-subject">Konu (opsiyonel)</Label>
                   <Input
                     id="form-subject"
                     value={formSubject}
@@ -457,7 +510,7 @@ export function MailTemplatesClient({ templates }: { templates: EmailTemplate[] 
                 <div className="space-y-2">
                   <div className="flex flex-col gap-1.5">
                     <div className="flex items-center justify-between">
-                      <Label>İçerik *</Label>
+                      <Label htmlFor="form-content">İçerik *</Label>
                       <span className="text-[10px] text-slate-400">Metne eklemek istediğiniz değişkene tıklayın:</span>
                     </div>
                     <div className="flex flex-wrap gap-1 bg-slate-50 border p-2 rounded-xl">
@@ -514,6 +567,7 @@ export function MailTemplatesClient({ templates }: { templates: EmailTemplate[] 
                     </div>
                   </div>
                   <Textarea
+                    id="form-content"
                     ref={textareaRef}
                     value={formContent}
                     onChange={(e) => setFormContent(e.target.value)}
@@ -534,7 +588,7 @@ export function MailTemplatesClient({ templates }: { templates: EmailTemplate[] 
                     }
                   />
                   <Label htmlFor="isDefault" className="text-sm cursor-pointer">
-                    Aktif (varsayılan) şablon olarak ayarla
+                    Varsayılan şablon olarak işaretle
                   </Label>
                 </div>
               </div>
@@ -598,7 +652,7 @@ export function MailTemplatesClient({ templates }: { templates: EmailTemplate[] 
             </Button>
             <Button
               onClick={handleSave}
-              disabled={isPending || !formName.trim() || !formContent.trim()}
+              disabled={isPending || !formName.trim() || !formContent.trim() || !categoryNames.has(formCategoryId)}
               className="gap-2 rounded-xl"
             >
               {isPending ? (

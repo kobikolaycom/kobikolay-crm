@@ -1,26 +1,19 @@
 import { EmailTemplateService } from "@/services/EmailTemplateService";
+import { BusinessCategoryService } from "@/services/BusinessCategoryService";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { MailTemplatesClient } from "./MailTemplatesClient";
 
 export const dynamic = "force-dynamic";
 
-export default async function MailSablonlariPage() {
-  let templates: any[] = [];
-  try {
-    templates = await EmailTemplateService.list();
-  } catch (error) {
-    console.error("Failed to load email templates:", error);
-  }
-
-  // Şablon yoksa varsayılanları oluştur
-  if (templates.length === 0) {
-    try {
-      await EmailTemplateService.seedDefaults();
-      templates = await EmailTemplateService.list();
-    } catch (error) {
-      console.error("Failed to seed defaults:", error);
-    }
-  }
+export default async function MailSablonlariPage({
+  searchParams,
+}: { searchParams: Promise<{ categoryId?: string }> }) {
+  const [templates, categories, params] = await Promise.all([
+    EmailTemplateService.list(),
+    BusinessCategoryService.list(),
+    searchParams,
+  ]);
+  const initialCategoryId = categories.find(c => c.id === params.categoryId)?.id || "";
 
   return (
     <div className="space-y-6 p-6 lg:p-8">
@@ -30,6 +23,8 @@ export default async function MailSablonlariPage() {
       />
       <MailTemplatesClient
         templates={JSON.parse(JSON.stringify(templates))}
+        categories={categories.map(({ id, name }) => ({ id, name }))}
+        initialCategoryId={initialCategoryId}
       />
     </div>
   );
