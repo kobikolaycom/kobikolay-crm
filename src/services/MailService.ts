@@ -1,105 +1,56 @@
-import nodemailer from "nodemailer";
-import { SystemSettingService } from "./SystemSettingService";
+import prisma from "@/lib/prisma";
+import { accountPassword, createMailTransport, smtpFailure } from "./SmtpService";
 
 export interface MailAttachment {
   filename: string;
-  content?: any;
+  content?: string | Buffer;
   contentType?: string;
-  path?: string;    // local file path
-  href?: string;    // remote URL (e.g. Vercel Blob)
+  path?: string;
+  href?: string;
 }
-
 export interface SendEmailArgs {
   to: string;
   subject: string;
   html?: string;
   text?: string;
   attachments?: MailAttachment[];
+  accountId?: string;
+  mailLogId?: string;
 }
+export class MailDeliveryError extends Error {}
 
-/**
- * The Communication Brain: Mail Service
- * Sends real B2B emails using SMTP settings configured dynamically in the UI.
- */
 export class MailService {
-  /**
-   * Core method to send an email using saved SMTP settings.
-   * If SMTP settings are missing or incomplete, it falls back to console logging (simulation).
-   */
-  static async sendEmail({ to, subject, html, text, attachments }: SendEmailArgs): Promise<boolean> {
-    console.log(`[MailService] Fetching SMTP settings from database to send to: ${to}`);
-
-    // 1. Fetch SMTP settings from DB
-    const smtp = await SystemSettingService.getByCategory("smtp");
-
-    const cleanHost = String(smtp.host || "").trim();
-    const cleanPort = String(smtp.port || "").trim();
-    const cleanUser = String(smtp.user || "").trim();
-    let cleanPass = String(smtp.pass || "").trim();
-    const cleanFrom = String(smtp.from || "").trim();
-    const cleanFromName = String(smtp.fromName || "").trim();
-
-    // 2. Validate SMTP credentials
-    if (!cleanHost || !cleanUser || !cleanPass) {
-      console.warn(
-        `[MailService] SMTP settings (host, user, or pass) are not configured. ` +
-        `Cannot send email to: ${to}, Subject="${subject}"`
-      );
-      throw new Error("SMTP ayarları yapılandırılmamış. Lütfen Ayarlar > Entegrasyonlar sayfasından SMTP bilgilerini girin.");
-    }
-
-    // Gmail için 16 haneli Uygulama Şifresi girildiyse tüm boşlukları temizle
-    if (cleanHost.includes("gmail") || cleanUser.includes("gmail")) {
-      const strippedPass = cleanPass.replace(/\s+/g, "");
-      if (strippedPass.length === 16) {
-        cleanPass = strippedPass;
-      }
-    }
-
-    const port = parseInt(cleanPort || "587");
-    const isSecure = port === 465; // SSL is secure by default on 465, TLS/STARTTLS uses false for port 587/25
-
-    console.log(`[MailService] Creating SMTP transporter for ${cleanUser}@${cleanHost}:${port}...`);
-
-    // 3. Create Transporter
-    const transporter = nodemailer.createTransport({
-      host: cleanHost,
-      port: port,
-      secure: isSecure,
-      auth: {
-        user: cleanUser,
-        pass: cleanPass,
-      },
-      tls: {
-        // Enable certificate verification in production, allow bypass in development
-        rejectUnauthorized: process.env.NODE_ENV === "production",
+  static async sendEmail({ to, subject, html, text, attachments, accountId, mailLogId }: SendEmailArgs) {
+    // Automated staff reports and task notifications keep the first active system account.
+    const account = await prisma.smtpAccount.findFirst({
+      where: { active: true, ...(accountId !== undefined ? { id: accountId } : {}) },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    });
+    if (!account) throw new MailDeliveryError("Etkin bir gönderici hesabı bulunamadı.");
+    const delivery = await prisma.smtpDelivery.create({
+      data: {
+        accountId: account.id, accountName: account.name, fromEmail: account.fromEmail, fromName: account.fromName,
+        recipient: to, subject, mailLogId,
       },
     });
-
-    const fromName = cleanFromName || "KobiKolay CRM";
-    const fromEmail = cleanFrom || cleanUser;
-
-    // 4. Send the Mail
-    await transporter.sendMail({
-      from: `"${fromName}" <${fromEmail}>`,
-      to,
-      subject,
-      text,
-      html,
-      attachments,
-    });
-
-    console.log(`[MailService] Email successfully sent to: ${to} (Subject: "${subject}")`);
+    const transport = createMailTransport({ ...account, password: accountPassword(account) });
+    try {
+      await transport.sendMail({
+        from: { name: account.fromName, address: account.fromEmail },
+        replyTo: account.replyTo || undefined, to, subject, html, text, attachments,
+      });
+    } catch (error) {
+      const reason = smtpFailure(error);
+      await prisma.smtpDelivery.update({ where: { id: delivery.id }, data: { status: "FAILED" } });
+      throw new MailDeliveryError(reason);
+    } finally {
+      transport.close();
+    }
+    await prisma.smtpDelivery.update({ where: { id: delivery.id }, data: { status: "SENT" } });
     return true;
   }
 
-  /**
-   * Backward-compatible method to send an offer email.
-   * Leverages the new real SMTP transport under the hood.
-   */
-  static async sendOfferMail(companyName: string, to: string, offerId: string): Promise<boolean> {
-    console.log(`[MailService] Preparing to send offer ${offerId} to ${companyName} (${to})`);
-    
+  static async sendOfferMail(companyName: string, to: string, offerId: string, accountId?: string) {
     const subject = `KobiKolay CRM: Sektörel Çözüm Önerimiz (Teklif ID: ${offerId})`;
     const html = `
       <div style="font-family: sans-serif; padding: 20px; color: #333;">
@@ -111,6 +62,6 @@ export class MailService {
       </div>
     `;
 
-    return this.sendEmail({ to, subject, html });
+    return this.sendEmail({ to, subject, html, accountId });
   }
 }

@@ -173,6 +173,8 @@ model MailLog {
   agency       Agency     @relation(fields: [agencyId], references: [id], onDelete: Cascade)
   sentBy       User?      @relation("SentMailLogs", fields: [sentById], references: [id])
 
+  delivery     SmtpDelivery?
+
   @@map("mail_logs")
 }
 
@@ -187,6 +189,21 @@ model Campaign {
   updatedAt   DateTime       @updatedAt @map("updated_at")
   logs        CampaignLog[]
 
+  categoryId       String? @map("category_id")
+  categoryName     String? @map("category_name")
+  templateId       String? @map("template_id")
+  ownerId          String? @map("owner_id")
+  smtpAccountId    String? @map("smtp_account_id")
+  smtpAccount      SmtpAccount? @relation(fields: [smtpAccountId], references: [id], onDelete: SetNull)
+  senderLabel      String? @map("sender_label")
+  recipients       Json?
+  cursor           Int @default(0)
+  sentCount        Int @default(0) @map("sent_count")
+  claimToken       String? @map("claim_token")
+  claimedAt        DateTime? @map("claimed_at")
+  pauseReason      String? @map("pause_reason")
+
+  @@index([smtpAccountId, status])
   @@map("campaigns")
 }
 
@@ -365,4 +382,44 @@ model EmailTemplate {
   updatedAt DateTime @updatedAt @map("updated_at")
 
   @@map("email_templates")
+}
+
+model SmtpAccount {
+  id          String   @id @default(cuid())
+  name        String
+  fromName    String   @map("from_name")
+  fromEmail   String   @map("from_email")
+  host        String
+  port        Int
+  security    String
+  username    String
+  password    String
+  replyTo     String?  @map("reply_to")
+  active      Boolean  @default(true)
+  testStatus  String   @default("unverified") @map("test_status")
+  testedAt    DateTime? @map("tested_at")
+  testError   String?  @map("test_error")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+  campaigns   Campaign[]
+
+  @@map("smtp_accounts")
+}
+
+// Immutable sender snapshot keeps history readable after an account is renamed or deleted.
+model SmtpDelivery {
+  id          String    @id @default(cuid())
+  accountId   String    @map("account_id")
+  accountName String    @map("account_name")
+  fromEmail   String    @map("from_email")
+  fromName    String    @map("from_name")
+  mailLogId   String?   @unique @map("mail_log_id")
+  mailLog     MailLog?  @relation(fields: [mailLogId], references: [id], onDelete: SetNull)
+  recipient   String
+  subject     String
+  status      MailStatus @default(PENDING)
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  @@index([createdAt])
+  @@map("smtp_deliveries")
 }

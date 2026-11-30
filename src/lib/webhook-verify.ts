@@ -1,41 +1,21 @@
-import crypto from "crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { SystemSettingService } from "@/services/SystemSettingService";
 
-/**
- * Verify Meta webhook signature (X-Hub-Signature-256)
- * Meta sends HMAC-SHA256 signature with every webhook POST request.
- * @see https://developers.facebook.com/docs/graph-api/webhooks/getting-started#verification-requests
- */
-export function verifyWebhookSignature(
-  rawBody: string,
-  signatureHeader: string | null
-): boolean {
-  const appSecret = process.env.META_APP_SECRET;
-  
-  // If app secret is not configured, log warning and allow (backwards compatible)
-  if (!appSecret) {
-    console.warn("[Webhook] META_APP_SECRET not configured — signature verification skipped");
-    return true;
-  }
+function equal(a: string, b: string) {
+  const left = Buffer.from(a);
+  const right = Buffer.from(b);
+  return left.length === right.length && timingSafeEqual(left, right);
+}
 
-  if (!signatureHeader) {
-    console.warn("[Webhook] Missing X-Hub-Signature-256 header");
-    return false;
-  }
+export async function verifyChallenge(section: "whatsapp" | "meta", candidate: string) {
+  const key = section === "whatsapp" ? "webhookSecret" : "webhookVerifyToken";
+  const saved = await SystemSettingService.get(section, key);
+  const expected = saved || process.env.META_WEBHOOK_VERIFY_TOKEN;
+  return !!expected && equal(candidate, expected);
+}
 
-  // Header format: "sha256=<hex_digest>"
-  const expectedSignature = signatureHeader.replace("sha256=", "");
-  const computedSignature = crypto
-    .createHmac("sha256", appSecret)
-    .update(rawBody, "utf-8")
-    .digest("hex");
-
-  // Use timing-safe comparison to prevent timing attacks
-  try {
-    return crypto.timingSafeEqual(
-      Buffer.from(expectedSignature, "hex"),
-      Buffer.from(computedSignature, "hex")
-    );
-  } catch {
-    return false;
-  }
+export async function verifyWebhookSignature(rawBody: string, signature: string | null) {
+  const secret = await SystemSettingService.get("meta", "appSecret") || process.env.META_APP_SECRET;
+  if (!secret || !signature || !/^sha256=[a-f0-9]{64}$/i.test(signature)) return false;
+  return equal(signature, "sha256=" + createHmac("sha256", secret).update(rawBody).digest("hex"));
 }

@@ -1,5 +1,5 @@
 import prisma from "@/lib/prisma";
-import { CampaignStatus, MailStatus, Prisma } from "@prisma/client";
+import { MailStatus, Prisma } from "@prisma/client";
 import { MailService } from "./MailService";
 import { AgencyService } from "@/services/AgencyService";
 import { escapeHtml, getBaseUrl } from "@/lib/utils";
@@ -96,120 +96,10 @@ export class CampaignService {
   }
 
   /**
-   * Dispatches a mass campaign to multiple agencies.
-   */
-  static async dispatchCampaign(campaignId: string, filter: CampaignFilter) {
-    const campaign = await prisma.campaign.findUnique({
-      where: { id: campaignId }
-    });
-
-    if (!campaign) throw new Error("Kampanya bulunamadı");
-
-    const targets = await this.getTargetAgencies(filter);
-    await prisma.campaign.update({
-      where: { id: campaignId },
-      data: { status: CampaignStatus.SENDING }
-    });
-
-    
-    // Progressive rate limiting: 500ms base + 2s extra every 10 emails
-    const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-    
-    for (let i = 0; i < targets.length; i++) {
-      const agency = targets[i];
-      const email = agency.contacts[0]?.email;
-      if (!email) continue;
-
-      // Progressive bekleme: her 10 mailde +2 saniye ekle
-      const baseDelay = 500; // 500ms temel bekleme
-      const extraDelay = Math.floor(i / 10) * 2000; // Her 10 mailde +2sn
-      if (i > 0) await delay(baseDelay + extraDelay);
-
-      try {
-        const emailSubject = campaign.subject ? this.templateParser(campaign.subject, agency) : "KobiKolay Tanıtım";
-        const rawHtml = this.buildCampaignEmail(campaign.content, agency);
-
-        // Create MailLog record first to get trackingId
-        const mailLog = await prisma.mailLog.create({
-          data: {
-            agencyId: agency.id,
-            subject: emailSubject,
-            content: `Kampanya E-postası: ${campaign.name}`,
-            status: MailStatus.PENDING,
-          }
-        });
-
-        const tid = mailLog.trackingId;
-        const baseUrl = getBaseUrl();
-        const trackingPixel = `<img src="${baseUrl}/api/track?tid=${tid}&type=open" width="1" height="1" style="display:none;border:0;" alt="" />`;
-
-        // Wrap links for tracking
-        let trackedHtml = rawHtml;
-
-        const lastDivIndex = trackedHtml.lastIndexOf('</div>');
-        if (lastDivIndex !== -1) {
-          trackedHtml = trackedHtml.slice(0, lastDivIndex) + trackingPixel + trackedHtml.slice(lastDivIndex);
-        } else {
-          trackedHtml += trackingPixel;
-        }
-
-        // Send actual email via SMTP
-        await MailService.sendEmail({
-          to: email,
-          subject: emailSubject,
-          html: trackedHtml,
-        });
-
-        // Update MailLog status to SENT
-        await prisma.mailLog.update({
-          where: { id: mailLog.id },
-          data: {
-            status: MailStatus.SENT,
-            sentAt: new Date(),
-          }
-        });
-
-        await prisma.campaignLog.create({
-          data: {
-            campaignId: campaignId,
-            agencyId: agency.id,
-            status: MailStatus.SENT,
-            sentAt: new Date()
-          }
-        });
-
-        await AgencyService.updateLastInteraction(agency.id);
-      } catch (error: any) {
-        await prisma.campaignLog.create({
-          data: {
-            campaignId: campaignId,
-            agencyId: agency.id,
-            status: MailStatus.FAILED,
-            errorMessage: error.message || "Bilinmeyen hata"
-          }
-        });
-      }
-    }
-
-    try {
-      await prisma.campaign.update({
-        where: { id: campaignId },
-        data: { 
-          status: CampaignStatus.COMPLETED,
-          targetCount: targets.length
-        }
-      });
-    } catch (statusError) {
-      console.error(`[CampaignService] Failed to update campaign ${campaignId} status to COMPLETED:`, statusError);
-    }
-
-    return { success: true, count: targets.length };
-  }
-
-  /**
    * Sends an individual email directly to one agency from Inbox / Offer Hub
    */
-  static async sendIndividualEmail(agencyId: string, subject: string, plainTextContent: string, newCategoryId?: string) {
+  static async sendIndividualEmail(agencyId: string, subject: string, plainTextContent: string, newCategoryId?: string, senderId?: string) {
+    if (!senderId) throw new Error("Bir gönderici hesabı seçin.");
     const agency = await prisma.agency.findUnique({
       where: { id: agencyId },
       include: { category: true }
@@ -276,6 +166,7 @@ export class CampaignService {
 
     // Send real email via SMTP
     await MailService.sendEmail({
+      accountId: senderId, mailLogId: mailLog.id,
       to: toEmail,
       subject: parsedSubject,
       html: trackedHtml,

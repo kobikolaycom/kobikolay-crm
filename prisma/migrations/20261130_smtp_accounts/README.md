@@ -1,0 +1,15 @@
+# SMTP hesaplarını devreye alma
+
+`INTEGRATIONS_ENCRYPTION_KEY` standart Base64 ile kodlanmış rastgele 32 bayttır. Üretim anahtarını Vercel projesinin Production ortamında Sensitive olarak ve yedeklerin geri yüklenmesini sağlayacak yetkili parola kasasında saklayın. Değerini ortam günlüklerine veya GitHub’a yazmayın. Preview ve geliştirme ortamlarını ayrı veritabanı ve anahtarla çalıştırın.
+
+1. Devam eden eski toplu gönderimlerin bitmesini bekleyin. Yedekleme, geçiş ve yayın boyunca eski sürümde ayar düzenlemelerini ve gönderimleri duraklatın.
+2. PostgreSQL sürümüyle uyumlu `pg_dump` ve `pg_restore` kurulu bir yönetim ortamında `DATABASE_URL` ve üretim şifreleme anahtarını gizli ortam değişkenleriyle sağlayın. Bağlantı havuzu kullanılıyorsa aynı veritabanının doğrudan bağlantısını `DIRECT_URL` olarak tanımlayın. `npm ci` ile bu sürümün Prisma istemcisini hazırlayın.
+3. Sürekli saklanan özel bir diskte **yeni bir dosya yolu** ile `node prisma/migrations/20261130_smtp_accounts/apply.cjs --apply /private/backups/crm-before-smtp.dump.enc` çalıştırın. Komut tüm veritabanını tutarlı PostgreSQL arşivine alır, akış sırasında şifreler ve arşivin tamamını okuyup doğrular. Ardından tek işlemde şemayı ve mevcut ayarları taşır. Hata halinde veritabanı işlemi geri alınır. İşlem tamamlandıktan sonra aynı komut ikinci bir hesap oluşturmaz.
+4. `node prisma/migrations/20261130_smtp_accounts/apply.cjs --check` anahtarı, şemayı ve kayıtlı sırların çözülebildiğini kontrol eder. İlk Vercel üretim derlemesi aşağıdaki özel depoya yedek alarak geçişi uygular. Sonraki üretim derlemeleri anahtar ve şema kontrolünü tekrarlar.
+5. Önceki sürüme dönüş gerekirse gönderimleri kapatın. Yedek dosyasını aynı anahtarla `--verify-backup /private/backups/crm-before-smtp.dump.enc` ile doğrulayın. **Boş bir kurtarma veritabanına** bağlantı verip `--restore-to-empty /private/backups/crm-before-smtp.dump.enc` çalıştırın. Önceki sürümü bu kopyaya bağlı yayınlayın. Yedek anından sonraki kayıtları uzlaştırmak için güncel veritabanını koruyun.
+
+Eski SMTP ayarı ilk hesaba taşınır. 465 portu ve eski SSL seçimi doğrudan TLS, diğer eski bağlantılar STARTTLS kullanır. Önceden gönderilmiş maillerin gönderen hesabı bilinmediği için bu kayıtlara hesap ataması yapılmaz. Otomatik ekip bildirimleri ve raporlar en eski aktif hesabı kullanır. Mailing her zaman onay ekranındaki hesabı kullanır.
+
+## Vercel üzerinden ilk geçiş
+
+Üretim projesine bağlı özel Blob deposu `CRM_BACKUP_STORE_ID` ve `CRM_BACKUP_READ_WRITE_TOKEN` değişkenlerini sağlar. Derleme tamamlandıktan sonra `--apply-vercel` önce tam PostgreSQL arşivini şifreler ve bu depoya yükler. Kayıtlı nesneyi ayrı bir dosyaya indirir, şifre doğrulamasından geçirir ve `pg_restore` ile arşivin tamamını okur. Bu adımlar tamamlandığında şema ve veri geçişini başlatır. Geçiş sonrasında süren derlemeler yedeği değiştirmez. Arşiv yolu başarılı üretim derlemesinde `Private full database backup verified` satırında görünür. Geri yüklemek için özel depodan arşivi indirip 5. adımı uygulayın. Yedeğe ve üretim anahtarına yalnızca yetkili proje yöneticileri erişmelidir.

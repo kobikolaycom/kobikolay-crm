@@ -1,3 +1,4 @@
+import { DeliveryHistory } from "@/components/mailings/DeliveryHistory";
 import React from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
@@ -65,7 +66,7 @@ const filterTabs = [
 export default async function ActivitiesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ filter?: string; type?: string }>;
+  searchParams: Promise<{ filter?: string; type?: string; mailPage?: string }>;
 }) {
   const params = await searchParams;
   const currentFilter = params.filter || "all";
@@ -267,6 +268,7 @@ export default async function ActivitiesPage({
           </>
         )}
       </div>
+      {currentType === "all" && <DeliveryHistory path="/activities" filter={currentFilter} page={params.mailPage} />}
     </div>
   );
 }

@@ -6,7 +6,6 @@ import { canResetAgencyTestData } from "@/lib/agency-test-reset";
 import { getAgencyDateError, parseAgencyListParams } from "@/lib/agency-list-params";
 import { AgencyService } from "@/services/AgencyService";
 import { BusinessCategoryService } from "@/services/BusinessCategoryService";
-import { EmailTemplateService } from "@/services/EmailTemplateService";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { AgentsTableClient } from "./AgentsTableClient";
 
@@ -53,14 +52,12 @@ export default async function AgentsPage({ searchParams }: PageProps) {
   }
 
   const pageSize = 50;
-  const [list, options, templates, canReset] = await Promise.all([
+  const [list, options, canReset] = await Promise.all([
     AgencyService.list({ ...filters, take: pageSize }),
     AgencyService.getListFilterOptions(category.id, filters.btkZone, filters.province),
-    EmailTemplateService.list(),
     canResetAgencyTestData(session?.user),
   ]);
   const quality = options.quality;
-  const applicableTemplates = templates.filter((t: { categoryId: string | null }) => !t.categoryId || t.categoryId === category.id);
   return (
     <div className="space-y-6 p-6 lg:p-8">
       <PageHeader title="İşletmeler" description={category.name} />
@@ -90,7 +87,6 @@ export default async function AgentsPage({ searchParams }: PageProps) {
         initialSortBy={filters.sortBy}
         initialSortOrder={filters.sortOrder}
         initialCategoryId={category.id}
-        templates={JSON.parse(JSON.stringify(applicableTemplates))}
       />
       <details className="text-sm text-muted-foreground">
         <summary className="cursor-pointer">Veri kontrolü</summary>

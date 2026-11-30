@@ -104,19 +104,19 @@ export class MetaConversionsService {
       const result = await response.json();
 
       if (!response.ok) {
-        const errorMsg = result?.error?.message || JSON.stringify(result);
+        const errorMsg = "Conversions API isteği reddedildi (HTTP " + response.status + ").";
         console.error(`[MetaCAPI] Olay gönderilemedi: ${errorMsg}`);
         return { success: false, message: errorMsg };
       }
 
-      console.log(`[MetaCAPI] Olay gönderildi: ${params.eventName}`, result);
+      console.log(`[MetaCAPI] Olay gönderildi: ${params.eventName}`);
       return {
         success: true,
         message: `Olay başarıyla gönderildi. Events received: ${result.events_received || 0}`,
       };
     } catch (error: any) {
-      console.error("[MetaCAPI] API hatası:", error?.message || error);
-      return { success: false, message: error?.message || "API bağlantı hatası" };
+      console.error("[MetaCAPI] Bağlantı tamamlanamadı.");
+      return { success: false, message: "Conversions API bağlantısı tamamlanamadı." };
     }
   }
 
