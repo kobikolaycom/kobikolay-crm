@@ -39,3 +39,11 @@ Yıldız zorunlu alanı belirtir. Seçili kategori Excel dosyasının bağlamıd
 | T-A11 | Tam form 10, kısa form 5 sütunla yalnızca seçili kategorinin filtreli kayıtlarını verdi. | Geçti |
 
 24 uçtan uca kontrol ve 7 birim testi başarılı. Eski kısa form işletmesi düzenlendiğinde eski belge numarası, web sitesi, BTK ve il bilgisi korundu. Mükerrer belge numarası içe aktarılmadı ve yabancı anahtarsız kişi oluşmadı. Türkçe işletme araması ve filtreli Excel satır sayısı eşleşti. Yeni kategoriye bağlanan şablonla bir test e-postası, seçili gönderici üzerinden izole SMTP sunucusuna ulaştı. Üretim veritabanına test kaydı veya ileti eklenmedi.
+
+## Üretim yayını (Bölüm B)
+
+- [PR #4](https://github.com/kobikolaycom/kobikolay-crm/pull/4) ve `b70a2819d812938540159543884cdf65fab3a6db` üretime alındı. [Vercel dağıtımı](https://vercel.com/onurhan-sekers-projects/kobikolay-crm/JAthHHsPebFJNC3QRJBnnNvQnJoX) Ready; zorunlu/değişmez form tipi geçişi doğrulandı.
+- Canlı oturumda kategoriler listelendi. Yeni kategori ekranında tür seçilmeden kaydetme kapalı, iki tür seçildiğinde açık; taslak kaydedilmeden kapatıldı.
+- Canlı Seyahat Acenteleri TR formunda 10, B2B Sistemi TR kısa formunda 5 alan açıldı.
+- Kategorisiz indir/yükle devre dışı. Canlıdan indirilen iki `.xlsx` ayrı ayrı açıldı: Veri ve Açıklama sayfaları, sırasıyla 10/5 alan, ÖRNEK satırı, Türkçe başlıklar ve 11/6 açıklama satırı doğrulandı.
+- Canlıda kayıt oluşturulmadı. A ve B tamamlandıktan sonra veri sıfırlaması hazırlığı başladı.

@@ -421,14 +421,28 @@ async function verify(db, storage) {
   check(Object.values(after).every(n => n === 0) && kept && emptyQueue(pending) && files === 0, "Post-reset data or settings differ from empty-state snapshot");
 }
 async function abort(db) {
-  await tx(db, async client => {
+  const result = await tx(db, async client => {
     const state = await journal(client);
+    if (!state) {
+      check(await guardCount(client) === 0, "Reset journal missing while write guards remain");
+      return { alreadyOpen: true, data: await counts(client), queue: await queue(client) };
+    }
     check(state && ["paused", "backedUp"].includes(state.phase), "Abort is allowed only before database deletion");
     await lockTables(client);
+    await frozen(client, state);
+    const before = await counts(client);
+    const beforeQueue = await queue(client);
+    check(equal(before, state.before) && equal(beforeQueue, state.queueBefore), "CRM data or queue differs from the pre-reset snapshot");
     await removeGuards(client);
     await client.systemSetting.delete({ where: { category_key: marker } });
+    const after = await counts(client);
+    check(equal(before, after) && equal(beforeQueue, await queue(client)), "Data changed while releasing maintenance");
+    check(equal(await retained(client, state.hasMigrations, state.clearLogo), state.retained), "Retained users or settings changed while releasing maintenance");
+    return { before, after, queue: beforeQueue, preserved: retainedCounts(state.retained), temporaryWriteGuards: 0, deletionPerformed: false };
   });
   console.log("Reset aborted without deleting CRM data; write guards removed.");
+  log("Maintenance release verification", result);
+  return result;
 }
 async function run() {
   if (process.env.VERCEL_ENV !== "production") { console.log("Production CRM reset skipped outside production."); return; }
@@ -440,7 +454,12 @@ async function run() {
       case "--backup": return await backupPrepared(db, productionStorage);
       case "--execute": return await execute(db, productionStorage);
       case "--verify": return await verify(db, productionStorage);
-      case "--abort": return await abort(db);
+      case "--abort": {
+        const result = await abort(db);
+        // Read-only audit of the still-preserved operational file store.
+        log("Operational storage retained during aborted reset", { files: (await productionStorage.list()).length });
+        return result;
+      }
       default: fail("Explicit reset phase is required");
     }
   } finally { await db.$disconnect(); }
