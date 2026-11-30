@@ -116,7 +116,7 @@ export async function POST(req: NextRequest) {
                 for (const row of candidates) {
                   if (!inserted.has(row.agency.id!)) {
                     skipped++;
-                    errors.push(`Satır ${row.rowNumber}: belge numarası zaten kayıtlı.`);
+                    errors.push(`Satır ${row.rowNumber}: belge numarası seçili kategoride zaten kayıtlı.`);
                   }
                 }
               } catch {
@@ -128,7 +128,7 @@ export async function POST(req: NextRequest) {
             const processed = Math.min(index + batchSize, total);
             send({ type: "progress", processed, total, percent: Math.round(processed / total * 100), created, skipped });
           }
-          send({ type: "done", success: true, created, skipped, examplesSkipped, total, errors: errors.slice(0, 20) });
+          send({ type: "done", success: created > 0, created, skipped, examplesSkipped, total, errors: errors.slice(0, 20) });
         } catch {
           send({ type: "error", error: "İçe aktarım tamamlanamadı. Eklenen kayıtları kontrol edin." });
         } finally {

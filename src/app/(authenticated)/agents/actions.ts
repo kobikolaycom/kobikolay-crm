@@ -124,15 +124,15 @@ export async function createAgencyAction(data: AgencyFormInput) {
 
   const { category, values } = await checkedAgencyForm(prisma, data);
 
-  // Duplicate TURSAB number check
+  // A document number uniquely identifies a business within its category.
   if (values.documentNo) {
     const existing = await prisma.agency.findFirst({
-      where: { documentNo: values.documentNo },
+      where: { categoryId: category.id, documentNo: values.documentNo },
       select: { id: true, companyName: true },
     });
     if (existing) {
       throw new Error(
-        `Bu TÜRSAB numarası zaten kayıtlı: "${existing.companyName}" (${values.documentNo})`
+        `Bu kategoride TÜRSAB numarası zaten kayıtlı: "${existing.companyName}" (${values.documentNo})`
       );
     }
   }
@@ -190,10 +190,10 @@ export async function updateAgencyAction(id: string, data: AgencyFormInput) {
 
     if (travel) {
       const duplicate = await tx.agency.findFirst({
-        where: { documentNo: values.documentNo, id: { not: id } },
+        where: { categoryId: category.id, documentNo: values.documentNo, id: { not: id } },
         select: { companyName: true },
       });
-      if (duplicate) throw new Error(`Bu TÜRSAB numarası zaten kayıtlı: "${duplicate.companyName}" (${values.documentNo})`);
+      if (duplicate) throw new Error(`Bu kategoride TÜRSAB numarası zaten kayıtlı: "${duplicate.companyName}" (${values.documentNo})`);
     }
 
     // Editing a short-form record preserves any older full-form data.

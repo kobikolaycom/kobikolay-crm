@@ -51,7 +51,7 @@ export const businessForms: Record<BusinessFormType, {
     templateFilename: "ornek-seyahat-acentesi.xlsx",
     fields: [
       { ...company, label: "Firma Adı", example: "ÖRNEK Şeker Seyahat Acentesi", placeholder: "Örn: ABC Turizm Ltd. Şti." },
-      { key: "documentNo", label: "TÜRSAB / Belge No", required: true, format: "Benzersiz belge numarası (metin)", example: "0012345", placeholder: "Örn: 12345", width: 24 },
+      { key: "documentNo", label: "TÜRSAB / Belge No", required: true, format: "Seçili kategoride benzersiz belge numarası (metin)", example: "0012345", placeholder: "Örn: 12345", width: 24 },
       { ...person, label: "Yetkili Kişi", placeholder: "Ad Soyad" },
       { ...phone, placeholder: "0212 XXX XX XX" },
       { ...email, placeholder: "info@firma.com" },

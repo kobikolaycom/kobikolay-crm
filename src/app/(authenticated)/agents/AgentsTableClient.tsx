@@ -42,6 +42,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
+import { cn } from "@/lib/utils";
 import { deleteAgencyAction, createAgencyAction, resetBatchImportedAgenciesAction, updateAgencyAction } from "./actions";
 import { useRouter, useSearchParams, usePathname } from "next/navigation";
 import { useDebouncedCallback } from "use-debounce";
@@ -350,6 +351,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
       const decoder = new TextDecoder();
       let buffer = "";
 
+      let finished = false;
       if (reader) {
         while (true) {
           const { done, value } = await reader.read();
@@ -371,9 +373,14 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
                 setImportCreatedLive(msg.created);
                 setImportSkippedLive(msg.skipped);
               } else if (msg.type === "done") {
+                finished = true;
                 setImportResult(msg);
-                toast.success(`${msg.created} işletme eklendi, ${msg.examplesSkipped} örnek satır atlandı.`);
+                const summary = `${msg.created} işletme eklendi, ${msg.skipped} satır atlandı.`;
+                if (!msg.created) toast.warning("Yeni işletme eklenmedi. " + summary);
+                else if (msg.skipped > msg.examplesSkipped) toast.warning(summary);
+                else toast.success(summary);
               } else if (msg.type === "error") {
+                finished = true;
                 setImportError(msg.error);
               }
             } catch {
@@ -382,6 +389,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
           }
         }
       }
+      if (!finished) setImportError("Aktarım kesildi. Eklenen kayıtları kontrol edin.");
     } catch (err) {
       setImportError("İçe aktarma sırasında hata oluştu.");
     } finally {
@@ -399,6 +407,16 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
     setImportTotal(0);
     setImportCreatedLive(0);
     setImportSkippedLive(0);
+  };
+
+  const showImportedCategory = () => {
+    setShowImportDialog(false);
+    window.location.assign(`${pathname}?${new URLSearchParams({ categoryId: importCategoryId })}`);
+  };
+
+  const closeImport = () => {
+    if (importResult?.created) showImportedCategory();
+    else setShowImportDialog(false);
   };
 
   // Reset Batch Imported Agencies
@@ -1202,7 +1220,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
           router.refresh();
         }} />}
       {/* ─── EXCEL IMPORT DIALOG ─── */}
-      <Dialog open={showImportDialog} onOpenChange={open => { if (!importing) setShowImportDialog(open); }}>
+      <Dialog open={showImportDialog} onOpenChange={open => { if (!importing && !open) closeImport(); }}>
         <DialogContent className="sm:max-w-lg rounded-2xl">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
@@ -1326,10 +1344,11 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
 
             {/* Import Result */}
             {importResult && (
-              <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 space-y-2">
-                <div className="flex items-center gap-2 text-emerald-700 font-semibold text-sm">
-                  <CheckCircle2 size={16} /> İçe Aktarma Tamamlandı
+              <div className={cn("border rounded-xl p-4 space-y-2", importResult.created > 0 ? "bg-emerald-50 border-emerald-200" : "bg-amber-50 border-amber-200")}>
+                <div className={cn("flex items-center gap-2 font-semibold text-sm", importResult.created > 0 ? "text-emerald-700" : "text-amber-800")}>
+                  {importResult.created > 0 ? <><CheckCircle2 size={16} /> İçe aktarma tamamlandı</> : "Yeni işletme eklenmedi"}
                 </div>
+                <p className="text-sm font-medium">{importCategory?.name}</p>
                 <div className="grid grid-cols-3 gap-3 text-center">
                   <div>
                     <div className="text-xl font-bold text-emerald-600">{importResult.created}</div>
@@ -1355,7 +1374,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
           </div>
 
           <DialogFooter>
-            <Button variant="outline" onClick={() => setShowImportDialog(false)} disabled={importing} className="rounded-xl">
+            <Button variant="outline" onClick={closeImport} disabled={importing} className="rounded-xl">
               {importResult ? "Kapat" : "İptal"}
             </Button>
             {!importResult && (
@@ -1365,12 +1384,8 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
               </Button>
             )}
             {importResult && (
-              <Button onClick={() => {
-                setShowImportDialog(false);
-                if (importCategoryId === initialCategoryId) router.refresh();
-                else router.push(`${pathname}?${new URLSearchParams({ categoryId: importCategoryId })}`);
-              }} className="gap-2 rounded-xl">
-                <RefreshCw size={16} /> Sayfayı Yenile
+              <Button onClick={showImportedCategory} className="gap-2 rounded-xl">
+                <RefreshCw size={16} /> İşletmeleri Gör
               </Button>
             )}
           </DialogFooter>
@@ -1414,7 +1429,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
             </DialogTitle>
             <DialogDescription>
               {newCategory?.name} · {newCategory && businessForms[newCategory.formType].label}
-              {newCategory?.formType === "TRAVEL_AGENCY" && " — TÜRSAB numarası mükerrer olamaz."}
+              {newCategory?.formType === "TRAVEL_AGENCY" && " — TÜRSAB numarası seçili kategoride mükerrer olamaz."}
             </DialogDescription>
           </DialogHeader>
 

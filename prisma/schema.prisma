@@ -47,7 +47,7 @@ model User {
 model Agency {
   id               String         @id @default(cuid())
   companyName      String         @map("company_name")
-  documentNo       String         @unique @map("document_no")
+  documentNo       String         @map("document_no")
   btkZone          String?        @map("btk_zone")
   website          String?
   authorizedPerson String?        @map("authorized_person")
@@ -70,6 +70,7 @@ model Agency {
   categoryId       String?        @map("category_id")
   category         BusinessCategory? @relation(fields: [categoryId], references: [id])
 
+  @@unique([categoryId, documentNo], map: "agencies_category_id_document_no_key")
   @@index([categoryId, status, representativeId], map: "agencies_report_scope_idx")
   @@map("agencies")
 }
