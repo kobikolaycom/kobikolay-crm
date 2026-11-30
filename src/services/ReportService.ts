@@ -1,3 +1,4 @@
+import { messagingEnabled } from "@/lib/messaging";
 import prisma from "@/lib/prisma";
 import { MailService } from "./MailService";
 import { REPORT_BUSINESS_CATEGORY_SETTING, SystemSettingService } from "./SystemSettingService";
@@ -240,7 +241,7 @@ export class ReportService {
       });
 
       // Messages sent (conversations where user sent messages)
-      const messages = await prisma.conversationMessage.findMany({
+      const messages = messagingEnabled ? await prisma.conversationMessage.findMany({
         where: {
           senderType: "agent",
           senderName: user.name,
@@ -248,7 +249,7 @@ export class ReportService {
           conversation: { channelType: { not: "MANUAL_NOTE" } },
         },
         select: { conversation: { select: { channelType: true } } },
-      });
+      }) : [];
 
       // Tasks completed (status changed to COMPLETED within this period)
       const tasksCompleted = await prisma.activity.count({
@@ -395,7 +396,7 @@ export class ReportService {
 
     // ─── Unanswered Messages ───
     const unansweredMessages: UnansweredMessage[] = [];
-    const openConvos = agency ? await prisma.conversation.findMany({
+    const openConvos = messagingEnabled && agency ? await prisma.conversation.findMany({
       where: {
         agency: { is: agency },
         status: "OPEN",
@@ -609,11 +610,11 @@ export class ReportService {
       <div style="font-size:28px;font-weight:900;color:#16a34a;">${data.totalCalls}</div>
       <div style="font-size:11px;color:#22c55e;font-weight:700;margin-top:4px;">📞 Arama</div>
     </td>
-    <td style="width:8px;"></td>
+    ${messagingEnabled ? `<td style="width:8px;"></td>
     <td style="${s.statBox('#faf5ff')}">
       <div style="font-size:28px;font-weight:900;color:#7c3aed;">${data.totalMessages}</div>
       <div style="font-size:11px;color:#8b5cf6;font-weight:700;margin-top:4px;">💬 Mesaj</div>
-    </td>
+    </td>` : ""}
     <td style="width:8px;"></td>
     <td style="${s.statBox('#fefce8')}">
       <div style="font-size:28px;font-weight:900;color:#ca8a04;">${data.totalTasksCompleted}</div>
@@ -717,33 +718,35 @@ export class ReportService {
     html += `</table></div>`;
 
     // Messages breakdown
-    html += `
+    if (messagingEnabled) {
+      html += `
 <div style="${s.card}">
   <div style="background:linear-gradient(135deg,#7c3aed,#a855f7);padding:20px 24px;">
-    <h2 style="${s.cardHeaderText}">💬 Mesajlaşma Detayı</h2>
+      <h2 style="${s.cardHeaderText}">💬 Mesajlaşma Detayı</h2>
   </div>
   <table width="100%" cellpadding="0" cellspacing="0">
-    <tr style="background:#f8fafc;">
-      <th style="${s.th}">Personel</th>
-      <th style="${s.th}">WhatsApp</th>
-      <th style="${s.th}">Instagram</th>
-      <th style="${s.th}">Messenger</th>
-      <th style="${s.th}">Toplam</th>
-    </tr>`;
+      <tr style="background:#f8fafc;">
+        <th style="${s.th}">Personel</th>
+        <th style="${s.th}">WhatsApp</th>
+        <th style="${s.th}">Instagram</th>
+        <th style="${s.th}">Messenger</th>
+        <th style="${s.th}">Toplam</th>
+      </tr>`;
 
-    for (const u of data.userStats) {
-      if (u.messagesTotal === 0 && data.type === "daily") continue;
-      html += `
-    <tr>
-      <td style="${s.tdBold}">${u.userName}</td>
-      <td style="${s.td}">${u.messagesWhatsapp}</td>
-      <td style="${s.td}">${u.messagesInstagram}</td>
-      <td style="${s.td}">${u.messagesMessenger}</td>
-      <td style="${s.tdBold}">${u.messagesTotal}</td>
-    </tr>`;
+      for (const u of data.userStats) {
+        if (u.messagesTotal === 0 && data.type === "daily") continue;
+        html += `
+      <tr>
+        <td style="${s.tdBold}">${u.userName}</td>
+        <td style="${s.td}">${u.messagesWhatsapp}</td>
+        <td style="${s.td}">${u.messagesInstagram}</td>
+        <td style="${s.td}">${u.messagesMessenger}</td>
+        <td style="${s.tdBold}">${u.messagesTotal}</td>
+      </tr>`;
+      }
+
+      html += `</table></div>`;
     }
-
-    html += `</table></div>`;
 
     // Task/Note breakdown
     html += `
@@ -785,7 +788,7 @@ export class ReportService {
       <th style="${s.th}">Personel</th>
       <th style="${s.th}">📧</th>
       <th style="${s.th}">📞</th>
-      <th style="${s.th}">💬</th>
+      ${messagingEnabled ? `<th style="${s.th}">💬</th>` : ""}
       <th style="${s.th}">✅</th>
       <th style="${s.th}">Puan</th>
     </tr>`;
@@ -798,7 +801,7 @@ export class ReportService {
       <td style="${s.tdBold}">${u.userName}</td>
       <td style="${s.td}">${u.mailsSent}</td>
       <td style="${s.td}">${u.callsTotal}</td>
-      <td style="${s.td}">${u.messagesTotal}</td>
+      ${messagingEnabled ? `<td style="${s.td}">${u.messagesTotal}</td>` : ""}
       <td style="${s.td}">${u.tasksCompleted}</td>
       <td style="${s.td}"><span style="${s.badge('#0f172a', '#ffffff')};font-size:14px;">${u.score}</span></td>
     </tr>`;
@@ -878,7 +881,7 @@ export class ReportService {
     }
 
     // Unanswered messages
-    if (data.unansweredMessages.length > 0) {
+    if (messagingEnabled && data.unansweredMessages.length > 0) {
       html += `
 <div style="${s.card}">
   <div style="background:linear-gradient(135deg,#0284c7,#38bdf8);padding:20px 24px;">

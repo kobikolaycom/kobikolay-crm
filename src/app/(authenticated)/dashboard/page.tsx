@@ -1,3 +1,4 @@
+import { messagingEnabled } from "@/lib/messaging";
 import Link from "next/link";
 import { Building2, MessageSquare, Send, Calendar, Phone, ClipboardList, ArrowUpRight, Clock } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -21,7 +22,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   const { stats, totalOperations, recentOperations, conversations, tasks } = await getDashboardReport(selected.id);
   const statCards = [
     { key: "totalAgencies", label: "Toplam İşletme", value: stats.totalAgencies, icon: Building2, href: `/agents?categoryId=${encodeURIComponent(selected.id)}`, color: "text-primary bg-primary/10" },
-    { key: "activeConversations", label: "Aktif Sohbetler", value: stats.activeConversations, icon: MessageSquare, color: "text-green-600 bg-green-50" },
+    ...(stats.activeConversations !== undefined ? [{ key: "activeConversations", label: "Aktif Sohbetler", value: stats.activeConversations, icon: MessageSquare, color: "text-green-600 bg-green-50" }] : []),
     { key: "pendingTasks", label: "Bekleyen Görev", value: stats.pendingTasks, icon: Calendar, color: "text-amber-600 bg-amber-50" },
     { key: "sentPromotions", label: "Gönderilen Tanıtım", value: stats.sentPromotions, icon: Send, href: reportHref("/activities", selected.id, { type: "EMAIL" }), color: "text-purple-600 bg-purple-50" },
     { key: "totalCalls", label: "Yapılan Arama", value: stats.totalCalls, icon: Phone, href: reportHref("/activities", selected.id, { type: "CALL_LOG" }), color: "text-blue-600 bg-blue-50" },
@@ -30,15 +31,15 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
     {title}{picker}
     <div className="flex flex-wrap gap-3 items-center justify-between"><h2 className="text-lg font-semibold">{selected.name}</h2>
       {access?.canExport && <ReportExportButton key={`${selected.id}:${totalOperations}`} categoryId={selected.id} kind="dashboard" filters={emptyReportFilters} expectedRows={totalOperations} />}</div>
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4" data-testid="dashboard-stats">
+    <div className={`grid grid-cols-1 sm:grid-cols-2 gap-4 ${messagingEnabled ? "lg:grid-cols-5" : "lg:grid-cols-4"}`} data-testid="dashboard-stats">
       {statCards.map(card => {
         const content = <><div><span className="text-xs text-muted-foreground font-semibold uppercase">{card.label}</span><p data-testid={`stat-${card.key}`} data-value={card.value} className="text-3xl font-extrabold mt-2">{card.value.toLocaleString("tr-TR")}</p></div><div className={`w-11 h-11 shrink-0 rounded-xl flex items-center justify-center ${card.color}`}><card.icon size={21} /></div></>;
         const cls = "glass-card rounded-2xl p-5 border shadow-sm flex gap-2 items-center justify-between";
         return card.href ? <Link prefetch={false} key={card.key} href={card.href} className={`${cls} hover:border-primary/40`}>{content}</Link> : <div key={card.key} className={cls}>{content}</div>;
       })}
     </div>
-    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-      <section className="lg:col-span-2 glass-card rounded-2xl border bg-white overflow-hidden">
+    <div className={messagingEnabled ? "grid grid-cols-1 lg:grid-cols-3 gap-6" : "grid gap-6"}>
+      {conversations && <section className="lg:col-span-2 glass-card rounded-2xl border bg-white overflow-hidden">
         <h3 className="font-semibold flex items-center gap-2 p-5 border-b"><MessageSquare size={18} /> Son Sohbetler</h3>
         <div className="divide-y max-h-[380px] overflow-y-auto">
           {!conversations.length && <p className="p-10 text-center text-muted-foreground">Bu kategoride henüz sohbet bulunmuyor.</p>}
@@ -47,7 +48,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
             <div className="flex flex-col items-end gap-1"><Badge variant="outline">{conversation.status === "OPEN" ? "Aktif" : "Kapandı"}</Badge><span className="text-xs text-muted-foreground whitespace-nowrap">{trDate(conversation.updatedAt)}</span></div>
           </Link>)}
         </div>
-      </section>
+      </section>}
       <section className="glass-card rounded-2xl border bg-white overflow-hidden">
         <h3 className="font-semibold flex items-center gap-2 p-5 border-b"><Calendar size={18} /> Bekleyen Görevler ({stats.pendingTasks.toLocaleString("tr-TR")})</h3>
         <div className="divide-y max-h-[380px] overflow-y-auto">

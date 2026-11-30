@@ -21,7 +21,7 @@ export async function createReportWorkbook(db: Prisma.TransactionClient, categor
   const representative = applied.representativeId === "all" ? "Tümü" : applied.representativeId === "unassigned" ? "Atanmamış" :
     (await getRepresentativeOptions(category.id, db)).find(rep => rep.id === applied.representativeId)?.name || "Bu kategoride temsilci yok";
   const summaryRows: (string | number)[][] = [["Kategori", category.name], ["Kayıt tarihi filtresi", periodLabels[applied.period]], ["İşlem türü", typeLabels[applied.type]], ["Temsilci", representative], ["İşlem sayısı", first.total]];
-  if (stats) summaryRows.push(["Toplam İşletme", stats.totalAgencies], ["Aktif Sohbetler", stats.activeConversations], ["Bekleyen Görev", stats.pendingTasks], ["Gönderilen Tanıtım", stats.sentPromotions], ["Yapılan Arama", stats.totalCalls]);
+  if (stats) summaryRows.push(["Toplam İşletme", stats.totalAgencies], ...(stats.activeConversations === undefined ? [] : [["Aktif Sohbetler", stats.activeConversations]]), ["Bekleyen Görev", stats.pendingTasks], ["Gönderilen Tanıtım", stats.sentPromotions], ["Yapılan Arama", stats.totalCalls]);
   const summary = XLSX.utils.aoa_to_sheet(summaryRows);
   summary["!cols"] = [{ wch: 28 }, { wch: 45 }];
   let sheet = XLSX.utils.aoa_to_sheet([operationHeaders]);

@@ -1,5 +1,6 @@
 "use client";
 
+import { messagingEnabled } from "@/lib/messaging";
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -46,8 +47,8 @@ export function ReportCategorySettings({ categories, selectedId }: {
         </select>
         <p id="report-category-help" className="text-sm text-muted-foreground">
           {categoryId
-            ? "Raporda yalnızca bu kategorinin sıcak fırsatları, geciken görevleri ve yanıtsız mesajları listelenir."
-            : "Kategori seçilmediğinde rapora sıcak fırsatlar, geciken görevler ve yanıtsız mesajlar eklenmez."}
+            ? `Raporda yalnızca bu kategorinin sıcak fırsatları${messagingEnabled ? ", geciken görevleri ve yanıtsız mesajları" : " ve geciken görevleri"} listelenir.`
+            : `Kategori seçilmediğinde rapora sıcak fırsatlar${messagingEnabled ? ", geciken görevler ve yanıtsız mesajlar" : " ve geciken görevler"} eklenmez.`}
         </p>
         <Button type="submit" disabled={pending || categoryId === selectedId}>Rapor ayarını kaydet</Button>
       </form>

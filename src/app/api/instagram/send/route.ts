@@ -1,3 +1,4 @@
+import { messagingEnabled } from "@/lib/messaging";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { InstagramService } from "@/services/InstagramService";
@@ -8,6 +9,7 @@ import { crmResetPaused, crmResetResponse } from "@/lib/crm-reset-maintenance";
  * Inbox'tan agent bir Instagram konuşmasına yanıt yazdığında çağrılır.
  */
 export async function POST(req: NextRequest) {
+  if (!messagingEnabled) return new Response(null, { status: 404 });
   const session = await auth();
   if (!session?.user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });

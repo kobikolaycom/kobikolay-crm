@@ -27,12 +27,15 @@ def check(test, detail):
 
 def expected(category):
     assert category in (A, B, EMPTY)
-    return json.loads(sql(f"""SELECT json_build_object(
+    counts = json.loads(sql(f"""SELECT json_build_object(
         'totalAgencies',(SELECT count(*) FROM agencies WHERE category_id='{category}' AND status <> 'DELETED'),
         'activeConversations',(SELECT count(*) FROM conversations WHERE agency_id IN (SELECT id FROM agencies WHERE category_id='{category}' AND status <> 'DELETED') AND status='OPEN' AND channel_type <> 'MANUAL_NOTE' AND id IN (SELECT conversation_id FROM conversation_messages)),
         'pendingTasks',(SELECT count(*) FROM activities WHERE agency_id IN (SELECT id FROM agencies WHERE category_id='{category}' AND status <> 'DELETED') AND status='PENDING' AND type IN ('TASK_ASSIGNMENT','SELF_REMINDER')),
         'sentPromotions',(SELECT count(*) FROM mail_logs WHERE agency_id IN (SELECT id FROM agencies WHERE category_id='{category}' AND status <> 'DELETED') AND status='SENT') + (SELECT count(*) FROM campaign_logs WHERE agency_id IN (SELECT id FROM agencies WHERE category_id='{category}' AND status <> 'DELETED') AND status='SENT'),
         'totalCalls',(SELECT count(*) FROM activities WHERE agency_id IN (SELECT id FROM agencies WHERE category_id='{category}' AND status <> 'DELETED') AND type='CALL_LOG'))"""))
+    if os.environ.get("NEXT_PUBLIC_CRM_MESSAGING_ENABLED") != "true":
+        del counts["activeConversations"]
+    return counts
 
 def history_expected(category, period="all", kind="all", rep="all"):
     assert category in (A, B, EMPTY)
@@ -101,6 +104,10 @@ with sync_playwright() as pw:
         assert int(visible_testid(page, "report-total").get_attribute("data-total")) == history_expected(cat)
         assert visible_testid(page, "report-operation-row").count() == min(10, history_expected(cat))
         assert all(r.get_attribute("data-category-id") == cat for r in visible_testid(page, "report-operation-row").all())
+        if "activeConversations" not in actual:
+            assert page.get_by_test_id("stat-activeConversations").count() == 0
+            assert page.get_by_text("Son Sohbetler", exact=True).count() == 0
+            assert page.locator('a[href="/inbox"]').count() == 0
         if cat in (A, B):
             prefix = "/agents/" + ("a-" if cat == A else "b-")
             assert all(row.get_attribute("href").startswith(prefix) for marker in ("report-conversation", "report-task") for row in visible_testid(page, marker).all())
@@ -116,6 +123,22 @@ with sync_playwright() as pw:
         assert all(r.get_attribute("data-category-id") == cat for r in visible_testid(page, "report-operation-row").all())
         assert "SİSTEM GENELİ RAPOR" not in page.locator("main").inner_text()
         return count
+
+    if os.environ.get("NEXT_PUBLIC_CRM_MESSAGING_ENABLED") != "true":
+        messages_before = int(sql("SELECT count(*) FROM conversation_messages WHERE conversation_id LIKE 'chat-%'"))
+        assert messages_before > 0
+        p.goto(base + "/inbox?conversationId=chat-a-1")
+        p.wait_for_url(re.compile(r"/dashboard(?:\?|$)"))
+        p.goto(base + "/agents/a-1")
+        expect(p.get_by_role("button", name="Notlar", exact=True)).to_be_visible()
+        expect(p.get_by_text("Fixture Not a 1", exact=True)).to_be_visible()
+        assert p.get_by_role("button", name="İletişim", exact=True).count() == 0
+        assert p.get_by_text("Fixture Mesaj a", exact=True).count() == 0
+        expect(p.get_by_role("button", name=re.compile("^Mailler"))).to_be_visible()
+        assert "Fixture Mesaj a" not in api.get(base + "/agents/a-1").text()
+        assert api.post(base + "/api/instagram/send", data={}).status == 404
+        assert int(sql("SELECT count(*) FROM conversation_messages WHERE conversation_id LIKE 'chat-%'")) == messages_before
+        check("MESSAGING", "Inbox redirects; agency notes and email are visible; chat data is absent from HTML and preserved in the database")
 
     for path in ("/dashboard", "/activities"):
         p.goto(report_url(path))
@@ -142,7 +165,7 @@ with sync_playwright() as pw:
     check("T-2", f"A dashboard matches independent PostgreSQL counts: {stats_a}")
     check("T-7", "Selector counts match database; Turkish accent/case-insensitive search works; no all option")
     assert p.get_by_role("combobox").count() == 0 and p.get_by_text("Kayıt tarihi:", exact=True).count() == 0
-    check("T-11", "Dashboard has one selector only; all five cards, tasks, conversations and recent actions are scoped")
+    check("T-11", "Dashboard has one selector only; all visible cards, tasks and recent actions are category scoped")
 
     p.get_by_role("link", name="İşlem Geçmişi", exact=True).click()
     count_a = history_values(p, A)
@@ -240,6 +263,8 @@ with sync_playwright() as pw:
     dashboard_values(p, A)
     large_rows, large_summary, admin_link, large_ms = export(p, admin, count_a, A, "dashboard-buyuk.xlsx")
     assert len(large_rows) > 10000
+    if os.environ.get("NEXT_PUBLIC_CRM_MESSAGING_ENABLED") != "true":
+        assert "Aktif Sohbetler" not in large_summary
     assert large_summary["Toplam İşletme"] == stats_a["totalAgencies"]
     assert any(r[2] == "=ÖRNEK" for r in large_rows)
     big = load_workbook(out / "dashboard-buyuk.xlsx", read_only=True, data_only=False)

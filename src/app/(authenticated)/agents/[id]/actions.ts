@@ -1,5 +1,6 @@
 "use server";
 
+import { requireMessagingEnabled } from "@/lib/messaging";
 import { auth } from "@/auth";
 import { AgencyService } from "@/services/AgencyService";
 import { ActivityService } from "@/services/ActivityService";
@@ -112,6 +113,7 @@ export async function createAgencyConversationAction(data: {
   contactName?: string;
   contactPhone?: string;
 }) {
+  requireMessagingEnabled();
   const session = await auth();
   if (!session?.user) throw new Error("Yetkisiz erişim");
 
@@ -148,6 +150,7 @@ export async function addAgencyMessageAction(
   isInternalNote: boolean = false
 ) {
   try {
+    requireMessagingEnabled();
     const session = await auth();
     if (!session?.user) {
       return { success: false, error: "Yetkisiz erişim" };
@@ -206,6 +209,7 @@ export async function addAgencyMessageAction(
 }
 
 export async function resolveAgencyConversationAction(conversationId: string, agencyId: string) {
+  requireMessagingEnabled();
   const session = await auth();
   if (!session?.user) throw new Error("Yetkisiz erişim");
 
@@ -215,6 +219,7 @@ export async function resolveAgencyConversationAction(conversationId: string, ag
 }
 
 export async function reopenAgencyConversationAction(conversationId: string, agencyId: string) {
+  requireMessagingEnabled();
   const session = await auth();
   if (!session?.user) throw new Error("Yetkisiz erişim");
 
@@ -224,6 +229,7 @@ export async function reopenAgencyConversationAction(conversationId: string, age
 }
 
 export async function getAgencyConversationsAction(agencyId: string) {
+  requireMessagingEnabled();
   const session = await auth();
   if (!session?.user) throw new Error("Yetkisiz erişim");
 

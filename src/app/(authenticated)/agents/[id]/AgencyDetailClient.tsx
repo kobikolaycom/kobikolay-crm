@@ -1,5 +1,6 @@
 "use client";
 
+import { messagingEnabled } from "@/lib/messaging";
 import { useState, useEffect, useTransition, useRef, useCallback } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -215,6 +216,7 @@ export function AgencyDetailClient({ agency, categories = [], notes, conversatio
 
   // Auto-refresh conversations every 15 seconds
   useEffect(() => {
+    if (!messagingEnabled) return;
     const interval = setInterval(async () => {
       if (document.visibilityState === 'visible') {
         try {
@@ -763,7 +765,7 @@ export function AgencyDetailClient({ agency, categories = [], notes, conversatio
             >
               <StickyNote size={16} /> Notlar
             </button>
-            <button
+            {messagingEnabled && <button
               onClick={() => setActiveTab("communication")}
               className={cn(
                 "flex-1 py-3 px-4 rounded-xl text-sm font-bold transition-all duration-300 flex items-center justify-center gap-2 relative",
@@ -778,7 +780,7 @@ export function AgencyDetailClient({ agency, categories = [], notes, conversatio
                   {openConvoCount}
                 </span>
               )}
-            </button>
+            </button>}
             <button
               onClick={() => setActiveTab("mails")}
               className={cn(
@@ -890,7 +892,7 @@ export function AgencyDetailClient({ agency, categories = [], notes, conversatio
           {/* ══════════════════════════════════════════ */}
           {/* ─── TAB 2: İLETİŞİM (Omnichannel Hub) ─── */}
           {/* ══════════════════════════════════════════ */}
-          {activeTab === "communication" && (
+          {messagingEnabled && activeTab === "communication" && (
             <div className="bg-white rounded-2xl border shadow-sm overflow-hidden min-h-[400px]" style={{ height: "calc(100dvh - 16rem)" }}>
               <div className="flex h-full">
 
@@ -1558,7 +1560,7 @@ export function AgencyDetailClient({ agency, categories = [], notes, conversatio
       </Dialog>
 
       {/* ─── YENİ GÖRÜŞME BAŞLAT DİALOG ─── */}
-      <Dialog open={showNewConvoDialog} onOpenChange={setShowNewConvoDialog}>
+      {messagingEnabled && <Dialog open={showNewConvoDialog} onOpenChange={setShowNewConvoDialog}>
         <DialogContent className="sm:max-w-lg rounded-2xl">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
@@ -1666,7 +1668,7 @@ export function AgencyDetailClient({ agency, categories = [], notes, conversatio
             </Button>
           </DialogFooter>
         </DialogContent>
-      </Dialog>
+      </Dialog>}
 
       {showPitchDialog && <MailingComposer categoryId={agency.categoryId} ids={[agency.id]}
         onClose={() => { setShowPitchDialog(false); router.refresh(); }} />}

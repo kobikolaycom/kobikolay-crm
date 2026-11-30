@@ -1,3 +1,4 @@
+import { messagingEnabled } from "@/lib/messaging";
 import { AgencyService } from "@/services/AgencyService";
 import { notFound } from "next/navigation";
 import { AgencyDetailClient } from "./AgencyDetailClient";
@@ -18,7 +19,7 @@ export default async function AgencyDetailPage({ params }: PageProps) {
 
   // Get ALL conversations for this agency (omnichannel history)
   const conversations = await prisma.conversation.findMany({
-    where: { agencyId: id },
+    where: { agencyId: id, ...(!messagingEnabled && { channelType: "MANUAL_NOTE" }) },
     include: {
       createdByUser: { select: { id: true, name: true } },
       assignedUser: { select: { id: true, name: true } },
@@ -32,11 +33,11 @@ export default async function AgencyDetailPage({ params }: PageProps) {
 
   // Fetch active system settings for integrations
   const categories = await BusinessCategoryService.list();
-  const settings = await prisma.systemSetting.findMany({
+  const settings = messagingEnabled ? await prisma.systemSetting.findMany({
     where: {
       category: { in: ["whatsapp", "meta"] }
     }
-  });
+  }) : [];
 
   const isWhatsAppActive = settings.some(s => s.category === "whatsapp" && s.key === "token" && s.value.trim() !== "");
   const isMetaActive = settings.some(s => s.category === "meta" && s.key === "pageToken" && s.value.trim() !== "") && 
@@ -47,7 +48,7 @@ export default async function AgencyDetailPage({ params }: PageProps) {
       agency={JSON.parse(JSON.stringify(agency))}
       categories={categories}
       notes={JSON.parse(JSON.stringify(notes))}
-      conversations={JSON.parse(JSON.stringify(conversations))}
+      conversations={messagingEnabled ? JSON.parse(JSON.stringify(conversations)) : []}
       activeIntegrations={{
         whatsapp: isWhatsAppActive,
         instagram: isMetaActive,

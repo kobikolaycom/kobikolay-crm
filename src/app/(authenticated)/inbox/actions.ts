@@ -1,11 +1,17 @@
 "use server";
 
+import { requireMessagingEnabled } from "@/lib/messaging";
 import { auth } from "@/auth";
 import { ConversationService } from "@/services/ConversationService";
 import { businessCategoryOrder } from "@/services/BusinessCategoryService";
 import { revalidatePath } from "next/cache";
 import prisma from "@/lib/prisma";
 import type { ChannelType, ConversationStatus } from "@prisma/client";
+
+function inboxSession() {
+  requireMessagingEnabled();
+  return auth();
+}
 
 // ─── Inbox Actions ───
 
@@ -14,13 +20,13 @@ export async function getConversationsAction(filter?: {
   status?: ConversationStatus;
   search?: string;
 }) {
-  const session = await auth();
+  const session = await inboxSession();
   if (!session?.user) throw new Error("Yetkisiz erişim");
   return ConversationService.getConversations(filter);
 }
 
 export async function getConversationByIdAction(id: string) {
-  const session = await auth();
+  const session = await inboxSession();
   if (!session?.user) throw new Error("Yetkisiz erişim");
   return ConversationService.getConversationDetails(id);
 }
@@ -32,7 +38,7 @@ export async function addMessageAction(
   isInternalNote: boolean = false
 ) {
   try {
-    const session = await auth();
+    const session = await inboxSession();
     if (!session?.user) {
       return { success: false, error: "Yetkisiz erişim" };
     }
@@ -71,7 +77,7 @@ export async function addMessageAction(
 }
 
 export async function resolveConversationAction(id: string) {
-  const session = await auth();
+  const session = await inboxSession();
   if (!session?.user) throw new Error("Yetkisiz erişim");
 
   await ConversationService.resolve(id);
@@ -79,7 +85,7 @@ export async function resolveConversationAction(id: string) {
 }
 
 export async function reopenConversationAction(id: string) {
-  const session = await auth();
+  const session = await inboxSession();
   if (!session?.user) throw new Error("Yetkisiz erişim");
 
   await ConversationService.reopen(id);
@@ -87,7 +93,7 @@ export async function reopenConversationAction(id: string) {
 }
 
 export async function searchAgenciesForLinkAction(term: string, categoryId: string) {
-  const session = await auth();
+  const session = await inboxSession();
   if (!session?.user) throw new Error("Yetkisiz erişim");
   if (!categoryId?.trim() || categoryId === "all" || term.trim().length < 2) return [];
 
@@ -106,7 +112,7 @@ export async function searchAgenciesForLinkAction(term: string, categoryId: stri
 }
 
 export async function linkAgencyAction(conversationId: string, agencyId: string, categoryId: string) {
-  const session = await auth();
+  const session = await inboxSession();
   if (!session?.user) throw new Error("Yetkisiz erişim");
 
   if (!categoryId?.trim() || categoryId === "all") throw new Error("Bir kategori seçin.");
@@ -115,7 +121,7 @@ export async function linkAgencyAction(conversationId: string, agencyId: string,
 }
 
 export async function getActiveUsersAction() {
-  const session = await auth();
+  const session = await inboxSession();
   if (!session?.user) throw new Error("Yetkisiz erişim");
 
   return prisma.user.findMany({
@@ -126,7 +132,7 @@ export async function getActiveUsersAction() {
 }
 
 export async function assignConversationAction(conversationId: string, userId: string) {
-  const session = await auth();
+  const session = await inboxSession();
   if (!session?.user) throw new Error("Yetkisiz erişim");
 
   await ConversationService.assignToUser(conversationId, userId);
@@ -138,7 +144,7 @@ export async function sendDirectEmailAction(
   subject: string,
   content: string
 ) {
-  const session = await auth();
+  const session = await inboxSession();
   if (!session?.user) throw new Error("Yetkisiz erişim");
 
   // Placeholder - would integrate with actual email service
@@ -157,7 +163,7 @@ export async function sendDirectEmailAction(
 }
 
 export async function getSectorsAction() {
-  const session = await auth();
+  const session = await inboxSession();
   if (!session?.user) throw new Error("Yetkisiz erişim");
 
   return prisma.businessCategory.findMany({
@@ -167,7 +173,7 @@ export async function getSectorsAction() {
 }
 
 export async function getAgencyConversationNotesAction(agencyId: string) {
-  const session = await auth();
+  const session = await inboxSession();
   if (!session?.user) throw new Error("Yetkisiz erişim");
 
   // Get Manual Note Conversations
@@ -232,7 +238,7 @@ export interface QuickReply {
 }
 
 export async function getQuickRepliesAction(): Promise<QuickReply[]> {
-  const session = await auth();
+  const session = await inboxSession();
   if (!session?.user) throw new Error("Yetkisiz erişim");
 
   const setting = await prisma.systemSetting.findUnique({
@@ -258,7 +264,7 @@ export async function getQuickRepliesAction(): Promise<QuickReply[]> {
 }
 
 export async function saveQuickReplyAction(reply: { id?: string, label: string, value: string }) {
-  const session = await auth();
+  const session = await inboxSession();
   if (!session?.user) throw new Error("Yetkisiz erişim");
 
   const replies = await getQuickRepliesAction();
@@ -282,7 +288,7 @@ export async function saveQuickReplyAction(reply: { id?: string, label: string, 
 }
 
 export async function deleteQuickReplyAction(id: string) {
-  const session = await auth();
+  const session = await inboxSession();
   if (!session?.user) throw new Error("Yetkisiz erişim");
 
   const replies = await getQuickRepliesAction();

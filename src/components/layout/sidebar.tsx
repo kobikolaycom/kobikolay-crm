@@ -1,5 +1,6 @@
 "use client";
 
+import { messagingEnabled } from "@/lib/messaging";
 import { useState } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
@@ -31,7 +32,7 @@ const navItems = [
   { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
   { name: "İşletmeler", href: "/agents", icon: Building2, isDropdown: true },
   { name: "Mailing denetimi", href: "/offers", icon: Mail },
-  { name: "Mesajlar", href: "/inbox", icon: MessageSquare },
+  ...(messagingEnabled ? [{ name: "Mesajlar", href: "/inbox", icon: MessageSquare }] : []),
   { name: "Mail Şablonları", href: "/mail-sablonlari", icon: FileText },
   { name: "İşlem Geçmişi", href: "/activities", icon: ClipboardList },
   { name: "Kategoriler", href: "/categories", icon: Briefcase },

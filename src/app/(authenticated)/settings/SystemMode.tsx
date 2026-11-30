@@ -1,4 +1,5 @@
 "use client";
+import { messagingEnabled } from "@/lib/messaging";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -101,7 +102,7 @@ export function SystemMode({ initial }: { initial: boolean }) {
               </button>
             </div>
           </div>
-          {testMode && (
+          {messagingEnabled && testMode && (
             <div className="mt-5 pt-4 border-t border-amber-200/50 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 animate-in slide-in-from-top-2 duration-300">
               <div>
                 <h4 className="font-bold text-slate-800 dark:text-slate-200 text-sm">💬 Mesajlaşma & Sohbet Temizliği</h4>

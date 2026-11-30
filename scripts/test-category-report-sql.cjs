@@ -21,7 +21,11 @@ function load(filename, dependencies = {}) {
   return module.exports;
 }
 const params = load("src/lib/report-params.ts");
-const reports = load("src/services/category-report.ts", { "@/lib/prisma": { default: db }, "@/lib/report-params": params });
+const reports = load("src/services/category-report.ts", {
+  "@/lib/messaging": load("src/lib/messaging.ts"),
+  "@/lib/prisma": { default: db },
+  "@/lib/report-params": params,
+});
 
 async function run() {
   await db.$queryRaw`SELECT 1`;

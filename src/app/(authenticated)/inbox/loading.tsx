@@ -1,4 +1,6 @@
+import { messagingEnabled } from "@/lib/messaging";
 export default function InboxLoading() {
+  if (!messagingEnabled) return null;
   return (
     <div className="flex h-screen bg-white animate-pulse overflow-hidden">
       {/* Left sidebar: Conversation List skeleton */}

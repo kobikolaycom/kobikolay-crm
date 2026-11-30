@@ -1,3 +1,4 @@
+import { messagingEnabled } from "@/lib/messaging";
 import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
 import { emptyReportFilters, REPORT_PAGE_SIZE, reportPeriodStart, istanbulToday, requireCategoryParameter, type ReportFilters, type HistoryParams, type OperationType } from "@/lib/report-params";
@@ -14,7 +15,7 @@ export type OperationRow = {
 };
 
 export type DashboardStats = {
-  totalAgencies: number; activeConversations: number; pendingTasks: number; sentPromotions: number; totalCalls: number;
+  totalAgencies: number; activeConversations?: number; pendingTasks: number; sentPromotions: number; totalCalls: number;
 };
 
 function scope(categoryId: string, representativeId = "all") {
@@ -100,7 +101,7 @@ export async function getRepresentativeOptions(categoryId: string, db: ReadDb = 
 export async function getDashboardStats(categoryId: string, db: ReadDb = prisma): Promise<DashboardStats> {
   const [stats] = await db.$queryRaw<DashboardStats[]>(sql`WITH ${scope(categoryId)} SELECT
     (SELECT count(*)::int FROM scoped) AS "totalAgencies",
-    (SELECT count(*)::int FROM public.conversations c JOIN scoped b ON b.id = c.agency_id WHERE c.status = 'OPEN' AND c.channel_type <> 'MANUAL_NOTE' AND EXISTS (SELECT 1 FROM public.conversation_messages m WHERE m.conversation_id = c.id)) AS "activeConversations",
+    ${messagingEnabled ? sql`(SELECT count(*)::int FROM public.conversations c JOIN scoped b ON b.id = c.agency_id WHERE c.status = 'OPEN' AND c.channel_type <> 'MANUAL_NOTE' AND EXISTS (SELECT 1 FROM public.conversation_messages m WHERE m.conversation_id = c.id)) AS "activeConversations",` : empty}
     (SELECT count(*)::int FROM public.activities v JOIN scoped b ON b.id = v.agency_id WHERE v.status = 'PENDING' AND v.type IN ('TASK_ASSIGNMENT','SELF_REMINDER')) AS "pendingTasks",
     ((SELECT count(*)::int FROM public.mail_logs m JOIN scoped b ON b.id = m.agency_id WHERE m.status = 'SENT') +
       (SELECT count(*)::int FROM public.campaign_logs l JOIN scoped b ON b.id = l.agency_id WHERE l.status = 'SENT')) AS "sentPromotions",
@@ -137,7 +138,7 @@ export async function getDashboardReport(categoryId: string, db: ReadDb = prisma
   const [stats, recentOperations, conversations, tasks] = await Promise.all([
     getDashboardStats(categoryId, db),
     getOperationPage(categoryId, { ...emptyReportFilters, page: 1 }, db, 10),
-    recentConversations(categoryId, db), pendingTasks(categoryId, db),
+    messagingEnabled ? recentConversations(categoryId, db) : undefined, pendingTasks(categoryId, db),
   ]);
   return { stats, recentOperations: recentOperations.rows, totalOperations: recentOperations.total, conversations, tasks };
 }
