@@ -37,13 +37,15 @@ const navItems = [
   { name: "Ayarlar", href: "/settings", icon: Settings },
 ];
 
-export function Sidebar({ logoUrl, categories = [] }: { logoUrl?: string | null; categories?: { id: string; name: string }[] }) {
+export function Sidebar({ logoUrl: defaultLogo, categories = [] }: { logoUrl?: string | null; categories?: { id: string; name: string; logoUrl?: string | null }[] }) {
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [isMobileOpen, setIsMobileOpen] = useState(false);
   const [isIsletmelerOpen, setIsIsletmelerOpen] = useState(true);
   const pathname = usePathname();
   const categoryId = useSearchParams().get("categoryId");
   const reportCategoryId = useReportCategory();
+  const selectedId = pathname === "/agents" ? categoryId : ["/dashboard", "/activities"].includes(pathname) ? reportCategoryId : null;
+  const logoUrl = categories.find(category => category.id === selectedId)?.logoUrl || defaultLogo;
   const navigationHref = (path: string) => path === "/dashboard" || path === "/activities" ? reportHref(path, reportCategoryId) : path;
 
   const toggleSidebar = () => setIsCollapsed(!isCollapsed);

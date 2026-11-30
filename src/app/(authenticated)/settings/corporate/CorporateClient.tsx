@@ -8,10 +8,11 @@ import { Upload, Trash2, Image, RefreshCw, CheckCircle2 } from "lucide-react";
 import { uploadLogoAction, deleteLogoAction } from "./actions";
 
 interface CorporateClientProps {
+  category?: { id: string; name: string };
   logoUrl: string | null;
 }
 
-export function CorporateClient({ logoUrl: initialLogoUrl }: CorporateClientProps) {
+export function CorporateClient({ logoUrl: initialLogoUrl, category }: CorporateClientProps) {
   const [logoUrl, setLogoUrl] = useState<string | null>(initialLogoUrl);
   const [isPending, startTransition] = useTransition();
   const [preview, setPreview] = useState<string | null>(null);
@@ -50,7 +51,7 @@ export function CorporateClient({ logoUrl: initialLogoUrl }: CorporateClientProp
 
     startTransition(async () => {
       try {
-        const result = await uploadLogoAction(formData);
+        const result = await uploadLogoAction(formData, category?.id);
         if (result.success && result.url) {
           setLogoUrl(result.url);
           setPreview(null);
@@ -68,7 +69,7 @@ export function CorporateClient({ logoUrl: initialLogoUrl }: CorporateClientProp
   const handleDelete = () => {
     startTransition(async () => {
       try {
-        const result = await deleteLogoAction();
+        const result = await deleteLogoAction(category?.id);
         if (result.success) {
           setLogoUrl(null);
           setPreview(null);
@@ -88,10 +89,10 @@ export function CorporateClient({ logoUrl: initialLogoUrl }: CorporateClientProp
       <div className="bg-white rounded-2xl border shadow-sm overflow-hidden">
         <div className="bg-gradient-to-r from-indigo-500 via-purple-500 to-pink-500 px-6 py-4">
           <h3 className="text-white font-bold text-lg flex items-center gap-2">
-            <Image size={20} /> Kurumsal Logo
+            <Image size={20} /> {category ? category.name : "Kurumsal Logo"}
           </h3>
           <p className="text-white/70 text-sm mt-0.5">
-            Yüklediğiniz logo dashboard ve e-posta şablonlarında kullanılacaktır.
+            {category ? "Bu kategori seçildiğinde sol menüde bu logo gösterilir." : "Kategoriye logo atanmadığında şirket logosu kullanılır."}
           </p>
         </div>
 

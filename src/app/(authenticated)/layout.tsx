@@ -18,11 +18,11 @@ export default async function AuthenticatedLayout({
   }
 
   let logoUrl: string | null = null;
-  let categories: { id: string; name: string }[] = [];
+  let categories: { id: string; name: string; logoUrl: string | null }[] = [];
   try {
     const [logoSetting, allCategories] = await Promise.all([
       prisma.systemSetting.findFirst({ where: { category: "corporate", key: "logo_url" } }),
-      prisma.businessCategory.findMany({ select: { id: true, name: true }, orderBy: businessCategoryOrder }),
+      prisma.businessCategory.findMany({ select: { id: true, name: true, logoUrl: true }, orderBy: businessCategoryOrder }),
     ]);
     logoUrl = logoSetting?.value || null;
     categories = allCategories;

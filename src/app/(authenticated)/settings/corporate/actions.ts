@@ -18,7 +18,7 @@ export async function getLogoAction(): Promise<string | null> {
   }
 }
 
-export async function uploadLogoAction(formData: FormData): Promise<{ success: boolean; url?: string; error?: string }> {
+export async function uploadLogoAction(formData: FormData, categoryId?: string): Promise<{ success: boolean; url?: string; error?: string }> {
   const session = await auth();
   if (!session?.user) return { success: false, error: "Yetkisiz erişim" };
   if (await crmResetPaused()) return { success: false, error: crmResetMessage };
@@ -40,28 +40,27 @@ export async function uploadLogoAction(formData: FormData): Promise<{ success: b
   }
 
   try {
-    // Delete old logo from Blob if exists
-    const oldSetting = await prisma.systemSetting.findUnique({
-      where: { category_key: { category: "corporate", key: "logo_url" } },
-    });
-    if (oldSetting?.value) {
-      try { await del(oldSetting.value, {token: crmBlobToken()}); } catch {}
-    }
+    const previous = categoryId
+      ? (await prisma.businessCategory.findUniqueOrThrow({ where: { id: categoryId }, select: { logoUrl: true } })).logoUrl
+      : await getLogoAction();
 
     // Upload new logo
     const blob = await put(`crm-yeni/corporate/logo-${Date.now()}.${file.type.split("/")[1]}`, file, {
-      access: "public", token: crmBlobToken(),
+      access: "public", addRandomSuffix: true, token: crmBlobToken(),
     });
 
-    // Save URL to SystemSetting
-    await prisma.systemSetting.upsert({
+    if (categoryId) {
+      await prisma.businessCategory.update({ where: { id: categoryId }, data: { logoUrl: blob.url } });
+    } else await prisma.systemSetting.upsert({
       where: { category_key: { category: "corporate", key: "logo_url" } },
       create: { category: "corporate", key: "logo_url", value: blob.url },
       update: { value: blob.url },
     });
 
+    revalidatePath("/", "layout");
     revalidatePath("/settings/corporate");
     revalidatePath("/dashboard");
+    if (previous) await del(previous, { token: crmBlobToken() }).catch(() => {});
     return { success: true, url: blob.url };
   } catch (error: any) {
     console.error("Logo yükleme hatası:", error);
@@ -69,24 +68,23 @@ export async function uploadLogoAction(formData: FormData): Promise<{ success: b
   }
 }
 
-export async function deleteLogoAction(): Promise<{ success: boolean; error?: string }> {
+export async function deleteLogoAction(categoryId?: string): Promise<{ success: boolean; error?: string }> {
   const session = await auth();
   if (!session?.user) return { success: false, error: "Yetkisiz erişim" };
   if (await crmResetPaused()) return { success: false, error: crmResetMessage };
 
   try {
-    const setting = await prisma.systemSetting.findUnique({
-      where: { category_key: { category: "corporate", key: "logo_url" } },
-    });
-
-    if (setting?.value) {
-      try { await del(setting.value, {token: crmBlobToken()}); } catch {}
+    const previous = categoryId
+      ? (await prisma.businessCategory.findUniqueOrThrow({ where: {id: categoryId}, select: {logoUrl: true} })).logoUrl
+      : await getLogoAction();
+    if (categoryId) {
+      await prisma.businessCategory.update({where: {id: categoryId}, data: {logoUrl: null}});
+    } else {
+      await prisma.systemSetting.deleteMany({where: {category: "corporate", key: "logo_url"}});
     }
+    if (previous) await del(previous, {token: crmBlobToken()}).catch(() => {});
 
-    await prisma.systemSetting.deleteMany({
-      where: { category: "corporate", key: "logo_url" },
-    });
-
+    revalidatePath("/", "layout");
     revalidatePath("/settings/corporate");
     revalidatePath("/dashboard");
     return { success: true };

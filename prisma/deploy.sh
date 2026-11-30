@@ -8,6 +8,7 @@ fi
 npm run build
 # The fresh database was provisioned from the fully migrated schema.
 if [ -n "${CRM_YENI_DATABASE_URL:-}" ] && [ "${VERCEL_ENV:-}" = production ]; then
+  npx --no-install prisma db execute --schema prisma/schema.prisma --file prisma/migrations/20261130_category_logo/migration.sql
   node prisma/migrations/20261130_category_reports/apply.cjs
   exit 0
 fi

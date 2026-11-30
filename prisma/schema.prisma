@@ -75,6 +75,7 @@ model Agency {
 }
 
 model BusinessCategory {
+  logoUrl     String? @map("logo_url")
   id          String   @id @default(cuid())
   name        String   @unique
   slug        String   @unique
