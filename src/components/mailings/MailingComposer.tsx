@@ -48,7 +48,7 @@ export function MailingComposer({ categoryId, ids, runId, onClose }: { categoryI
     refreshRun(runId).then(data => {
       if (!current) return;
       setContext(data); setRun(data.run);
-      setTemplate(data.templates.find(t => t.isDefault)?.id || "");
+      setTemplate(data.templates.length === 1 ? data.templates[0].id : "");
       setSender(data.accounts.length === 1 ? data.accounts[0].id : "");
     }).catch(() => { if (current) setError("Mailing bilgileri yüklenemedi."); });
     return () => { current = false; mounted.current = false; };
@@ -85,10 +85,11 @@ export function MailingComposer({ categoryId, ids, runId, onClose }: { categoryI
       {context && !run && <div className="space-y-4">
         <p><strong>İşletme kategorisi</strong> · {context.category.name}</p>
         <div><Label htmlFor="mail-template">Şablon</Label>
-          <select className="block w-full rounded-md border p-2" id="mail-template" value={templateId} disabled={busy} onChange={e => { setTemplate(e.target.value); setPreview(null); }}>
-            <option value="">Şablon seçin</option>{context.templates.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+          <select className="block w-full rounded-md border p-2" id="mail-template" value={templateId} disabled={busy || context.templates.length < 2} onChange={e => { setTemplate(e.target.value); setPreview(null); }}>
+            {context.templates.length !== 1 && <option value="">{context.templates.length ? "Şablon seçin" : "Şablon bulunamadı"}</option>}
+            {context.templates.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
           </select>
-          {!context.templates.length && <p>Bu kategoride kayıtlı şablon yok.</p>}
+          {!context.templates.length && <p>Bu kategoriye atanmış şablon yok. <Link href={`/mail-sablonlari?categoryId=${encodeURIComponent(categoryId)}`} className="underline">Şablon oluştur veya ata</Link>.</p>}
           {selectedTemplate && <p className="mt-1 text-xs text-muted-foreground whitespace-pre-line max-h-24 overflow-y-auto">{selectedTemplate.content}</p>}
         </div>
         <div><Label htmlFor="mail-sender">Gönderici hesabı</Label>

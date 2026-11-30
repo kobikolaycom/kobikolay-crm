@@ -1,12 +1,28 @@
 import prisma from "@/lib/prisma";
 import { escapeHtml, getBaseUrl } from "@/lib/utils";
+import type { Prisma } from "@prisma/client";
 
 const templateCategories = ["offer_intro", "promotion_intro"];
 const availableCategory = { in: templateCategories };
 
+export class TemplateValidationError extends Error {}
+
 function validateCategory(category: string) {
   if (!templateCategories.includes(category)) {
-    throw new Error("Geçersiz şablon türü.");
+    throw new TemplateValidationError("Geçersiz şablon türü.");
+  }
+}
+
+async function requireBusinessCategory(tx: Prisma.TransactionClient, categoryId: string) {
+  if (typeof categoryId !== "string" || !categoryId.trim()) {
+    throw new TemplateValidationError("İşletme kategorisi seçin.");
+  }
+  const category = await tx.businessCategory.findUnique({
+    where: { id: categoryId },
+    select: { id: true },
+  });
+  if (!category) {
+    throw new TemplateValidationError("Seçilen işletme kategorisi bulunamadı.");
   }
 }
 
@@ -69,7 +85,7 @@ export class EmailTemplateService {
    * Belirli bir kategori ve businessCategory için varsayılan şablonu getir
    */
   static async getDefault(category: string, categoryId?: string) {
-    if (!templateCategories.includes(category)) return null;
+    if (!templateCategories.includes(category) || !categoryId) return null;
     try {
       const model = getModel();
       if (!model) return null;
@@ -77,21 +93,10 @@ export class EmailTemplateService {
       const template = await model.findFirst({
         where: {
           category,
-          categoryId: categoryId || null,
+          categoryId,
           isDefault: true,
         },
       });
-
-      // Eğer businessCategory'e özel şablon yoksa, genel (categoryId null) varsayılanı getir
-      if (!template && categoryId) {
-        return await model.findFirst({
-          where: {
-            category,
-            categoryId: null,
-            isDefault: true,
-          }
-        });
-      }
 
       return template;
     } catch (error) {
@@ -106,7 +111,7 @@ export class EmailTemplateService {
   static async create(data: {
     name: string;
     category: string;
-    categoryId?: string;
+    categoryId: string;
     subject?: string;
     content: string;
     isDefault?: boolean;
@@ -116,7 +121,8 @@ export class EmailTemplateService {
       if (!model) throw new Error("EmailTemplate modeli henüz mevcut değil.");
 
       validateCategory(data.category);
-      const template = await prisma.$transaction(async (tx: any) => {
+      const template = await prisma.$transaction(async tx => {
+        await requireBusinessCategory(tx, data.categoryId);
         const txModel = tx.emailTemplate;
         if (!txModel) throw new Error("EmailTemplate modeli henüz mevcut değil.");
 
@@ -125,7 +131,7 @@ export class EmailTemplateService {
           await txModel.updateMany({
             where: { 
               category: data.category, 
-              categoryId: data.categoryId || null,
+              categoryId: data.categoryId,
               isDefault: true 
             },
             data: { isDefault: false },
@@ -136,7 +142,7 @@ export class EmailTemplateService {
           data: {
             name: data.name,
             category: data.category,
-            categoryId: data.categoryId || null,
+            categoryId: data.categoryId,
             subject: data.subject,
             content: data.content,
             isDefault: data.isDefault ?? false,
@@ -159,7 +165,7 @@ export class EmailTemplateService {
     data: {
       name?: string;
       category?: string;
-      categoryId?: string;
+      categoryId: string;
       subject?: string;
       content?: string;
       isDefault?: boolean;
@@ -170,31 +176,29 @@ export class EmailTemplateService {
       if (!model) throw new Error("EmailTemplate modeli henüz mevcut değil.");
 
       if (data.category !== undefined) validateCategory(data.category);
-      if (data.isDefault) {
-        const existing = await model.findUnique({ where: { id, category: availableCategory } });
-        if (!existing) throw new Error("Şablon bulunamadı.");
-        const category = data.category ?? existing.category;
-        const categoryId = data.categoryId !== undefined ? data.categoryId : existing?.categoryId;
+      return await prisma.$transaction(async tx => {
+        await requireBusinessCategory(tx, data.categoryId);
+        const existing = await tx.emailTemplate.findUnique({ where: { id, category: availableCategory } });
+        if (!existing) throw new TemplateValidationError("Şablon bulunamadı.");
 
-        if (category) {
-          await model.updateMany({
+        const isDefault = data.isDefault ?? existing.isDefault;
+        const category = data.category ?? existing.category;
+        if (isDefault) {
+          await tx.emailTemplate.updateMany({
             where: {
               category,
-              categoryId: categoryId || null,
+              categoryId: data.categoryId,
               isDefault: true,
               id: { not: id },
             },
             data: { isDefault: false },
           });
         }
-      }
-
-      const template = await model.update({
-        where: { id, category: availableCategory },
-        data,
+        return tx.emailTemplate.update({
+          where: { id, category: availableCategory },
+          data,
+        });
       });
-
-      return template;
     } catch (error) {
       console.error("E-posta şablonu güncellenirken hata oluştu:", error);
       throw error;
@@ -212,7 +216,7 @@ export class EmailTemplateService {
       const template = await model.findUnique({ where: { id, category: availableCategory } });
       if (!template) throw new Error("Şablon bulunamadı.");
 
-      if (template.isDefault) {
+      if (template.isDefault && template.categoryId) {
         const nextDefault = await model.findFirst({
           where: {
             category: template.category,
@@ -251,6 +255,7 @@ export class EmailTemplateService {
 
       const template = await model.findUnique({ where: { id, category: availableCategory } });
       if (!template) throw new Error("Şablon bulunamadı.");
+      if (!template.categoryId) throw new TemplateValidationError("Önce şablona bir işletme kategorisi atayın.");
 
       await prisma.$transaction(async (tx: any) => {
         const txModel = tx.emailTemplate;
@@ -287,6 +292,7 @@ export class EmailTemplateService {
 
       const original = await model.findUnique({ where: { id, category: availableCategory } });
       if (!original) throw new Error("Kopyalanacak şablon bulunamadı.");
+      if (!original.categoryId) throw new TemplateValidationError("Önce şablona bir işletme kategorisi atayın.");
 
       const copy = await model.create({
         data: {
