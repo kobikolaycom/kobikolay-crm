@@ -10,10 +10,12 @@ import { toast } from "sonner";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { createCategoryAction, updateCategoryAction, deleteCategoryAction, migrateAgenciesAction } from "./actions";
+import { businessForms, businessFormTypes, isBusinessFormType, type BusinessFormType } from "@/lib/business-forms";
 
 interface Category {
   id: string;
   name: string;
+  formType: BusinessFormType;
   description: string | null;
   createdAt: Date;
 }
@@ -33,12 +35,14 @@ export function CategoriesClient({ initialCategories }: { initialCategories: Cat
   // Form state
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
+  const [formType, setFormType] = useState("");
 
   const handleCreate = () => {
     if (!name.trim()) return toast.error("Kategori adı zorunludur.");
+    if (!isBusinessFormType(formType)) return toast.error("Form tipi seçin.");
     startTransition(async () => {
       try {
-        await createCategoryAction(name, description);
+        await createCategoryAction(name, formType, description);
         toast.success("Kategori eklendi.");
         setShowCreateModal(false);
         // In a real app we might rely on router.refresh() but let's just trigger a reload to update Sidebar too
@@ -109,7 +113,7 @@ export function CategoriesClient({ initialCategories }: { initialCategories: Cat
           <Button variant="outline" className="border-blue-200 text-blue-700 hover:bg-blue-50" onClick={() => setShowMigrateModal(true)}>
             Eski Kayıtları Aktar
           </Button>
-          <Button onClick={() => { setName(""); setDescription(""); setShowCreateModal(true); }}>
+          <Button onClick={() => { setName(""); setDescription(""); setFormType(""); setShowCreateModal(true); }}>
             <Plus size={16} className="mr-2" />
             Yeni Ekle
           </Button>
@@ -118,6 +122,7 @@ export function CategoriesClient({ initialCategories }: { initialCategories: Cat
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        {!categories.length && <p className="text-sm text-muted-foreground">Henüz işletme kategorisi oluşturulmadı.</p>}
         {categories.map((cat) => (
           <div key={cat.id} className="bg-white p-5 rounded-xl border shadow-sm flex flex-col justify-between group hover:shadow-md transition-all">
             <div>
@@ -153,6 +158,7 @@ export function CategoriesClient({ initialCategories }: { initialCategories: Cat
               <p className="text-sm text-slate-500 line-clamp-2">
                 {cat.description || "Açıklama bulunmuyor."}
               </p>
+              <p className="mt-2 text-sm font-medium">{businessForms[cat.formType].label}</p>
             </div>
             <div className="mt-4 pt-4 border-t text-xs text-slate-400">
               Eklenme: {new Date(cat.createdAt).toLocaleDateString("tr-TR")}
@@ -169,8 +175,17 @@ export function CategoriesClient({ initialCategories }: { initialCategories: Cat
           </DialogHeader>
           <div className="space-y-4 py-4">
             <div className="space-y-2">
-              <Label>Kategori Adı *</Label>
-              <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Örn: Oteller" />
+              <Label htmlFor="new-category-name">Kategori Adı *</Label>
+              <Input id="new-category-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Örn: Oteller" />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="category-form-type">Form tipi *</Label>
+              <select id="category-form-type" required className="w-full rounded-md border p-2 text-sm"
+                value={formType} onChange={e => setFormType(e.target.value)}>
+                <option value="">Form tipi seçin</option>
+                {businessFormTypes.map(type => <option key={type} value={type}>{businessForms[type].label}</option>)}
+              </select>
+              <p className="text-xs text-muted-foreground">Kategori kaydedildikten sonra form tipi değiştirilemez.</p>
             </div>
             <div className="space-y-2">
               <Label>Açıklama</Label>
@@ -179,7 +194,7 @@ export function CategoriesClient({ initialCategories }: { initialCategories: Cat
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowCreateModal(false)}>İptal</Button>
-            <Button onClick={handleCreate} disabled={isPending}>Kaydet</Button>
+            <Button onClick={handleCreate} disabled={isPending || !name.trim() || !isBusinessFormType(formType)}>Kaydet</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -195,6 +210,11 @@ export function CategoriesClient({ initialCategories }: { initialCategories: Cat
               <Label>Kategori Adı *</Label>
               <Input value={name} onChange={(e) => setName(e.target.value)} />
             </div>
+            {selectedCategory && <div className="space-y-2">
+              <Label htmlFor="saved-category-form-type">Form tipi</Label>
+              <Input id="saved-category-form-type" readOnly value={businessForms[selectedCategory.formType].label} />
+              <p className="text-xs text-muted-foreground">Form tipi değiştirilemez.</p>
+            </div>}
             <div className="space-y-2">
               <Label>Açıklama</Label>
               <Textarea value={description} onChange={(e) => setDescription(e.target.value)} />

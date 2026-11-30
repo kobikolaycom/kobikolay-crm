@@ -64,10 +64,10 @@ async function main() {
 
   // 4. Seed Default Categories
   const defaultCategories = [
-    { name: "Acenteler", description: "Seyahat Acenteleri." },
-    { name: "Oteller", description: "B2B ve B2C konaklama rezervasyon hizmetleri." },
-    { name: "Yazılım Firmaları", description: "Teknoloji ve yazılım." }
-  ];
+    { name: "Acenteler", description: "Seyahat Acenteleri.", formType: "TRAVEL_AGENCY" },
+    { name: "Oteller", description: "B2B ve B2C konaklama rezervasyon hizmetleri.", formType: "SHORT" },
+    { name: "Yazılım Firmaları", description: "Teknoloji ve yazılım.", formType: "SHORT" }
+  ] as const;
 
   for (const s of defaultCategories) {
     await prisma.businessCategory.upsert({
@@ -76,6 +76,7 @@ async function main() {
       create: {
         name: s.name,
         description: s.description,
+        formType: s.formType,
       slug: s.name.toLowerCase().replace(/[^a-z0-9]/g, "-"),
       }
     });

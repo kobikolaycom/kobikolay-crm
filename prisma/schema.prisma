@@ -74,6 +74,7 @@ model BusinessCategory {
   id          String   @id @default(cuid())
   name        String   @unique
   slug        String   @unique
+  formType    BusinessFormType @map("form_type")
   description String?
   icon        String?
   color       String?  @default("#4f46e5")
@@ -84,6 +85,11 @@ model BusinessCategory {
   emailTemplates EmailTemplate[]
 
   @@map("business_categories")
+}
+
+enum BusinessFormType {
+  TRAVEL_AGENCY
+  SHORT
 }
 
 model Contact {

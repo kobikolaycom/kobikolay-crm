@@ -1,13 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import * as XLSX from "xlsx";
 import { auth } from "@/auth";
 import prisma from "@/lib/prisma";
 import { AgencyService } from "@/services/AgencyService";
 import { getAgencyDateError, parseAgencyListParams } from "@/lib/agency-list-params";
+import { businessExportValues, exportBusinessWorkbook } from "@/lib/business-excel";
 
 export const maxDuration = 300;
-
-const headers = ["İşletme adı", "Adres", "Telefon", "E-posta", "Yetkili kişi adı", "Kategori adı"];
 
 export async function GET(request: NextRequest) {
   const session = await auth();
@@ -33,33 +31,20 @@ export async function GET(request: NextRequest) {
     if (dateError) return NextResponse.json({ error: dateError }, { status: 400 });
 
     const result = await prisma.$transaction(async (tx) => {
-      const category = await tx.businessCategory.findUnique({ where: { id: categoryId }, select: { slug: true } });
+      const category = await tx.businessCategory.findUnique({ where: { id: categoryId }, select: { slug: true, formType: true } });
       if (!category) return null;
       const agencies = await AgencyService.listForExport(filters, tx);
-      return { slug: category.slug, agencies };
+      return { ...category, agencies };
     }, { isolationLevel: "RepeatableRead", timeout: 180_000 });
     if (!result) {
       return NextResponse.json({ error: "Kategori bulunamadı." }, { status: 404 });
     }
 
-    const sheet = XLSX.utils.aoa_to_sheet([headers]);
-    for (const { companyName, contacts, authorizedPerson, category } of result.agencies) {
-      XLSX.utils.sheet_add_aoa(sheet, [[
-        companyName,
-        contacts.map(({ address, district, province }) => [address, district, province].filter(Boolean).join(", ")).join("\n"),
-        contacts.map(({ phone }) => phone ?? "").join("\n"),
-        contacts.map(({ email }) => email ?? "").join("\n"),
-        authorizedPerson ?? "",
-        category?.name ?? "",
-      ]], { origin: -1 });
-    }
-    sheet["!cols"] = [40, 65, 25, 42, 28, 28].map((wch) => ({ wch }));
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, sheet, "İşletmeler");
-    const file = XLSX.write(workbook, { type: "buffer", bookType: "xlsx", compression: true });
+    const file = exportBusinessWorkbook(result.formType,
+      result.agencies.map(agency => businessExportValues(result.formType, agency)));
     const scope = result.slug.replace(/[^a-z0-9_-]/gi, "-") || "kategori";
     const date = new Date().toISOString().slice(0, 10);
-    return new Response(file, {
+    return new Response(new Uint8Array(file), {
       headers: {
         "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         "Content-Disposition": `attachment; filename="isletmeler-${scope}-${date}.xlsx"`,

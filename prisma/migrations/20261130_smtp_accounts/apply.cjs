@@ -150,7 +150,7 @@ async function run() {
   }, { timeout: 120000 });
   console.log("SMTP migration completed.");
 }
-run().catch(error => {
+if (require.main === module) run().catch(error => {
   // Never print Prisma query arguments, database URLs or secrets.
   const known = ["Migration missing", "Restore target must be empty", "Unknown legacy SMTP key", "Store backups outside the repository",
     "Direct PostgreSQL connection required for pg_dump", "Production private backup store is missing",
@@ -160,3 +160,4 @@ run().catch(error => {
   console.error(known.includes(error.message) ? error.message : "Backup, encryption key or migration verification failed." + code + service);
   process.exitCode = 1;
 }).finally(() => db.$disconnect());
+module.exports = { backup, readBackup };
