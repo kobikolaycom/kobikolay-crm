@@ -2,6 +2,7 @@ import { auth } from "@/auth";
 import { redirect } from "next/navigation";
 import { Sidebar } from "@/components/layout/sidebar";
 import { AutoLogout } from "@/components/layout/AutoLogout";
+import { businessCategoryOrder } from "@/services/BusinessCategoryService";
 import prisma from "@/lib/prisma";
 
 export default async function AuthenticatedLayout({
@@ -20,7 +21,7 @@ export default async function AuthenticatedLayout({
   try {
     const logoSetting = await prisma.systemSetting.findFirst({ where: { category: "corporate", key: "logo_url" } });
     logoUrl = logoSetting?.value || null;
-    categories = await prisma.businessCategory.findMany({ select: { id: true, name: true }, orderBy: { name: 'asc' } });
+    categories = await prisma.businessCategory.findMany({ select: { id: true, name: true }, orderBy: businessCategoryOrder });
   } catch {}
 
   return (

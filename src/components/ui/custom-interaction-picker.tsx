@@ -1,24 +1,28 @@
 "use client";
 
 import React, { useState, useRef, useEffect } from "react";
-import { Mail, ChevronDown } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import { Button } from "./button";
 
 interface CustomInteractionPickerProps {
   initialFilter?: string;
+  available: string[];
   onApply: (filter: string) => void;
 }
 
 export const interactionOptions = [
   { id: "all", label: "Tümü", icon: "📧" },
-  { id: "unsubscribed", label: "Abonelikten Ayrılanlar", icon: "🔕" },
-  { id: "clicked", label: "İletişim Kuruldu", icon: "🔗" },
+  { id: "unsubscribed", label: "Abonelikten Ayrıldı", icon: "🔕" },
+  { id: "clicked", label: "Linke Tıkladı", icon: "🔗" },
   { id: "opened", label: "Maili Açtı", icon: "👁️" },
-  { id: "sent_only", label: "Gönderildi (Açılmadı)", icon: "✉️" },
+  { id: "sent_only", label: "Gönderildi", icon: "✉️" },
+  { id: "failed", label: "Başarısız", icon: "⚠️" },
+  { id: "pending", label: "Bekliyor", icon: "⏳" },
   { id: "no_mail", label: "Mail Gönderilmemiş", icon: "⚪" },
 ];
 
 export function CustomInteractionPicker({
+  available,
   initialFilter = "all",
   onApply,
 }: CustomInteractionPickerProps) {
@@ -67,7 +71,12 @@ export function CustomInteractionPicker({
     <div className="relative inline-block text-left" ref={containerRef}>
       <Button
         variant={isActiveFilter ? "default" : "outline"}
-        onClick={() => setIsOpen(!isOpen)}
+        aria-label="Etkileşim"
+        aria-expanded={isOpen}
+        onClick={() => {
+          setSelectedFilter(initialFilter);
+          setIsOpen(!isOpen);
+        }}
         className="rounded-xl h-9 text-xs font-medium gap-2 shadow-sm border-slate-200"
       >
         {getDisplayText()}
@@ -86,7 +95,7 @@ export function CustomInteractionPicker({
           <div className="flex flex-col bg-white">
             <div className="py-2 px-2">
               <div className="space-y-1">
-                {interactionOptions.map((opt) => (
+                {interactionOptions.filter(opt => opt.id === "all" || available.includes(opt.id)).map((opt) => (
                   <label
                     key={opt.id}
                     onClick={() => setSelectedFilter(opt.id)}

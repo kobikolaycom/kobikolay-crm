@@ -1,6 +1,7 @@
 "use server";
 
 import { PitchService } from "@/services/PitchService";
+import { canResetAgencyTestData } from "@/lib/agency-test-reset";
 import { auth } from "@/auth";
 import { randomUUID } from "node:crypto";
 import prisma from "@/lib/prisma";
@@ -191,6 +192,8 @@ export async function createAgencyAction(data: {
     throw new Error("İşletme adı, telefon ve e-posta zorunludur.");
   }
 
+  if (!data.categoryId?.trim() || data.categoryId === "all") throw new Error("Bir işletme kategorisi seçin.");
+
   // Duplicate TURSAB number check
   if (data.documentNo) {
     const existing = await prisma.agency.findFirst({
@@ -212,7 +215,7 @@ export async function createAgencyAction(data: {
       website: data.website || null,
       btkZone: data.btkZone || null,
       status: "ACTIVE",
-      categoryId: data.categoryId || null,
+      categoryId: data.categoryId,
       contacts: {
         create: {
           phone: data.phone.trim(),
@@ -229,57 +232,22 @@ export async function createAgencyAction(data: {
   return { success: true, id: agency.id };
 }
 
-export async function resetBatchImportedAgenciesAction() {
+export async function resetBatchImportedAgenciesAction(categoryId: string) {
   const session = await auth();
-  if (!session?.user) throw new Error("Yetkisiz erişim");
+  if (!(await canResetAgencyTestData(session?.user))) throw new Error("Test verilerini sıfırlama yetkiniz yok.");
+  if (!categoryId?.trim() || categoryId === "all") throw new Error("Bir işletme kategorisi seçin.");
 
-  // Fetch all passive agencies with their relation counts
-  const passiveAgencies = await prisma.agency.findMany({
-    where: { status: "PASSIVE" },
-    include: {
-      _count: {
-        select: {
-          conversations: true,
-          activities: true,
-          mailLogs: true,
-          campaignLogs: true,
-          offers: true,
-        },
-      },
-    },
-  });
-
-  // Filter out those with zero relation counts (so they are fresh/untouched)
-  const targets = passiveAgencies.filter(
-    (a) =>
-      a._count.conversations === 0 &&
-      a._count.activities === 0 &&
-      a._count.mailLogs === 0 &&
-      a._count.campaignLogs === 0 &&
-      a._count.offers === 0
-  );
-
-  const targetIds = targets.map((t) => t.id);
-
-  if (targetIds.length > 0) {
-    // Delete contacts first
-    await prisma.contact.deleteMany({
-      where: { agencyId: { in: targetIds } },
-    });
-    // Delete taxInfo
-    await prisma.taxInfo.deleteMany({
-      where: { agencyId: { in: targetIds } },
-    });
-    // Delete agencies
-    const deleteResult = await prisma.agency.deleteMany({
-      where: { id: { in: targetIds } },
-    });
-
-    revalidatePath("/agents");
-    return { success: true, count: deleteResult.count };
-  }
-
-  return { success: true, count: 0 };
+  // Contacts and tax details are deleted by their existing cascading foreign keys.
+  const count = await prisma.$executeRaw`
+    DELETE FROM agencies a WHERE a.category_id = ${categoryId} AND a.status = 'PASSIVE'
+      AND NOT EXISTS (SELECT 1 FROM conversations c WHERE c.agency_id = a.id)
+      AND NOT EXISTS (SELECT 1 FROM activities v WHERE v.agency_id = a.id)
+      AND NOT EXISTS (SELECT 1 FROM mail_logs m WHERE m.agency_id = a.id)
+      AND NOT EXISTS (SELECT 1 FROM campaign_logs l WHERE l.agency_id = a.id)
+      AND NOT EXISTS (SELECT 1 FROM offers o WHERE o.agency_id = a.id OR a.id = ANY(o.agency_ids))
+  `;
+  revalidatePath("/agents");
+  return { success: true, count };
 }
 
 export async function updateAgencyAction(
@@ -326,13 +294,14 @@ export async function updateAgencyAction(
       authorizedPerson: data.authorizedPerson || null,
       website: data.website || null,
       btkZone: data.btkZone || null,
-      categoryId: data.categoryId || null,
+      categoryId: data.categoryId,
     },
   });
 
   // Update or create contact details
   const existingContact = await prisma.contact.findFirst({
     where: { agencyId: id },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   });
 
   if (existingContact) {

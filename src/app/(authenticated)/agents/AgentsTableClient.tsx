@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { CustomDateRangePicker } from "@/components/ui/custom-date-picker";
-import { CustomInteractionPicker } from "@/components/ui/custom-interaction-picker";
+import { CustomInteractionPicker, interactionOptions } from "@/components/ui/custom-interaction-picker";
 import {
   Select,
   SelectContent,
@@ -29,7 +29,7 @@ import {
   MoreHorizontal, Send, X, RefreshCw, AlertCircle,
   Search, ChevronLeft, ChevronRight, Users, Mail, MailX,
   Upload, FileSpreadsheet, CheckCircle2, FileText,
-  ExternalLink, Trash2, AlertTriangle, Plus, Building2, Phone,
+  Trash2, AlertTriangle, Plus, Building2, Phone,
   Pencil, Eye, ArrowUpDown, ArrowUp, ArrowDown, Clock, MapPin
 } from "lucide-react";
 import {
@@ -43,7 +43,7 @@ import {
 import { toast } from "sonner";
 import { dispatchBulkPitchChunkAction, deleteAgencyAction, createAgencyAction, resetBatchImportedAgenciesAction, updateAgencyAction } from "./actions";
 import { useRouter, useSearchParams, usePathname } from "next/navigation";
-import { useDebounce } from "use-debounce";
+import { useDebouncedCallback } from "use-debounce";
 
 interface AgentsTableClientProps {
   agencies: any[];
@@ -51,6 +51,10 @@ interface AgentsTableClientProps {
   users: any[];
   btkZones: string[];
   provinces: string[];
+  districts: string[];
+  mailInteractions: string[];
+  canResetTestData: boolean;
+  callStatuses?: string[];
   total: number;
   currentPage: number;
   pageSize: number;
@@ -65,7 +69,7 @@ interface AgentsTableClientProps {
   initialDistrict?: string;
   initialSortBy?: string;
   initialSortOrder?: string;
-  initialCategoryId?: string;
+  initialCategoryId: string;
   templates?: any[];
 }
 
@@ -89,20 +93,36 @@ function statusBadge(status: string) {
   return <Badge variant="outline" className={`text-[10px] font-semibold ${v.cls}`}>{v.label}</Badge>;
 }
 
-function callStatusBadge(status: string | null | undefined) {
-  if (!status) return <span className="text-[10px] text-slate-300">—</span>;
-  const map: Record<string, { label: string; cls: string }> = {
+const callStatusStyles: Record<string, { label: string; cls: string }> = {
     REACHED:      { label: "Ulaşıldı", cls: "bg-emerald-100 text-emerald-700 border-emerald-200" },
     NO_ANSWER:    { label: "Cevap Yok", cls: "bg-amber-100 text-amber-700 border-amber-200" },
     BUSY:         { label: "Meşgul", cls: "bg-orange-100 text-orange-700 border-orange-200" },
     WRONG_NUMBER: { label: "Yanlış Numara", cls: "bg-red-100 text-red-700 border-red-200" },
+    GOOD:         { label: "İyi", cls: "bg-emerald-50 text-emerald-700" },
+    BAD:          { label: "Olumsuz", cls: "bg-red-50 text-red-700" },
     NORMAL:       { label: "Tekrar aranacak", cls: "bg-blue-100 text-blue-700 border-blue-200" },
-  };
-  const v = map[status] || { label: status, cls: "bg-muted text-muted-foreground" };
+};
+function callStatusLabel(status: string) {
+  if (status === "none") return "Hiç Aranmadı";
+  return callStatusStyles[status]?.label || "Sonuç kaydedilmedi";
+}
+function engagementBadge(engagement: string, isUnsubscribed: boolean, lastMail?: { openedAt?: string; clickedAt?: string }) {
+  const option = interactionOptions.find(opt => opt.id === engagement);
+  const date = engagement === "clicked" ? lastMail?.clickedAt : engagement === "opened" ? lastMail?.openedAt : null;
+  return (
+    <span className="inline-flex flex-col items-start gap-0.5">
+      <Badge variant="outline" className="text-[10px]">{option?.label || "—"}</Badge>
+      {isUnsubscribed && <Badge variant="outline" className="text-[10px]">Abonelikten Ayrıldı</Badge>}
+      {date && <span className="text-[9px] text-muted-foreground">{new Date(date).toLocaleDateString("tr-TR", { timeZone: "Europe/Istanbul" })}</span>}
+    </span>
+  );
+}
+function callStatusBadge(status: string) {
+  const v = callStatusStyles[status] || { label: callStatusLabel(status), cls: "bg-muted text-muted-foreground" };
   return <Badge variant="outline" className={`text-[10px] font-semibold ${v.cls}`}>{v.label}</Badge>;
 }
 
-export function AgentsTableClient({ agencies, categories, users, btkZones, provinces, total, currentPage, pageSize, initialCampaignFilter = "all", initialDateFrom = "", initialDateTo = "", initialMailInteraction = "all", initialRepresentativeId = "", initialCallStatusFilter = "all", initialBtkZone = "all", initialProvince = "all", initialDistrict = "all", initialSortBy = "", initialSortOrder = "", initialCategoryId = "all", templates = [] }: AgentsTableClientProps) {
+export function AgentsTableClient({ agencies, categories, users, btkZones, provinces, districts, mailInteractions, canResetTestData, callStatuses = ["none", ...Object.keys(callStatusStyles)], total, currentPage, pageSize, initialCampaignFilter = "all", initialDateFrom = "", initialDateTo = "", initialMailInteraction = "all", initialRepresentativeId = "", initialCallStatusFilter = "all", initialBtkZone = "all", initialProvince = "all", initialDistrict = "all", initialSortBy = "", initialSortOrder = "", initialCategoryId, templates = [] }: AgentsTableClientProps) {
   const { data: session } = useSession();
   const user = session?.user;
   const canExport = user && user.isActive !== false && (
@@ -115,12 +135,38 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState(searchParams.get("search") || "");
-  const [debouncedSearch] = useDebounce(searchTerm, 400);
+  const applySearch = useDebouncedCallback((value: string) => {
+    const current = new URL(window.location.href);
+    if (current.pathname !== pathname || current.searchParams.get("categoryId") !== initialCategoryId) return;
+    if (value) current.searchParams.set("search", value);
+    else current.searchParams.delete("search");
+    current.searchParams.delete("page");
+    router.replace(`${pathname}?${current.searchParams}`);
+  }, 400);
+  // Cancel pending input before a sidebar link or browser history changes the category.
+  useEffect(() => {
+    function cancelOnNavigation(event: MouseEvent) {
+      const link = event.target instanceof Element && event.target.closest("a[href]");
+      if (link) applySearch.cancel();
+    }
+    const cancelSearch = () => applySearch.cancel();
+    document.addEventListener("click", cancelOnNavigation, true);
+    window.addEventListener("popstate", cancelSearch);
+    return () => {
+      applySearch.cancel();
+      document.removeEventListener("click", cancelOnNavigation, true);
+      window.removeEventListener("popstate", cancelSearch);
+    };
+  }, [applySearch]);
+  const appliedSearch = searchParams.get("search") || "";
+  useEffect(() => { setSearchTerm(appliedSearch); }, [appliedSearch]);
+  const exportParams = new URLSearchParams(searchParams.toString());
+  exportParams.set("categoryId", initialCategoryId);
+  exportParams.delete("page");
 
   // Excel Import State
   const [showImportDialog, setShowImportDialog] = useState(false);
   const [importFile, setImportFile] = useState<File | null>(null);
-  const [importCategoryId, setImportCategoryId] = useState(initialCategoryId !== "all" ? initialCategoryId : "none");
   const [importing, setImporting] = useState(false);
   const [importPercent, setImportPercent] = useState(0);
   const [importProcessed, setImportProcessed] = useState(0);
@@ -152,8 +198,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
   const [newAuthorized, setNewAuthorized] = useState("");
   const [newWebsite, setNewWebsite] = useState("");
   const [newBtkZone, setNewBtkZone] = useState("");
-  const [newCategoryId, setNewCategoryId] = useState<string>("");
-  const newCategory = categories.find(category => category.id === newCategoryId);
+  const newCategory = categories.find(category => category.id === initialCategoryId);
   const isNewAgencyAcente = !!newCategory && isTravelAgencyCategory(newCategory);
   const showBusinessForm = !!newCategory && !isNewAgencyAcente;
   const canCreate = !!(newCompanyName.trim() && newPhone.trim() && newEmail.trim()
@@ -175,24 +220,6 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
   const [editBtkZone, setEditBtkZone] = useState("");
   const [editCategoryId, setEditCategoryId] = useState<string>("");
   const isEditAgencyAcente = categories.find((c: any) => c.id === editCategoryId)?.name.toLowerCase().includes("acente") || false;
-
-  // District dynamic loading
-  const [districts, setDistricts] = useState<string[]>([]);
-  const [loadingDistricts, setLoadingDistricts] = useState(false);
-
-  // Load districts when province changes
-  useEffect(() => {
-    if (initialProvince && initialProvince !== "all") {
-      setLoadingDistricts(true);
-      fetch(`/api/agencies/districts?province=${encodeURIComponent(initialProvince)}`)
-        .then(res => res.json())
-        .then(data => setDistricts(data.districts || []))
-        .catch(() => setDistricts([]))
-        .finally(() => setLoadingDistricts(false));
-    } else {
-      setDistricts([]);
-    }
-  }, [initialProvince]);
 
   const openEditDialog = (agency: any) => {
     setEditingAgency(agency);
@@ -255,8 +282,9 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
   const sendLockRef = useRef(false); // Synchronous lock to prevent double-click spam
 
   const openBulkSendModal = () => {
-    let defaultTpl = templates?.find((t: any) => t.isDefault);
-    if (!defaultTpl && templates && templates.length > 0) defaultTpl = templates[0];
+    const defaultTpl = templates.find(t => t.isDefault && t.categoryId === initialCategoryId)
+      ?? templates.find(t => t.isDefault && !t.categoryId)
+      ?? templates[0];
     
     if (defaultTpl) {
       setSelectedTemplateId(defaultTpl.id);
@@ -267,24 +295,6 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
     }
     setIsModalOpen(true);
   };
-
-  // URL based search — only trigger when the search term itself changes
-  const prevSearchRef = useRef(debouncedSearch);
-  useEffect(() => {
-    // Skip if debouncedSearch hasn't actually changed
-    if (prevSearchRef.current === debouncedSearch) return;
-    prevSearchRef.current = debouncedSearch;
-
-    const params = new URLSearchParams(searchParams.toString());
-    if (debouncedSearch) {
-      params.set("search", debouncedSearch);
-    } else {
-      params.delete("search");
-    }
-    // Reset to page 1 only when search term changes
-    params.delete("page");
-    router.replace(`${pathname}?${params.toString()}`);
-  }, [debouncedSearch, pathname, router, searchParams]);
 
   // Toggle selection
   const toggleSelect = (id: string) => {
@@ -313,6 +323,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
   // Sort by column
   const toggleSort = (column: string) => {
     const params = new URLSearchParams(searchParams.toString());
+    params.delete("page");
     if (initialSortBy === column && initialSortOrder === "asc") {
       params.set("sortBy", column);
       params.set("sortOrder", "desc");
@@ -393,7 +404,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
     try {
       const fd = new FormData();
       fd.append("file", importFile);
-      if (importCategoryId !== "none") fd.append("categoryId", importCategoryId);
+      fd.append("categoryId", initialCategoryId);
 
       const res = await fetch("/api/agencies/import", { method: "POST", body: fd });
 
@@ -449,7 +460,6 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
   const resetImport = () => {
     setImportFile(null);
     setImportResult(null);
-    setImportCategoryId("none");
     setImportPercent(0);
     setImportProcessed(0);
     setImportTotal(0);
@@ -459,9 +469,10 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
 
   // Reset Batch Imported Agencies
   const handleResetBatchImport = async () => {
+    if (!canResetTestData) return;
     setIsResetting(true);
     try {
-      const res = await resetBatchImportedAgenciesAction();
+      const res = await resetBatchImportedAgenciesAction(initialCategoryId);
       toast.success(`${res.count} adet işlem görmemiş pasif işletme sıfırlandı.`);
       setShowResetConfirmDialog(false);
       router.refresh();
@@ -512,7 +523,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
           website: newWebsite.trim() || undefined,
           btkZone: newBtkZone.trim() || undefined,
         }),
-        categoryId: newCategoryId !== "none" ? newCategoryId : undefined,
+        categoryId: initialCategoryId,
       });
       toast.success(`"${newCompanyName.trim()}" başarıyla eklendi`);
       setShowCreateDialog(false);
@@ -529,7 +540,6 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
     setNewCompanyName(""); setNewDocumentNo(""); setNewPhone(""); setNewEmail("");
     setNewAddress(""); setNewProvince(""); setNewDistrict("");
     setNewAuthorized(""); setNewWebsite(""); setNewBtkZone("");
-    setNewCategoryId(initialCategoryId === "all" ? "none" : initialCategoryId);
   };
 
   return (
@@ -542,7 +552,10 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
             placeholder="İşletme ara (isim, belge no)..."
             className="pl-9 rounded-xl"
             value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
+            onChange={(e) => {
+              setSearchTerm(e.target.value);
+              applySearch(e.target.value);
+            }}
           />
         </div>
         <div className="flex items-center gap-2 flex-wrap">
@@ -558,22 +571,22 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
             onClick={() => { resetImport(); setShowImportDialog(true); }}
             className="gap-1.5 rounded-xl text-xs sm:text-sm"
           >
-            <FileSpreadsheet size={16} /> <span className="hidden sm:inline">Excel ile Aktar</span><span className="sm:hidden">Excel</span>
+            <FileSpreadsheet size={16} /> <span className="hidden sm:inline">Excel Yükle</span><span className="sm:hidden">Yükle</span>
           </Button>
           {canExport && (
             <Button asChild variant="outline" className="gap-1.5 rounded-xl text-xs sm:text-sm">
-              <a href={`/api/agencies/export?categoryId=${encodeURIComponent(initialCategoryId)}`}>
+              <a href={`/api/agencies/export?${exportParams}`}>
                 <FileSpreadsheet size={16} /> Excel İndir
               </a>
             </Button>
           )}
-          <Button
+          {canResetTestData && <Button
             variant="outline"
             onClick={() => setShowResetConfirmDialog(true)}
             className="gap-1.5 rounded-xl text-red-600 border-red-200 hover:bg-red-50 hover:text-red-700 font-bold text-xs sm:text-sm"
           >
             <RefreshCw size={16} /> <span className="hidden sm:inline">Test Verisini Sıfırla</span><span className="sm:hidden">Sıfırla</span>
-          </Button>
+          </Button>}
           {selectedIds.length > 0 && (
             
             <>
@@ -627,6 +640,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
         />
 
         <CustomInteractionPicker
+          available={mailInteractions}
           initialFilter={initialMailInteraction}
           onApply={(filter) => {
             const params = new URLSearchParams(searchParams.toString());
@@ -642,26 +656,21 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
 
         {/* Sector (Kategori) filter */}
         <Select
-          value={initialCategoryId || "all"}
+          value={initialCategoryId}
           onValueChange={(value) => {
-            const params = new URLSearchParams(searchParams.toString());
-            params.delete("page");
-            if (value === "all") {
-              params.delete("categoryId");
-            } else {
-              params.set("categoryId", value);
-            }
-            router.push(`${pathname}?${params.toString()}`);
+            applySearch.cancel();
+            setSearchTerm("");
+            setSelectedIds([]);
+            router.push(`${pathname}?${new URLSearchParams({ categoryId: value })}`);
           }}
         >
-          <SelectTrigger className="w-[180px] rounded-xl text-xs h-9">
+          <SelectTrigger aria-label="Kategori" className="w-[180px] rounded-xl text-xs h-9">
             <div className="flex items-center gap-1.5">
               <Building2 size={14} className="text-muted-foreground shrink-0" />
               <SelectValue placeholder="Kategori" />
             </div>
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">Tüm Kategoriler</SelectItem>
             {categories.map((sec: any) => (
               <SelectItem key={sec.id} value={sec.id}>
                 {sec.name}
@@ -684,7 +693,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
             router.push(`${pathname}?${params.toString()}`);
           }}
         >
-          <SelectTrigger className="w-[180px] rounded-xl text-xs h-9">
+          <SelectTrigger aria-label="Temsilci" className="w-[180px] rounded-xl text-xs h-9">
             <div className="flex items-center gap-1.5">
               <Users size={14} className="text-muted-foreground shrink-0" />
               <SelectValue placeholder="Temsilci" />
@@ -692,6 +701,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">Tüm Temsilciler</SelectItem>
+            <SelectItem value="unassigned">Atanmamış</SelectItem>
             {users.map((user: any) => (
               <SelectItem key={user.id} value={user.id}>
                 {user.name}
@@ -714,7 +724,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
             router.push(`${pathname}?${params.toString()}`);
           }}
         >
-          <SelectTrigger className="w-[180px] rounded-xl text-xs h-9">
+          <SelectTrigger aria-label="Son arama" className="w-[180px] rounded-xl text-xs h-9">
             <div className="flex items-center gap-1.5">
               <Phone size={14} className="text-muted-foreground shrink-0" />
               <SelectValue placeholder="Arama Durumu" />
@@ -722,12 +732,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">Tüm Arama Durumları</SelectItem>
-            <SelectItem value="none">Hiç Aranmadı</SelectItem>
-            <SelectItem value="REACHED">Ulaşıldı</SelectItem>
-            <SelectItem value="NO_ANSWER">Cevap Yok</SelectItem>
-            <SelectItem value="BUSY">Meşgul</SelectItem>
-            <SelectItem value="WRONG_NUMBER">Yanlış Numara</SelectItem>
-            <SelectItem value="NORMAL">Tekrar aranacak</SelectItem>
+            {callStatuses.map(status => <SelectItem key={status} value={status}>{callStatusLabel(status)}</SelectItem>)}
           </SelectContent>
         </Select>
 
@@ -737,6 +742,8 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
           onValueChange={(value) => {
             const params = new URLSearchParams(searchParams.toString());
             params.delete("page");
+            params.delete("province");
+            params.delete("district");
             if (value === "all") {
               params.delete("btkZone");
             } else {
@@ -745,7 +752,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
             router.push(`${pathname}?${params.toString()}`);
           }}
         >
-          <SelectTrigger className="w-[180px] rounded-xl text-xs h-9">
+          <SelectTrigger aria-label="BTK bölgesi" className="w-[180px] rounded-xl text-xs h-9">
             <div className="flex items-center gap-1.5">
               <MapPin size={14} className="text-muted-foreground shrink-0" />
               <SelectValue placeholder="BTK Bölgesi" />
@@ -777,7 +784,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
             router.push(`${pathname}?${params.toString()}`);
           }}
         >
-          <SelectTrigger className="w-[160px] rounded-xl text-xs h-9">
+          <SelectTrigger aria-label="İl" className="w-[160px] rounded-xl text-xs h-9">
             <div className="flex items-center gap-1.5">
               <MapPin size={14} className="text-muted-foreground shrink-0" />
               <SelectValue placeholder="İl" />
@@ -808,10 +815,10 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
               router.push(`${pathname}?${params.toString()}`);
             }}
           >
-            <SelectTrigger className="w-[160px] rounded-xl text-xs h-9">
+            <SelectTrigger aria-label="İlçe" className="w-[160px] rounded-xl text-xs h-9">
               <div className="flex items-center gap-1.5">
                 <MapPin size={14} className="text-muted-foreground shrink-0" />
-                <SelectValue placeholder={loadingDistricts ? "Yükleniyor..." : "İlçe"} />
+                <SelectValue placeholder="İlçe" />
               </div>
             </SelectTrigger>
             <SelectContent>
@@ -825,6 +832,8 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
           </Select>
         )}
       </div>
+
+      <p role="status" className="mb-3 text-sm text-muted-foreground">{total.toLocaleString("tr-TR")} kayıt</p>
 
       {/* Mobile Pagination & Sort Bar */}
       <div className="md:hidden mb-3">
@@ -904,13 +913,12 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
         {agencies.length === 0 ? (
           <div className="text-center py-16 bg-white rounded-2xl border">
             <Users size={32} className="mx-auto text-muted-foreground/30 mb-3" />
-            <p className="text-muted-foreground">İşletme bulunamadı</p>
+            <p className="text-muted-foreground">Bu filtrede kayıt bulunamadı</p>
           </div>
         ) : (
           agencies.map((agency) => {
             const lastMail = agency.mailLogs?.[0];
-            const anyClicked = agency.mailLogs?.some((m: any) => m.clickedAt);
-            const anyOpened = agency.mailLogs?.some((m: any) => m.openedAt);
+
             return (
               <div key={agency.id} className="bg-white rounded-2xl border shadow-sm p-4">
                 <div className="flex items-start justify-between gap-2 mb-2">
@@ -949,13 +957,13 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
                   {agency.category ? <Badge variant="secondary" className="text-[10px] bg-indigo-50 text-indigo-700 hover:bg-indigo-100">{agency.category.name}</Badge> : <span className="text-slate-400 text-xs">—</span>}
                 </div>
                 <div className="flex flex-wrap items-center gap-2 mb-3 text-[10px] text-slate-500">
-                  {agency.lastCallAt && (
+                  {agency.activities?.[0]?.createdAt && (
                     <span className="flex items-center gap-1">
                       <Phone size={10} className="text-blue-500" />
-                      {new Date(agency.lastCallAt).toLocaleDateString("tr-TR", { day: "2-digit", month: "short" })}
+                      {new Date(agency.activities[0].createdAt).toLocaleDateString("tr-TR", { timeZone: "Europe/Istanbul", day: "2-digit", month: "short" })}
                     </span>
                   )}
-                  {agency.activities?.[0]?.callStatus && callStatusBadge(agency.activities[0].callStatus)}
+                  {callStatusBadge(agency.activities?.[0] ? agency.activities[0].callStatus || "unknown" : "none")}
                   {agency.representative && (
                     <span className="flex items-center gap-1">👤 {agency.representative.name}</span>
                   )}
@@ -967,15 +975,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
                         <CheckCircle2 size={9} /> Gönderildi
                       </Badge>
                     )}
-                    {anyClicked ? (
-                      <Badge variant="outline" className="text-[9px] font-bold bg-violet-50 text-violet-700 border-violet-200 gap-1">
-                        <ExternalLink size={9} /> 🎯 Tıkladı
-                      </Badge>
-                    ) : anyOpened ? (
-                      <Badge variant="outline" className="text-[9px] font-bold bg-blue-50 text-blue-700 border-blue-200 gap-1">
-                        <Eye size={9} /> 📬 Açtı
-                      </Badge>
-                    ) : null}
+                    {engagementBadge(agency.mailInteraction, agency.isUnsubscribed, lastMail)}
                   </div>
                   <div className="flex items-center gap-1">
                     <Link href={`/agents/${agency.id}`}>
@@ -1044,14 +1044,13 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
                 <tr>
                   <td colSpan={15} className="text-center py-20">
                     <Users size={32} className="mx-auto text-muted-foreground/30 mb-3" />
-                    <p className="text-muted-foreground">İşletme bulunamadı</p>
+                    <p className="text-muted-foreground">Bu filtrede kayıt bulunamadı</p>
                   </td>
                 </tr>
               ) : (
                 agencies.map((agency) => {
                   const lastMail = agency.mailLogs?.[0];
-                  const anyClicked = agency.mailLogs?.some((m: any) => m.clickedAt);
-                  const anyOpened = agency.mailLogs?.some((m: any) => m.openedAt);
+
                   return (
                   <tr key={agency.id} className="hover:bg-slate-50/50 transition-colors">
                     <td className="px-4 py-3">
@@ -1109,7 +1108,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
                           )}
                           {lastMail.sentAt && (
                             <span className="text-[9px] text-slate-400">
-                              {new Date(lastMail.sentAt).toLocaleDateString("tr-TR")}
+                              {new Date(lastMail.sentAt).toLocaleDateString("tr-TR", { timeZone: "Europe/Istanbul" })}
                             </span>
                           )}
                         </div>
@@ -1117,46 +1116,8 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
                         <span className="text-[10px] text-slate-300">—</span>
                       )}
                     </td>
-                    {/* Etkileşim — tüm mailleri kontrol et */}
-                    <td className="px-4 py-3">
-                      {agency.mailLogs?.length > 0 ? (
-                        <div className="flex flex-col gap-0.5">
-                          {anyClicked ? (() => {
-                            const clickedMail = agency.mailLogs?.find((m: any) => m.clickedAt);
-                            return (
-                              <>
-                                <Badge variant="outline" className="text-[9px] font-bold bg-violet-50 text-violet-700 border-violet-200 gap-1">
-                                  <ExternalLink size={9} /> 🎯 Linke Tıkladı
-                                </Badge>
-                                {clickedMail?.clickedAt && (
-                                  <span className="text-[9px] text-violet-500">
-                                    {new Date(clickedMail.clickedAt).toLocaleDateString("tr-TR", { day: "numeric", month: "short", year: "numeric" })}
-                                  </span>
-                                )}
-                              </>
-                            );
-                          })() : anyOpened ? (() => {
-                            const openedMail = agency.mailLogs?.find((m: any) => m.openedAt);
-                            return (
-                              <>
-                                <Badge variant="outline" className="text-[9px] font-bold bg-blue-50 text-blue-700 border-blue-200 gap-1">
-                                  <Eye size={9} /> 📬 Maili Açtı
-                                </Badge>
-                                {openedMail?.openedAt && (
-                                  <span className="text-[9px] text-blue-500">
-                                    {new Date(openedMail.openedAt).toLocaleDateString("tr-TR", { day: "numeric", month: "short", year: "numeric" })}
-                                  </span>
-                                )}
-                              </>
-                            );
-                          })() : (
-                            <span className="text-[9px] text-slate-400">Henüz etkileşim yok</span>
-                          )}
-                        </div>
-                      ) : (
-                        <span className="text-[10px] text-slate-300">—</span>
-                      )}
-                    </td>
+                    {/* Son e-postanın etkileşimi */}
+                    <td className="px-4 py-3">{engagementBadge(agency.mailInteraction, agency.isUnsubscribed, lastMail)}</td>
                     {/* Temsilci */}
                     <td className="px-4 py-3">
                       {agency.representative?.name ? (
@@ -1164,7 +1125,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
                           👤 {agency.representative.name}
                         </span>
                       ) : (
-                        <span className="text-[10px] text-slate-300">—</span>
+                        <span className="text-[10px] text-slate-300">Atanmamış</span>
                       )}
                     </td>
                     {/* Son İşlem */}
@@ -1172,7 +1133,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
                       {agency.lastInteractionAt ? (
                         <span className="text-[10px] text-slate-600 flex items-center gap-1">
                           <Clock size={11} />
-                          {new Date(agency.lastInteractionAt).toLocaleDateString("tr-TR", { day: "2-digit", month: "short", year: "numeric" })}
+                          {new Date(agency.lastInteractionAt).toLocaleDateString("tr-TR", { timeZone: "Europe/Istanbul", day: "2-digit", month: "short", year: "numeric" })}
                         </span>
                       ) : (
                         <span className="text-[10px] text-slate-300">—</span>
@@ -1180,10 +1141,10 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
                     </td>
                     {/* Son Arama */}
                     <td className="px-4 py-3">
-                      {agency.lastCallAt ? (
+                      {agency.activities?.[0]?.createdAt ? (
                         <span className="text-[10px] text-blue-600 font-medium flex items-center gap-1">
                           <Phone size={11} />
-                          {new Date(agency.lastCallAt).toLocaleDateString("tr-TR", { day: "2-digit", month: "short", year: "numeric" })}
+                          {new Date(agency.activities[0].createdAt).toLocaleDateString("tr-TR", { timeZone: "Europe/Istanbul", day: "2-digit", month: "short", year: "numeric" })}
                         </span>
                       ) : (
                         <span className="text-[10px] text-slate-300">—</span>
@@ -1191,7 +1152,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
                     </td>
                     {/* Arama Detayı */}
                     <td className="px-4 py-3">
-                      {callStatusBadge(agency.activities?.[0]?.callStatus)}
+                      {callStatusBadge(agency.activities?.[0] ? agency.activities[0].callStatus || "unknown" : "none")}
                     </td>
                     {/* Şehir */}
                     <td className="px-4 py-3">
@@ -1458,21 +1419,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
               </div>
             </div>
 
-            {/* Sector Assignment */}
-            <div className="space-y-2">
-              <Label>Kategori Ataması (isteğe bağlı)</Label>
-              <Select value={importCategoryId} onValueChange={setImportCategoryId} disabled={importing}>
-                <SelectTrigger className="rounded-xl">
-                  <SelectValue placeholder="Kategori seçin..." />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">Kategori atama</SelectItem>
-                  {categories.map((s: any) => (
-                    <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+            <p className="text-sm text-muted-foreground">Aktarım kategorisi: {newCategory?.name}</p>
 
             {/* Loading Animation with Progress */}
             {importing && (
@@ -1726,30 +1673,8 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
               </div>
 )}
               <div className="space-y-2 md:col-span-2">
-                <Label className="text-sm font-semibold">Kategoriler</Label>
-                <div className="grid grid-cols-2 gap-2 mt-1">
-                  {categories.map((s: any) => {
-                    const isChecked = newCategoryId === s.id;
-                    return (
-                      <label
-                        key={s.id}
-                        className={`flex items-center gap-3 px-4 py-3 rounded-xl border text-sm font-medium cursor-pointer transition-all ${
-                          isChecked
-                            ? "bg-primary/5 border-primary text-primary shadow-sm"
-                            : "border-slate-200 text-slate-600 hover:bg-slate-50"
-                        }`}
-                      >
-                        <Checkbox
-                          checked={isChecked}
-                          onCheckedChange={() => {
-                            setNewCategoryId(s.id);
-                          }}
-                        />
-                        <span className="truncate">{s.name}</span>
-                      </label>
-                    );
-                  })}
-                </div>
+                <Label>Kategori</Label>
+                <p className="text-sm">{newCategory?.name}</p>
               </div>
             </div>
           </div>
@@ -1881,7 +1806,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
                 <Label className="text-sm font-semibold">Kategoriler</Label>
                 <div className="grid grid-cols-2 gap-2 mt-1">
                   {categories.map((s: any) => {
-                    const isChecked = editCategoryId.includes(s.id);
+                    const isChecked = editCategoryId === s.id;
                     return (
                       <label
                         key={s.id}
@@ -1922,14 +1847,14 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
         </DialogContent>
       </Dialog>
       {/* ─── TEST SIFIRLAMA DIALOG ─── */}
-      <Dialog open={showResetConfirmDialog} onOpenChange={setShowResetConfirmDialog}>
+      {canResetTestData && <Dialog open={showResetConfirmDialog} onOpenChange={setShowResetConfirmDialog}>
         <DialogContent className="sm:max-w-md rounded-2xl border-red-200">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-red-600 font-black">
               <AlertTriangle size={20} /> Test Verilerini Sıfırla
             </DialogTitle>
             <DialogDescription className="text-slate-600 text-sm leading-relaxed mt-2">
-              Sistemde yer alan, **hiçbir işlem görmemiş (yazışması, görevi, teklifi, mail kaydı bulunmayan) tüm pasif işletmeler** ve onlara bağlı iletişim bilgileri kalıcı olarak silinecektir.
+              {newCategory?.name} kategorisinde hiçbir işlem görmemiş pasif işletmeler ve bunların iletişim bilgileri kalıcı olarak silinecektir.
               <br /><br />
               <span className="text-red-700 font-extrabold">⚠️ DİKKAT:</span> Bu işlem geri alınamaz. Bu mod test/geliştirme aşaması bittiğinde canlı ortamda kaldırılacaktır.
             </DialogDescription>
@@ -1949,7 +1874,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
             </Button>
           </DialogFooter>
         </DialogContent>
-      </Dialog>
+      </Dialog>}
     </>
   );
 }

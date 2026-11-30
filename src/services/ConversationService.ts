@@ -185,10 +185,10 @@ export class ConversationService {
   /**
    * Acente eşleştir (Link).
    */
-  static async linkToAgency(conversationId: string, agencyId: string) {
+  static async linkToAgency(conversationId: string, agencyId: string, categoryId: string) {
     return prisma.conversation.update({
       where: { id: conversationId },
-      data: { agencyId },
+      data: { agency: { connect: { id: agencyId, categoryId, status: { not: "DELETED" } } } },
     });
   }
 

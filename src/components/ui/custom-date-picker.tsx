@@ -2,7 +2,7 @@
 
 import React, { useState, useRef, useEffect } from "react";
 import { Calendar as CalendarIcon, ChevronDown } from "lucide-react";
-import { format, subMonths, startOfDay, endOfDay, startOfWeek, endOfWeek, startOfMonth, endOfMonth, subDays } from "date-fns";
+import { format, parseISO } from "date-fns";
 import { tr } from "date-fns/locale";
 import { CustomCalendar } from "./custom-calendar";
 import { Button } from "./button";
@@ -23,7 +23,7 @@ export const filterOptions = [
   { id: "last_6_months", label: "Son 6 ay" },
   { id: "last_12_months", label: "Son 12 ay" },
   { id: "last_16_months", label: "Son 16 ay" },
-  { id: "never", label: "Hiç İşlem Yapılmamış" },
+  { id: "never", label: "Hiç mail gönderilmemiş" },
   { id: "custom", label: "Özel" },
 ];
 
@@ -42,8 +42,8 @@ export function CustomDateRangePicker({
     (initialDateFrom || initialDateTo) ? "custom" : initialFilter
   );
   
-  const [dateFrom, setDateFrom] = useState<Date | null>(initialDateFrom ? new Date(initialDateFrom) : null);
-  const [dateTo, setDateTo] = useState<Date | null>(initialDateTo ? new Date(initialDateTo) : null);
+  const [dateFrom, setDateFrom] = useState<Date | null>(initialDateFrom ? parseISO(initialDateFrom) : null);
+  const [dateTo, setDateTo] = useState<Date | null>(initialDateTo ? parseISO(initialDateTo) : null);
   
   const [activeCalendar, setActiveCalendar] = useState<"from" | "to" | null>(null);
 
@@ -51,8 +51,8 @@ export function CustomDateRangePicker({
   useEffect(() => {
     if (initialDateFrom || initialDateTo) {
       setSelectedFilter("custom");
-      setDateFrom(initialDateFrom ? new Date(initialDateFrom) : null);
-      setDateTo(initialDateTo ? new Date(initialDateTo) : null);
+      setDateFrom(initialDateFrom ? parseISO(initialDateFrom) : null);
+      setDateTo(initialDateTo ? parseISO(initialDateTo) : null);
     } else {
       setSelectedFilter(initialFilter);
       setDateFrom(null);
@@ -76,7 +76,9 @@ export function CustomDateRangePicker({
     };
   }, [isOpen]);
 
+  const invalidRange = selectedFilter === "custom" && !!dateFrom && !!dateTo && dateFrom > dateTo;
   const handleApply = () => {
+    if (invalidRange) return;
     let finalFilter = selectedFilter;
     let finalFrom = "";
     let finalTo = "";
@@ -98,14 +100,14 @@ export function CustomDateRangePicker({
 
   const getDisplayText = () => {
     if (initialDateFrom || initialDateTo) {
-      const fromStr = initialDateFrom ? format(new Date(initialDateFrom), "d MMM yyyy", { locale: tr }) : "...";
-      const toStr = initialDateTo ? format(new Date(initialDateTo), "d MMM yyyy", { locale: tr }) : "...";
+      const fromStr = initialDateFrom ? format(parseISO(initialDateFrom), "d MMM yyyy", { locale: tr }) : "...";
+      const toStr = initialDateTo ? format(parseISO(initialDateTo), "d MMM yyyy", { locale: tr }) : "...";
       return `${fromStr} - ${toStr}`;
     }
     if (initialFilter !== "all") {
       return filterOptions.find(o => o.id === initialFilter)?.label || "Tarih / Filtre";
     }
-    return "Tarih Aralığı Seç";
+    return "Mail gönderim tarihi";
   };
 
   const isActiveFilter = initialFilter !== "all" || initialDateFrom || initialDateTo;
@@ -114,7 +116,15 @@ export function CustomDateRangePicker({
     <div className="relative inline-block text-left" ref={containerRef}>
       <Button
         variant={isActiveFilter ? "default" : "outline"}
-        onClick={() => setIsOpen(!isOpen)}
+        aria-label="Mail gönderim tarihi"
+        aria-expanded={isOpen}
+        onClick={() => {
+          setSelectedFilter(initialDateFrom || initialDateTo ? "custom" : initialFilter);
+          setDateFrom(initialDateFrom ? parseISO(initialDateFrom) : null);
+          setDateTo(initialDateTo ? parseISO(initialDateTo) : null);
+          setActiveCalendar(null);
+          setIsOpen(!isOpen);
+        }}
         className="rounded-xl h-9 text-xs font-medium gap-2 shadow-sm border-slate-200"
       >
         <CalendarIcon size={15} className={isActiveFilter ? "text-white" : "text-slate-500"} />
@@ -129,7 +139,8 @@ export function CustomDateRangePicker({
           
           {/* Header */}
           <div className="px-6 pt-5 pb-3">
-            <h3 className="text-xl font-normal text-slate-800 tracking-tight">Tarih aralığı</h3>
+            <h3 className="text-xl font-normal text-slate-800 tracking-tight">Mail gönderim tarihi</h3>
+            <p className="mt-1 text-xs text-muted-foreground">Bireysel ve kampanya e-postalarının başarılı gönderim tarihi esas alınır. Başlangıç ve bitiş günleri Türkiye saatine göre dahildir.</p>
           </div>
           
           {/* Tabs */}
@@ -173,18 +184,18 @@ export function CustomDateRangePicker({
                   <label className="absolute -top-2 left-2 bg-white px-1 text-[11px] text-slate-500 font-medium">
                     Başlangıç tarihi
                   </label>
-                  <div 
+                  <button type="button" aria-label="Başlangıç tarihi"
                     onClick={() => {
                       setSelectedFilter("custom");
                       setActiveCalendar(activeCalendar === "from" ? null : "from");
                     }}
-                    className={`flex items-center justify-between border ${activeCalendar === 'from' ? 'border-[#1a73e8] ring-1 ring-[#1a73e8]/20' : 'border-slate-300'} rounded-lg p-3 cursor-pointer hover:border-slate-400 transition-colors`}
+                    className={`w-full flex items-center justify-between border ${activeCalendar === 'from' ? 'border-[#1a73e8] ring-1 ring-[#1a73e8]/20' : 'border-slate-300'} rounded-lg p-3 cursor-pointer hover:border-slate-400 transition-colors`}
                   >
                     <span className="text-[13px] font-medium text-slate-700">
                       {dateFrom ? format(dateFrom, "dd.MM.yyyy") : "GG.AA.YYYY"}
                     </span>
                     <CalendarIcon size={16} className="text-slate-400" />
-                  </div>
+                  </button>
                   
                   {/* Floating Calendar From */}
                   {activeCalendar === "from" && (
@@ -207,18 +218,18 @@ export function CustomDateRangePicker({
                   <label className="absolute -top-2 left-2 bg-white px-1 text-[11px] text-slate-500 font-medium">
                     Bitiş tarihi
                   </label>
-                  <div 
+                  <button type="button" aria-label="Bitiş tarihi"
                     onClick={() => {
                       setSelectedFilter("custom");
                       setActiveCalendar(activeCalendar === "to" ? null : "to");
                     }}
-                    className={`flex items-center justify-between border ${activeCalendar === 'to' ? 'border-[#1a73e8] ring-1 ring-[#1a73e8]/20' : 'border-slate-300'} rounded-lg p-3 cursor-pointer hover:border-slate-400 transition-colors`}
+                    className={`w-full flex items-center justify-between border ${activeCalendar === 'to' ? 'border-[#1a73e8] ring-1 ring-[#1a73e8]/20' : 'border-slate-300'} rounded-lg p-3 cursor-pointer hover:border-slate-400 transition-colors`}
                   >
                     <span className="text-[13px] font-medium text-slate-700">
                       {dateTo ? format(dateTo, "dd.MM.yyyy") : "GG.AA.YYYY"}
                     </span>
                     <CalendarIcon size={16} className="text-slate-400" />
-                  </div>
+                  </button>
 
                   {/* Floating Calendar To */}
                   {activeCalendar === "to" && (
@@ -234,6 +245,8 @@ export function CustomDateRangePicker({
                   )}
                 </div>
               </div>
+
+              {invalidRange && <p role="alert" className="mb-2 text-xs text-red-700">Başlangıç tarihi bitiş tarihinden sonra olamaz.</p>}
 
               {/* Action Buttons */}
               <div className="flex justify-between items-center mt-auto">
@@ -257,6 +270,7 @@ export function CustomDateRangePicker({
                     İptal
                   </button>
                   <button 
+                    disabled={invalidRange}
                     onClick={handleApply}
                     className="bg-slate-200 text-slate-600 hover:bg-slate-300 text-[13px] font-medium px-5 py-2 rounded-full transition-colors"
                   >

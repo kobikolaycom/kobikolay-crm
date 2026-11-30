@@ -1,5 +1,7 @@
 import prisma from "@/lib/prisma";
 
+export const REPORT_BUSINESS_CATEGORY_SETTING = { category: "reports", key: "businessCategoryId" } as const;
+
 export interface SettingEntry {
   key: string;
   value: string;

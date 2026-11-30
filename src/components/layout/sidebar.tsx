@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { 
   LayoutDashboard, 
   Users, 
@@ -40,6 +40,7 @@ export function Sidebar({ logoUrl, categories = [] }: { logoUrl?: string | null;
   const [isMobileOpen, setIsMobileOpen] = useState(false);
   const [isIsletmelerOpen, setIsIsletmelerOpen] = useState(true);
   const pathname = usePathname();
+  const categoryId = useSearchParams().get("categoryId");
 
   const toggleSidebar = () => setIsCollapsed(!isCollapsed);
   const toggleMobile = () => setIsMobileOpen(!isMobileOpen);
@@ -134,14 +135,9 @@ export function Sidebar({ logoUrl, categories = [] }: { logoUrl?: string | null;
                   </div>
                   {!isCollapsed && isIsletmelerOpen && (
                     <div className="flex flex-col ml-6 space-y-1 mt-1 border-l pl-2">
-                      <Link href="/agents">
-                        <div className={cn("px-3 py-2 rounded-lg text-sm transition-all hover:bg-accent hover:text-accent-foreground", pathname === "/agents" && typeof window !== "undefined" && !window.location.search ? "bg-accent/50 text-accent-foreground font-medium" : "text-muted-foreground")}>
-                          Tümü
-                        </div>
-                      </Link>
                       {categories.map(cat => (
                         <Link key={cat.id} href={`/agents?categoryId=${cat.id}`}>
-                          <div className={cn("px-3 py-2 rounded-lg text-sm transition-all hover:bg-accent hover:text-accent-foreground", typeof window !== "undefined" && window.location.search.includes(cat.id) ? "bg-accent/50 text-accent-foreground font-medium" : "text-muted-foreground")}>
+                          <div className={cn("px-3 py-2 rounded-lg text-sm transition-all hover:bg-accent hover:text-accent-foreground", pathname === "/agents" && categoryId === cat.id ? "bg-accent/50 text-accent-foreground font-medium" : "text-muted-foreground")}>
                             {cat.name}
                           </div>
                         </Link>
@@ -211,9 +207,6 @@ export function Sidebar({ logoUrl, categories = [] }: { logoUrl?: string | null;
                       </div>
                       {isIsletmelerOpen && (
                         <div className="flex flex-col ml-8 space-y-2 border-l-2 pl-4">
-                          <Link href="/agents" onClick={toggleMobile}>
-                            <div className="py-2 text-base text-muted-foreground hover:text-primary">Tümü</div>
-                          </Link>
                           {categories.map(cat => (
                             <Link key={cat.id} href={`/agents?categoryId=${cat.id}`} onClick={toggleMobile}>
                               <div className="py-2 text-base text-muted-foreground hover:text-primary">{cat.name}</div>

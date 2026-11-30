@@ -1,5 +1,7 @@
 import prisma from "@/lib/prisma";
 import { MailService } from "./MailService";
+import { REPORT_BUSINESS_CATEGORY_SETTING, SystemSettingService } from "./SystemSettingService";
+import { escapeHtml } from "@/lib/utils";
 
 // ═══════════════════════════════════════════════════════
 // TYPES
@@ -30,7 +32,6 @@ interface HotLead {
   agencyName: string;
   clickedAt: Date;
   lastCallDate: Date | null;
-  hasNote: boolean;
 }
 
 interface OverdueTask {
@@ -48,6 +49,7 @@ interface UnansweredMessage {
 }
 
 interface ReportData {
+  businessCategoryName: string | null;
   period: { start: Date; end: Date };
   type: "daily" | "weekly" | "monthly";
   totalMailsSent: number;
@@ -140,7 +142,8 @@ export class ReportService {
 
   static async sendDemoReport(type: "daily" | "weekly" | "monthly", recipientEmail: string): Promise<{ success: boolean; error?: string }> {
     try {
-      const data = this.getDemoData(type);
+      const category = await this.getBusinessCategory();
+      const data = this.getDemoData(type, category?.name ?? null);
       const html = this.renderHTML(data);
       const subject = `[TEST] ${this.getSubject(type, new Date())}`;
 
@@ -165,6 +168,13 @@ export class ReportService {
       select: { email: true },
     });
     return users.map((u) => u.email);
+  }
+
+  private static async getBusinessCategory() {
+    const { category, key } = REPORT_BUSINESS_CATEGORY_SETTING;
+    const id = await SystemSettingService.get(category, key);
+    if (!id) return null;
+    return prisma.businessCategory.findUnique({ where: { id }, select: { id: true, name: true } });
   }
 
   // ─── PERIOD CALCULATION ───
@@ -331,9 +341,11 @@ export class ReportService {
     const newAgencies = await prisma.agency.count({ where: { createdAt: dateFilter } });
 
     // ─── Hot Leads ───
+    const category = await this.getBusinessCategory();
+    const agency = category ? { categoryId: category.id, status: { not: "DELETED" as const } } : null;
     const hotLeads: HotLead[] = [];
-    const clickedMails = await prisma.mailLog.findMany({
-      where: { clickedAt: dateFilter, status: "SENT" },
+    const clickedMails = agency ? await prisma.mailLog.findMany({
+      where: { clickedAt: dateFilter, status: "SENT", agency },
       select: {
         clickedAt: true,
         agency: {
@@ -352,29 +364,25 @@ export class ReportService {
       orderBy: { clickedAt: "desc" },
       distinct: ["agencyId"],
       take: 20,
-    });
+    }) : [];
 
     for (const ml of clickedMails) {
       const lastCall = ml.agency.activities[0];
-      const hasRecentNote = await prisma.activity.count({
-        where: { agencyId: ml.agency.id, createdAt: dateFilter },
-      });
       hotLeads.push({
         agencyName: ml.agency.companyName,
         clickedAt: ml.clickedAt!,
         lastCallDate: lastCall?.createdAt || null,
-        hasNote: hasRecentNote > 0,
       });
     }
 
     // ─── Overdue Tasks ───
     const overdueTasks: OverdueTask[] = [];
-    const overdueActivities = await prisma.activity.findMany({
-      where: { type: "TASK_ASSIGNMENT", status: "PENDING", dueDate: { lt: new Date() } },
+    const overdueActivities = agency ? await prisma.activity.findMany({
+      where: { type: "TASK_ASSIGNMENT", status: "PENDING", dueDate: { lt: new Date() }, agency },
       include: { assignedTo: { select: { name: true } } },
       orderBy: { dueDate: "asc" },
       take: 15,
-    });
+    }) : [];
     for (const a of overdueActivities) {
       const diffMs = Date.now() - new Date(a.dueDate!).getTime();
       overdueTasks.push({
@@ -387,8 +395,9 @@ export class ReportService {
 
     // ─── Unanswered Messages ───
     const unansweredMessages: UnansweredMessage[] = [];
-    const openConvos = await prisma.conversation.findMany({
+    const openConvos = agency ? await prisma.conversation.findMany({
       where: {
+        agency: { is: agency },
         status: "OPEN",
         channelType: { not: "MANUAL_NOTE" },
       },
@@ -396,7 +405,7 @@ export class ReportService {
         agency: { select: { companyName: true } },
         messages: { orderBy: { createdAt: "desc" }, take: 1 },
       },
-    });
+    }) : [];
     for (const convo of openConvos) {
       const lastMsg = convo.messages[0];
       if (lastMsg && lastMsg.senderType === "customer") {
@@ -440,6 +449,7 @@ export class ReportService {
     }
 
     return {
+      businessCategoryName: category?.name ?? null,
       period: { start, end },
       type,
       totalMailsSent,
@@ -463,7 +473,7 @@ export class ReportService {
   // DEMO DATA
   // ═══════════════════════════════════════════════════════
 
-  private static getDemoData(type: "daily" | "weekly" | "monthly"): ReportData {
+  private static getDemoData(type: "daily" | "weekly" | "monthly", businessCategoryName: string | null): ReportData {
     const now = new Date();
     const mult = type === "daily" ? 1 : type === "weekly" ? 5 : 20;
 
@@ -501,6 +511,7 @@ export class ReportService {
     const totalMailsClicked = users.reduce((s, u) => s + u.mailsClicked, 0);
 
     const data: ReportData = {
+      businessCategoryName,
       period: { start: new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0), end: now },
       type,
       totalMailsSent,
@@ -513,19 +524,19 @@ export class ReportService {
       openRate: Math.round((totalMailsOpened / totalMailsSent) * 100),
       clickRate: Math.round((totalMailsClicked / totalMailsOpened) * 100),
       userStats: users,
-      hotLeads: [
-        { agencyName: "Solar Tur", clickedAt: new Date(), lastCallDate: null, hasNote: false },
-        { agencyName: "Royal Turizm", clickedAt: new Date(Date.now() - 86400000), lastCallDate: new Date(Date.now() - 3 * 86400000), hasNote: true },
-        { agencyName: "Atlas Travel", clickedAt: new Date(), lastCallDate: null, hasNote: false },
-        { agencyName: "Güneş Seyahat", clickedAt: new Date(Date.now() - 7200000), lastCallDate: null, hasNote: false },
-      ],
-      overdueTasks: [
-        { content: "Royal Turizm - teklif hazırla", assigneeName: "Özdemir Bey", dueDate: new Date(Date.now() - 3 * 86400000), daysOverdue: 3 },
-        { content: "Atlas Travel - sözleşme gönder", assigneeName: "Özdemir Bey", dueDate: new Date(Date.now() - 86400000), daysOverdue: 1 },
-      ],
-      unansweredMessages: [
-        { agencyName: "Sun Travel", channel: "WHATSAPP", lastMessage: "fiyat bilgisi alabilir miyim?", waitingHours: 36 },
-      ],
+      hotLeads: businessCategoryName ? [
+        { agencyName: "Örnek İşletme 1", clickedAt: new Date(), lastCallDate: null },
+        { agencyName: "Örnek İşletme 2", clickedAt: new Date(Date.now() - 86400000), lastCallDate: new Date(Date.now() - 3 * 86400000) },
+        { agencyName: "Örnek İşletme 3", clickedAt: new Date(), lastCallDate: null },
+        { agencyName: "Örnek İşletme 4", clickedAt: new Date(Date.now() - 7200000), lastCallDate: null },
+      ] : [],
+      overdueTasks: businessCategoryName ? [
+        { content: "Örnek İşletme 2 - teklif hazırla", assigneeName: "Özdemir Bey", dueDate: new Date(Date.now() - 3 * 86400000), daysOverdue: 3 },
+        { content: "Örnek İşletme 3 - sözleşme gönder", assigneeName: "Özdemir Bey", dueDate: new Date(Date.now() - 86400000), daysOverdue: 1 },
+      ] : [],
+      unansweredMessages: businessCategoryName ? [
+        { agencyName: "Örnek İşletme 5", channel: "WHATSAPP", lastMessage: "fiyat bilgisi alabilir miyim?", waitingHours: 36 },
+      ] : [],
     };
 
     if (type !== "daily") {
@@ -796,6 +807,11 @@ export class ReportService {
     html += `</table></div>`;
 
     // ═══ BÖLÜM 4: SICAK FIRSATLAR & UYARILAR ═══
+    if (data.businessCategoryName) {
+      html += `<p style="font-size:13px;">İşletme listelerinin kategorisi: <strong>${escapeHtml(data.businessCategoryName)}</strong></p>`;
+    } else {
+      html += '<p style="font-size:13px;">İşletme listelerini görmek için Rapor Ayarları’ndan bir kategori seçin.</p>';
+    }
     if (data.hotLeads.length > 0) {
       html += `
 <div style="${s.card}">
@@ -803,10 +819,10 @@ export class ReportService {
     <h2 style="${s.cardHeaderText}">🔥 Sıcak Fırsatlar — Takip Edilmeli!</h2>
   </div>
   <div style="padding:16px;">
-    <p style="font-size:12px;color:#64748b;margin:0 0 12px;">Bu acenteler mailinize tıkladı ama henüz yeterli takip yapılmadı.</p>
+    <p style="font-size:12px;color:#64748b;margin:0 0 12px;">Bu işletmeler mailinize tıkladı ama henüz yeterli takip yapılmadı.</p>
     <table width="100%" cellpadding="0" cellspacing="0">
       <tr style="background:#f8fafc;">
-        <th style="${s.th}">Acente</th>
+        <th style="${s.th}">İşletme</th>
         <th style="${s.th}">Tıklama</th>
         <th style="${s.th}">Son Arama</th>
         <th style="${s.th}">Durum</th>
@@ -823,7 +839,7 @@ export class ReportService {
 
         html += `
       <tr>
-        <td style="${s.tdBold}">${hl.agencyName}</td>
+        <td style="${s.tdBold}">${escapeHtml(hl.agencyName)}</td>
         <td style="${s.td}">${clickDate}</td>
         <td style="${s.td}">${callDate}</td>
         <td style="${s.td}">${status}</td>
@@ -851,8 +867,8 @@ export class ReportService {
       for (const t of data.overdueTasks) {
         html += `
     <tr>
-      <td style="${s.tdBold}">${t.content}</td>
-      <td style="${s.td}">${t.assigneeName}</td>
+      <td style="${s.tdBold}">${escapeHtml(t.content)}</td>
+      <td style="${s.td}">${escapeHtml(t.assigneeName)}</td>
       <td style="${s.td}">${t.dueDate.toLocaleDateString("tr-TR", { day: "numeric", month: "short" })}</td>
       <td style="${s.td}"><span style="${s.badge('#fee2e2', '#dc2626')}">${t.daysOverdue} gün 🔴</span></td>
     </tr>`;
@@ -870,7 +886,7 @@ export class ReportService {
   </div>
   <table width="100%" cellpadding="0" cellspacing="0">
     <tr style="background:#f8fafc;">
-      <th style="${s.th}">Acente</th>
+      <th style="${s.th}">İşletme</th>
       <th style="${s.th}">Kanal</th>
       <th style="${s.th}">Son Mesaj</th>
       <th style="${s.th}">Bekleme</th>
@@ -880,9 +896,9 @@ export class ReportService {
       for (const m of data.unansweredMessages) {
         html += `
     <tr>
-      <td style="${s.tdBold}">${m.agencyName}</td>
+      <td style="${s.tdBold}">${escapeHtml(m.agencyName)}</td>
       <td style="${s.td}">${chLabel[m.channel] || m.channel}</td>
-      <td style="${s.td};max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">"${m.lastMessage}"</td>
+      <td style="${s.td};max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">"${escapeHtml(m.lastMessage)}"</td>
       <td style="${s.td}"><span style="${s.badge('#fee2e2', '#dc2626')}">${m.waitingHours} saat 🔴</span></td>
     </tr>`;
       }

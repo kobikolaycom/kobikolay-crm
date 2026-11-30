@@ -2,7 +2,12 @@ import { PageHeader } from "@/components/layout/PageHeader";
 import { ShieldCheck, Server, Key, Paintbrush, ArrowRight } from "lucide-react";
 import Link from "next/link";
 
-export default function SettingsPage() {
+import { getReportCategorySettings } from "./report-category-actions";
+import { ReportCategorySettings } from "./ReportCategorySettings";
+
+export default async function SettingsPage() {
+  const reportSettings = await getReportCategorySettings();
+
   return (
     <div className="space-y-8 animate-in fade-in duration-500 p-6 lg:p-8">
       <PageHeader
@@ -62,6 +67,14 @@ export default function SettingsPage() {
           </div>
         </Link>
       </div>
+
+      {reportSettings && (
+        <ReportCategorySettings
+          key={reportSettings.selectedId}
+          categories={reportSettings.categories}
+          selectedId={reportSettings.selectedId}
+        />
+      )}
     </div>
   );
 }

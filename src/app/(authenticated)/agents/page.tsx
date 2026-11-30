@@ -1,91 +1,102 @@
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { auth } from "@/auth";
+import prisma from "@/lib/prisma";
+import { canResetAgencyTestData } from "@/lib/agency-test-reset";
+import { getAgencyDateError, parseAgencyListParams } from "@/lib/agency-list-params";
 import { AgencyService } from "@/services/AgencyService";
 import { BusinessCategoryService } from "@/services/BusinessCategoryService";
-import { UserService } from "@/services/UserService";
+import { EmailTemplateService } from "@/services/EmailTemplateService";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { AgentsTableClient } from "./AgentsTableClient";
 
 export const dynamic = "force-dynamic";
 
 interface PageProps {
-  searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }
 
 export default async function AgentsPage({ searchParams }: PageProps) {
-  const params = await searchParams;
-  const getParam = (p: string | string[] | undefined) => Array.isArray(p) ? p[0] : p;
-  const page = Number(getParam(params.page)) || 1;
+  const [rawParams, categories, session] = await Promise.all([searchParams, BusinessCategoryService.list(), auth()]);
+  if (!categories.length) {
+    const uncategorized = await prisma.agency.count({ where: { categoryId: null, status: { not: "DELETED" } } });
+    return (
+      <div className="space-y-4 p-6 lg:p-8">
+        <PageHeader title="İşletmeler" description="Henüz işletme kategorisi oluşturulmadı." />
+        <Link href="/categories" className="underline">Kategorilere git</Link>
+        <p>Kategorisiz kayıt sayısı: {uncategorized}</p>
+      </div>
+    );
+  }
+
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(rawParams)) {
+    const first = Array.isArray(value) ? value[0] : value;
+    if (first) params.set(key, first);
+  }
+  const category = categories.find(c => c.id === params.get("categoryId"));
+  if (!category) redirect(`/agents?categoryId=${encodeURIComponent(categories[0].id)}`);
+
+  const filters = parseAgencyListParams(params, category.id);
+  const dateError = getAgencyDateError(filters.dateFrom, filters.dateTo);
+  if (dateError) {
+    params.delete("dateFrom");
+    params.delete("dateTo");
+    params.delete("page");
+    return (
+      <div className="space-y-4 p-6 lg:p-8">
+        <PageHeader title="İşletmeler" description={category.name} />
+        <p role="alert">{dateError}</p>
+        <Link href={`/agents?${params}`} className="underline">Tarih aralığını temizle</Link>
+      </div>
+    );
+  }
+
   const pageSize = 50;
-  const search = getParam(params.search) || "";
-  const categoryId = getParam(params.categoryId) || "all";
-  const pitchStatus = getParam(params.pitchStatus) || "all";
-  const campaignFilter = getParam(params.campaignFilter) || "all";
-  const dateFrom = getParam(params.dateFrom) || "";
-  const dateTo = getParam(params.dateTo) || "";
-  const mailInteraction = getParam(params.mailInteraction) || "all";
-  const representativeId = getParam(params.representativeId) || "";
-  const callStatusFilter = getParam(params.callStatusFilter) || "all";
-  const btkZone = getParam(params.btkZone) || "all";
-  const province = getParam(params.province) || "all";
-  const district = getParam(params.district) || "all";
-  const sortBy = getParam(params.sortBy) || "";
-  const sortOrder = getParam(params.sortOrder) || "";
-
-  const { data: agencies, total } = await AgencyService.list({
-    skip: (page - 1) * pageSize,
-    take: pageSize,
-    search,
-    categoryId,
-    pitchStatus,
-    campaignFilter,
-    dateFrom: dateFrom || undefined,
-    dateTo: dateTo || undefined,
-    mailInteraction: mailInteraction !== "all" ? mailInteraction : undefined,
-    representativeId: representativeId || undefined,
-    callStatusFilter: callStatusFilter !== "all" ? callStatusFilter : undefined,
-    btkZone: btkZone !== "all" ? btkZone : undefined,
-    province: province !== "all" ? province : undefined,
-    district: district !== "all" ? district : undefined,
-    sortBy: sortBy || undefined,
-    sortOrder: (sortOrder as "asc" | "desc") || undefined,
-  });
-
-  const [categories, users, btkZones, provinces, templates] = await Promise.all([
-    BusinessCategoryService.list(),
-    UserService.getActiveUsers(),
-    AgencyService.getDistinctBtkZones(),
-    AgencyService.getDistinctProvinces(),
-    import("@/services/EmailTemplateService").then(m => m.EmailTemplateService.list())
+  const [list, options, templates, canReset] = await Promise.all([
+    AgencyService.list({ ...filters, take: pageSize }),
+    AgencyService.getListFilterOptions(category.id, filters.btkZone, filters.province),
+    EmailTemplateService.list(),
+    canResetAgencyTestData(session?.user),
   ]);
-
+  const quality = options.quality;
+  const applicableTemplates = templates.filter((t: { categoryId: string | null }) => !t.categoryId || t.categoryId === category.id);
   return (
     <div className="space-y-6 p-6 lg:p-8">
-      <PageHeader
-        title="İşletmeler"
-        description="Tüm işletme kayıtlarını görüntüleyin ve yönetin."
-      />
+      <PageHeader title="İşletmeler" description={category.name} />
       <AgentsTableClient
-        agencies={JSON.parse(JSON.stringify(agencies))}
+        key={category.id}
+        agencies={JSON.parse(JSON.stringify(list.data))}
         categories={JSON.parse(JSON.stringify(categories))}
-        users={JSON.parse(JSON.stringify(users))}
-        btkZones={btkZones}
-        provinces={provinces}
-        total={total}
-        currentPage={page}
+        users={options.representatives}
+        btkZones={options.btkZones}
+        provinces={options.provinces}
+        districts={options.districts}
+        mailInteractions={options.mailInteractions}
+        callStatuses={options.callStatuses}
+        canResetTestData={canReset}
+        total={list.total}
+        currentPage={list.currentPage}
         pageSize={pageSize}
-        initialCampaignFilter={campaignFilter}
-        initialDateFrom={dateFrom}
-        initialDateTo={dateTo}
-        initialMailInteraction={mailInteraction}
-        initialRepresentativeId={representativeId}
-        initialCallStatusFilter={callStatusFilter}
-        initialBtkZone={btkZone}
-        initialProvince={province}
-        initialDistrict={district}
-        initialSortBy={sortBy}
-        initialSortOrder={sortOrder}
-        initialCategoryId={categoryId}
-        templates={JSON.parse(JSON.stringify(templates))}
+        initialCampaignFilter={filters.campaignFilter}
+        initialDateFrom={filters.dateFrom}
+        initialDateTo={filters.dateTo}
+        initialMailInteraction={filters.mailInteraction}
+        initialRepresentativeId={filters.representativeId}
+        initialCallStatusFilter={filters.callStatusFilter}
+        initialBtkZone={filters.btkZone}
+        initialProvince={filters.province}
+        initialDistrict={filters.district}
+        initialSortBy={filters.sortBy}
+        initialSortOrder={filters.sortOrder}
+        initialCategoryId={category.id}
+        templates={JSON.parse(JSON.stringify(applicableTemplates))}
       />
+      <details className="text-sm text-muted-foreground">
+        <summary className="cursor-pointer">Veri kontrolü</summary>
+        <p className="mt-2">Kategorisiz kayıt sayısı: {quality.uncategorized}</p>
+        <p>{category.name} kategorisinde şehir bilgisi eksik: {quality.missingProvince}, yetkili kişi eksik: {quality.missingAuthorizedPerson}, arama kaydı yok: {quality.missingCall}, son aramanın sonucu eksik: {quality.missingCallStatus}.</p>
+      </details>
     </div>
   );
 }

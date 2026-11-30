@@ -1,10 +1,12 @@
 import prisma from "@/lib/prisma";
 
+export const businessCategoryOrder = [{ sortOrder: "asc" }, { name: "asc" }, { id: "asc" }] satisfies import("@prisma/client").Prisma.BusinessCategoryOrderByWithRelationInput[];
+
 export class BusinessCategoryService {
   static async list() {
     try {
       const categories = await prisma.businessCategory.findMany({
-        orderBy: { sortOrder: "asc" },
+        orderBy: businessCategoryOrder,
         include: {
           _count: {
             select: { agencies: true },

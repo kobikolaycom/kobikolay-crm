@@ -94,6 +94,8 @@ export function InboxClient({ initialConversations }: { initialConversations: Co
 
   // ─── Agency Linking State ───
   const [showLinkPanel, setShowLinkPanel] = useState(false);
+  const [linkCategories, setLinkCategories] = useState<{ id: string; name: string }[]>([]);
+  const [linkCategory, setLinkCategory] = useState("");
   const [agencySearchTerm, setAgencySearchTerm] = useState("");
   const [agencyResults, setAgencyResults] = useState<AgencyResult[]>([]);
   const [loadingAgencies, setLoadingAgencies] = useState(false);
@@ -251,28 +253,33 @@ export function InboxClient({ initialConversations }: { initialConversations: Co
   };
 
   // ─── Agency Search & Link ───
-  const handleAgencySearch = useCallback(async (term: string) => {
-    setAgencySearchTerm(term);
-    if (term.trim().length < 2) {
-      setAgencyResults([]);
+  useEffect(() => {
+    if (showLinkPanel) {
+      getSectorsAction().then(setLinkCategories).catch(() => toast.error("Kategoriler yüklenemedi."));
+    }
+  }, [showLinkPanel]);
+
+  useEffect(() => {
+    let current = true;
+    setAgencyResults([]);
+    const term = agencySearchTerm.trim();
+    if (!showLinkPanel || !linkCategory || term.length < 2) {
+      setLoadingAgencies(false);
       return;
     }
     setLoadingAgencies(true);
-    try {
-      const results = await searchAgenciesForLinkAction(term);
-      setAgencyResults(results);
-    } catch {
-      setAgencyResults([]);
-    } finally {
-      setLoadingAgencies(false);
-    }
-  }, []);
+    searchAgenciesForLinkAction(term, linkCategory)
+      .then(results => { if (current) setAgencyResults(results); })
+      .catch(() => { if (current) toast.error("İşletmeler getirilemedi."); })
+      .finally(() => { if (current) setLoadingAgencies(false); });
+    return () => { current = false; };
+  }, [agencySearchTerm, linkCategory, showLinkPanel]);
 
   const handleLinkAgency = async (agencyId: string) => {
-    if (!selectedId) return;
+    if (!selectedId || !linkCategory) return;
     setLinkingAgencyId(agencyId);
     try {
-      await linkAgencyAction(selectedId, agencyId);
+      await linkAgencyAction(selectedId, agencyId, linkCategory);
       toast.success("Konuşma işletmeye bağlandı");
       const updated = await getConversationByIdAction(selectedId);
       setSelectedConvo(updated);
@@ -603,14 +610,23 @@ export function InboxClient({ initialConversations }: { initialConversations: Co
                             <X size={12} />
                           </button>
                         </div>
+                        <select
+                          aria-label="İşletme kategorisi"
+                          className="mb-2 w-full rounded-xl border border-slate-200 bg-white px-2 py-2 text-sm"
+                          value={linkCategory}
+                          onChange={e => { setAgencyResults([]); setLinkCategory(e.target.value); }}
+                        >
+                          <option value="">Kategori seçin</option>
+                          {linkCategories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
+                        </select>
                         <div className="relative">
                           <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
                           <Input
                             placeholder="Firma adı veya belge no..."
                             className="pl-9 h-9 text-sm rounded-xl border-slate-200"
                             value={agencySearchTerm}
-                            onChange={(e) => handleAgencySearch(e.target.value)}
-                            autoFocus
+                            onChange={(e) => setAgencySearchTerm(e.target.value)}
+                            disabled={!linkCategory}
                           />
                         </div>
                       </div>
@@ -621,7 +637,7 @@ export function InboxClient({ initialConversations }: { initialConversations: Co
                           </div>
                         ) : agencyResults.length === 0 ? (
                           <div className="px-4 py-6 text-center text-xs text-slate-500 font-medium">
-                            {agencySearchTerm.length < 2 ? "En az 2 karakter yazın" : "Sonuç bulunamadı"}
+                            {!linkCategory ? "Önce kategori seçin" : agencySearchTerm.length < 2 ? "En az 2 karakter yazın" : "Sonuç bulunamadı"}
                           </div>
                         ) : (
                           agencyResults.map((ag) => (

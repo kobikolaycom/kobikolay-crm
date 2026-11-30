@@ -27,7 +27,18 @@ export async function POST(req: NextRequest) {
   try {
     const formData = await req.formData();
     const file = formData.get("file") as File | null;
-    const categoryId = formData.get("categoryId") as string | null;
+    const rawCategory = formData.get("categoryId");
+    const categoryId = typeof rawCategory === "string" ? rawCategory.trim() : "";
+    if (!categoryId || categoryId === "all" || categoryId === "none") {
+      return Response.json({ error: "İçe aktarmak için bir kategori seçin." }, { status: 400 });
+    }
+    const category = await prisma.businessCategory.findUnique({
+      where: { id: categoryId },
+      select: { id: true },
+    });
+    if (!category) {
+      return Response.json({ error: "Kategori bulunamadı." }, { status: 404 });
+    }
 
     if (!file) {
       return new Response(JSON.stringify({ error: "Dosya yüklenmedi" }), {
@@ -69,39 +80,36 @@ export async function POST(req: NextRequest) {
 
     // Detect column mappings
     const keys = Object.keys(rows[0]);
-    const findCol = (patterns: string[]) =>
-      keys.find((k) => patterns.some((p) => {
-        const keyLower = k.toLowerCase().trim();
-        const patLower = p.toLowerCase().trim();
-        
-        // Exact match is always preferred
-        if (keyLower === patLower) return true;
+    const normalizeHeader = (value: string) => value.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").toLocaleLowerCase("tr-TR")
+      .normalize("NFKD").replace(/\p{M}/gu, "").replace(/ı/g, "i")
+      .replace(/[^a-z0-9]+/g, " ").trim();
+    const columns = keys.map(key => ({ key, label: normalizeHeader(key) }));
+    const findCol = (aliases: string[]) => {
+      const labels = aliases.map(normalizeHeader);
+      for (const label of labels) {
+        const exact = columns.find(column => column.label === label);
+        if (exact) return exact.key;
+      }
+      for (const label of labels) {
+        const match = columns.find(column => {
+          if (["adres", "adresi"].includes(label) && /mail|posta/.test(column.label)) return false;
+          return ` ${column.label} `.includes(` ${label} `);
+        });
+        if (match) return match.key;
+      }
+    };
 
-        // Specific exclusions to prevent "email adresi" matching "adres"
-        if (patLower === "adres" && (keyLower.includes("email") || keyLower.includes("mail") || keyLower.includes("posta"))) {
-          return false;
-        }
+    const companyCol = findCol(["İşletme adı", "firma adı", "şirket adı", "acente adı", "ticaret unvanı", "firma", "şirket", "company name", "company", "unvan", "ünvan", "işletme", "acente", "ad"]);
+    const docCol = findCol(["belge no", "belge numarası", "document no", "belge", "document", "türsab", "sicil"]);
+    const phoneCol = findCol(["telefon", "telefonu", "tel", "phone"]);
+    const emailCol = findCol(["e-posta", "e-mail", "eposta", "email", "mail"]);
+    const addressCol = findCol(["adres", "açık adres", "adresi", "address"]);
+    const provinceCol = findCol(["il", "ili", "şehir", "province", "city"]);
+    const districtCol = findCol(["ilçe", "ilçesi", "district"]);
+    const websiteCol = findCol(["web sitesi", "website", "web", "site"]);
+    const authorizedCol = findCol(["yetkili kişi adı", "yetkili kişi", "yetkili", "authorized", "kişi", "sorumlu"]);
+    const btkCol = findCol(["btk bölgesi", "btk", "bölge", "bölgesi", "zone"]);
 
-        // Specific exclusions to prevent "email" matching "il"
-        if (patLower === "il" && (keyLower.includes("email") || keyLower.includes("mail") || keyLower.includes("ilçe"))) {
-          return false;
-        }
-        
-        return keyLower.includes(patLower);
-      }));
-
-    const companyCol = findCol(["firma", "şirket", "company", "acente", "unvan", "ünvan", "ad"]);
-    const docCol = findCol(["belge", "document", "belge no", "tursab", "sicil"]);
-    const phoneCol = findCol(["tel", "phone", "telefon"]);
-    const emailCol = findCol(["mail", "email", "e-posta", "eposta"]);
-    const addressCol = findCol(["adres", "address"]);
-    const provinceCol = findCol(["il", "şehir", "province", "city"]);
-    const districtCol = findCol(["ilçe", "district"]);
-    const websiteCol = findCol(["web", "site", "website"]);
-    const authorizedCol = findCol(["yetkili", "authorized", "kişi", "sorumlu"]);
-    const btkCol = findCol(["btk", "bölge", "zone"]);
-
-    
     if (!companyCol) {
       return new Response(
         JSON.stringify({
@@ -184,7 +192,7 @@ export async function POST(req: NextRequest) {
               id: agencyId,
               companyName,
               documentNo,
-              categoryId: (categoryId && categoryId !== "none") ? categoryId : null,
+              categoryId,
               website: websiteCol ? String(row[websiteCol] || "").trim() || null : null,
               authorizedPerson: authorizedCol ? String(row[authorizedCol] || "").trim() || null : null,
               btkZone: btkCol ? String(row[btkCol] || "").trim() || null : null,

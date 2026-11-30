@@ -1,11 +1,11 @@
 import prisma from "@/lib/prisma";
-import { CampaignStatus, MailStatus, Agency } from "@prisma/client";
+import { CampaignStatus, MailStatus, Prisma } from "@prisma/client";
 import { MailService } from "./MailService";
 import { AgencyService } from "@/services/AgencyService";
 import { escapeHtml, getBaseUrl } from "@/lib/utils";
 
 export interface CampaignFilter {
-  categoryId?: string;
+  categoryId: string;
   province?: string;
   btkZone?: string;
   status?: "ACTIVE" | "PASSIVE" | "LEAD";
@@ -17,22 +17,19 @@ export class CampaignService {
    * Returns agencies that match AND are NOT unsubscribed.
    */
   static async getTargetAgencies(filter: CampaignFilter) {
-    const whereClause: any = {
-      isUnsubscribed: false, // Yasal Filtre: Abonelikten çıkanları KESİNLİKLE dahil etme
-    };
-
-    if (filter.status) {
-      whereClause.status = filter.status;
+    if (!filter.categoryId?.trim() || filter.categoryId === "all") {
+      throw new Error("Kampanya için bir kategori seçin.");
     }
+    const whereClause: Prisma.AgencyWhereInput = {
+      isUnsubscribed: false, // Yasal Filtre: Abonelikten çıkanları KESİNLİKLE dahil etme
+      categoryId: filter.categoryId,
+      status: filter.status ?? { not: "DELETED" },
+    };
 
     if (filter.province) {
       whereClause.contacts = {
         some: { province: filter.province },
       };
-    }
-
-    if (filter.categoryId) {
-      whereClause.categoryId = filter.categoryId;
     }
 
     if (filter.btkZone) {
@@ -108,12 +105,12 @@ export class CampaignService {
 
     if (!campaign) throw new Error("Kampanya bulunamadı");
 
+    const targets = await this.getTargetAgencies(filter);
     await prisma.campaign.update({
       where: { id: campaignId },
       data: { status: CampaignStatus.SENDING }
     });
 
-    const targets = await this.getTargetAgencies(filter);
     
     // Progressive rate limiting: 500ms base + 2s extra every 10 emails
     const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));

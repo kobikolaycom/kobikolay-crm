@@ -2,6 +2,7 @@
 
 import { auth } from "@/auth";
 import { ConversationService } from "@/services/ConversationService";
+import { businessCategoryOrder } from "@/services/BusinessCategoryService";
 import { revalidatePath } from "next/cache";
 import prisma from "@/lib/prisma";
 import type { ChannelType, ConversationStatus } from "@prisma/client";
@@ -85,12 +86,15 @@ export async function reopenConversationAction(id: string) {
   revalidatePath("/inbox");
 }
 
-export async function searchAgenciesForLinkAction(term: string) {
+export async function searchAgenciesForLinkAction(term: string, categoryId: string) {
   const session = await auth();
   if (!session?.user) throw new Error("Yetkisiz erişim");
+  if (!categoryId?.trim() || categoryId === "all" || term.trim().length < 2) return [];
 
   return prisma.agency.findMany({
     where: {
+      categoryId,
+      status: { not: "DELETED" },
       OR: [
         { companyName: { contains: term, mode: "insensitive" } },
         { documentNo: { contains: term } },
@@ -101,11 +105,12 @@ export async function searchAgenciesForLinkAction(term: string) {
   });
 }
 
-export async function linkAgencyAction(conversationId: string, agencyId: string) {
+export async function linkAgencyAction(conversationId: string, agencyId: string, categoryId: string) {
   const session = await auth();
   if (!session?.user) throw new Error("Yetkisiz erişim");
 
-  await ConversationService.linkToAgency(conversationId, agencyId);
+  if (!categoryId?.trim() || categoryId === "all") throw new Error("Bir kategori seçin.");
+  await ConversationService.linkToAgency(conversationId, agencyId, categoryId);
   revalidatePath("/inbox");
 }
 
@@ -156,7 +161,8 @@ export async function getSectorsAction() {
   if (!session?.user) throw new Error("Yetkisiz erişim");
 
   return prisma.businessCategory.findMany({
-    orderBy: { name: "asc" },
+    select: { id: true, name: true },
+    orderBy: businessCategoryOrder,
   });
 }
 
