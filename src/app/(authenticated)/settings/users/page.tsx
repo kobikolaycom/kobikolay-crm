@@ -2,10 +2,13 @@ import { UserService } from "@/services/UserService";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { UsersClient } from "./UsersClient";
 import prisma from "@/lib/prisma";
+import { getReportAccess } from "@/lib/report-access";
+import { redirect } from "next/navigation";
 
 export const dynamic = "force-dynamic";
 
 export default async function UsersPage() {
+  if (!(await getReportAccess())?.canManageUsers) redirect("/settings");
   const [users, roles] = await Promise.all([
     UserService.getAllUsers(),
     prisma.role.findMany({ orderBy: { name: "asc" } }),

@@ -1,274 +1,43 @@
-import { DeliveryHistory } from "@/components/mailings/DeliveryHistory";
-import React from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { PageHeader } from "@/components/layout/PageHeader";
-import {
-  FileText, Phone, ClipboardList, Bell, Clock,
-  Building2, MapPin, UserCircle
-} from "lucide-react";
-import { DashboardService } from "@/services/DashboardService";
+import { CategorySelector } from "@/components/reports/CategorySelector";
+import { ActivityFilters } from "@/components/reports/ActivityFilters";
+import { OperationTable } from "@/components/reports/OperationTable";
+import { ReportExportButton } from "@/components/reports/ReportExportButton";
+import { reportPageSelection } from "@/lib/report-access";
+import { parseHistoryParams, reportHref, REPORT_PAGE_SIZE } from "@/lib/report-params";
+import { getOperationPage, getRepresentativeOptions } from "@/services/category-report";
 
 export const dynamic = "force-dynamic";
 
-function formatTimeAgo(date: Date): string {
-  const now = new Date();
-  const diffMs = now.getTime() - new Date(date).getTime();
-  const diffMin = Math.floor(diffMs / 60000);
-  const diffHour = Math.floor(diffMin / 60);
-  const diffDay = Math.floor(diffHour / 24);
-  if (diffMin < 1) return "Az önce";
-  if (diffMin < 60) return `${diffMin}dk önce`;
-  if (diffHour < 24) return `${diffHour}sa önce`;
-  if (diffDay < 7) return `${diffDay}g önce`;
-  return new Date(date).toLocaleDateString("tr-TR");
-}
-
-const typeConfig: Record<string, { label: string; icon: React.ReactNode; cls: string }> = {
-  CALL_LOG: { label: "Çağrı", icon: <Phone size={14} />, cls: "bg-blue-50 text-blue-700 border-blue-200" },
-  TASK_ASSIGNMENT: { label: "Görev", icon: <ClipboardList size={14} />, cls: "bg-purple-50 text-purple-700 border-purple-200" },
-  SELF_REMINDER: { label: "Hatırlatıcı", icon: <Bell size={14} />, cls: "bg-amber-50 text-amber-700 border-amber-200" },
-  MANUAL_NOTE: { label: "Not", icon: <FileText size={14} />, cls: "bg-teal-50 text-teal-700 border-teal-200" },
-};
-
-const statusConfig: Record<string, { label: string; cls: string }> = {
-  PENDING: { label: "Bekliyor", cls: "bg-yellow-50 text-yellow-700 border-yellow-200" },
-  COMPLETED: { label: "Tamamlandı", cls: "bg-emerald-50 text-emerald-700 border-emerald-200" },
-  CANCELLED: { label: "İptal", cls: "bg-red-50 text-red-700 border-red-200" },
-};
-
-const callStatusLabels: Record<string, string> = {
-  REACHED: "Ulaşıldı",
-  NO_ANSWER: "Cevap Yok",
-  BUSY: "Meşgul",
-  WRONG_NUMBER: "Yanlış No",
-  GOOD: "İyi",
-  NORMAL: "Normal",
-  BAD: "Kötü",
-};
-
-const typeTabs = [
-  { key: "all", label: "Tümü" },
-  { key: "CALL_LOG", label: "Çağrı" },
-  { key: "MANUAL_NOTE", label: "Not" },
-  { key: "TASK_ASSIGNMENT", label: "Görev" },
-  { key: "SELF_REMINDER", label: "Hatırlatıcı" },
-];
-
-const filterTabs = [
-  { key: "all", label: "Tümü" },
-  { key: "today", label: "Bugün" },
-  { key: "week", label: "Bu Hafta" },
-  { key: "month", label: "Bu Ay" },
-];
-
-export default async function ActivitiesPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ filter?: string; type?: string; mailPage?: string }>;
-}) {
+export default async function ActivitiesPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const params = await searchParams;
-  const currentFilter = params.filter || "all";
-  const currentType = params.type || "all";
-  const activities = await DashboardService.getRecentActivities(
-    200,
-    currentFilter === "all" ? undefined : currentFilter,
-    currentType === "all" ? undefined : currentType
-  );
+  const { access, categories, selected, notice } = await reportPageSelection(params.kategori, "activities", params.kategoriDurum === "erisim");
+  const title = <PageHeader title="İşlem Geçmişi" description="Seçili kategorideki çağrılar, notlar, görevler, hatırlatıcılar ve e-postalar." />;
+  const picker = <CategorySelector categories={categories} selectedId={selected?.id} path="/activities" notice={notice} />;
+  if (!selected) return <div className="space-y-6 p-6 lg:p-8">{title}{picker}<div role="status" className="rounded-2xl border bg-white p-12 text-center text-muted-foreground">Devam etmek için bir kategori seçin</div></div>;
 
-  return (
-    <div className="space-y-6 p-6 lg:p-8">
-      <PageHeader
-        title="İşlem Geçmişi"
-        description="Tüm işletme aktiviteleri: notlar, çağrılar, görevler ve hatırlatıcılar."
-      />
-
-      {/* Date Filter Tabs */}
-      <div className="flex items-center gap-2">
-        {filterTabs.map(tab => {
-          const filterParam = tab.key !== "all" ? `filter=${tab.key}` : "";
-          const typeParam = currentType !== "all" ? `type=${currentType}` : "";
-          const queryParts = [filterParam, typeParam].filter(Boolean);
-          const href = `/activities${queryParts.length ? `?${queryParts.join("&")}` : ""}`;
-          return (
-            <Link key={tab.key} href={href}>
-              <Button
-                variant={currentFilter === tab.key ? "default" : "outline"}
-                size="sm"
-                className="text-xs"
-              >
-                {tab.label}
-              </Button>
-            </Link>
-          );
-        })}
-        <span className="text-xs text-muted-foreground ml-2">
-          {activities.length} aktivite
-        </span>
-      </div>
-
-      {/* Type Filter Tabs */}
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-xs text-muted-foreground font-medium mr-1">İşlem:</span>
-        {typeTabs.map(tab => {
-          const filterParam = currentFilter !== "all" ? `filter=${currentFilter}` : "";
-          const typeParam = tab.key !== "all" ? `type=${tab.key}` : "";
-          const queryParts = [filterParam, typeParam].filter(Boolean);
-          const href = `/activities${queryParts.length ? `?${queryParts.join("&")}` : ""}`;
-          return (
-            <Link key={tab.key} href={href}>
-              <Button
-                variant={currentType === tab.key ? "default" : "outline"}
-                size="sm"
-                className="text-xs"
-              >
-                {tab.label}
-              </Button>
-            </Link>
-          );
-        })}
-      </div>
-
-      <div className="glass-card rounded-2xl border shadow-sm overflow-hidden">
-        {activities.length === 0 ? (
-          <div className="text-center py-20">
-            <ClipboardList size={40} className="mx-auto text-muted-foreground/30 mb-3" />
-            <p className="text-muted-foreground">Bu dönemde aktivite bulunmuyor.</p>
-          </div>
-        ) : (
-          <>
-          {/* Mobile/Tablet card view */}
-          <div className="lg:hidden divide-y">
-            {activities.map((act: any) => {
-              const tc = typeConfig[act.type] || { label: act.type, icon: <FileText size={14} />, cls: "bg-slate-50 text-slate-600 border-slate-200" };
-              const sc = statusConfig[act.status] || { label: act.status, cls: "bg-slate-50 text-slate-600 border-slate-200" };
-              return (
-                <Link key={act.id} href={`/agents/${act.agency?.id}`} className="block px-5 py-4 hover:bg-slate-50 transition-colors">
-                  <div className="flex items-center justify-between mb-1.5">
-                    <div className="flex items-center gap-2">
-                      <Badge variant="outline" className={`text-[10px] font-semibold gap-1 ${tc.cls}`}>
-                        {tc.icon} {tc.label}
-                      </Badge>
-                      <Badge variant="outline" className={`text-[10px] font-semibold ${sc.cls}`}>
-                        {sc.label}
-                      </Badge>
-                    </div>
-                    <span className="text-[10px] text-muted-foreground flex items-center gap-1">
-                      <Clock size={10} /> {formatTimeAgo(act.createdAt)}
-                    </span>
-                  </div>
-                  <p className="text-sm font-medium text-slate-800 truncate">{act.agency?.companyName || "—"}</p>
-                  <p className="text-xs text-muted-foreground truncate mt-0.5">{act.content}</p>
-                  {act.completionNote && (
-                    <p className="text-[10px] text-emerald-600 truncate mt-0.5">✓ {act.completionNote}</p>
-                  )}
-                  <div className="flex flex-wrap items-center gap-3 mt-2">
-                    {act.agency?.contacts?.[0]?.province && (
-                      <span className="text-[10px] text-muted-foreground flex items-center gap-0.5"><MapPin size={10} /> {act.agency.contacts[0].province}</span>
-                    )}
-                    {act.agency?.sectors?.[0]?.name && (
-                      <span className="text-[10px] text-muted-foreground flex items-center gap-0.5"><Building2 size={10} /> {act.agency.sectors[0].name}</span>
-                    )}
-                    {act.creator?.name && (
-                      <span className="text-[10px] text-amber-600 font-semibold flex items-center gap-0.5"><UserCircle size={10} /> {act.creator.name}</span>
-                    )}
-                    {act.agency?.representative?.name && (
-                      <span className="text-[10px] text-indigo-600 font-semibold">👤 {act.agency.representative.name}</span>
-                    )}
-                    {act.callStatus && (
-                      <span className="text-[10px] text-muted-foreground">{callStatusLabels[act.callStatus] || act.callStatus}</span>
-                    )}
-                  </div>
-                </Link>
-              );
-            })}
-          </div>
-          {/* Desktop table */}
-          <div className="hidden lg:block overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="bg-slate-50/80 border-b text-xs text-muted-foreground">
-                  <th className="text-left px-5 py-3.5 font-medium">Tür</th>
-                  <th className="text-left px-4 py-3.5 font-medium">İşletme</th>
-                  <th className="text-left px-4 py-3.5 font-medium">İçerik</th>
-                  <th className="text-left px-4 py-3.5 font-medium">Şehir</th>
-                  <th className="text-left px-4 py-3.5 font-medium">Sektör</th>
-                  <th className="text-left px-4 py-3.5 font-medium">Durum</th>
-                  <th className="text-left px-4 py-3.5 font-medium">İşlem Yapan</th>
-                  <th className="text-left px-4 py-3.5 font-medium">Temsilci</th>
-                  <th className="text-right px-5 py-3.5 font-medium">Tarih</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y">
-                {activities.map((act: any) => {
-                  const tc = typeConfig[act.type] || { label: act.type, icon: <FileText size={14} />, cls: "bg-slate-50 text-slate-600 border-slate-200" };
-                  const sc = statusConfig[act.status] || { label: act.status, cls: "bg-slate-50 text-slate-600 border-slate-200" };
-                  return (
-                    <tr key={act.id} className="hover:bg-slate-50/60 transition-colors">
-                      <td className="px-5 py-3">
-                        <Badge variant="outline" className={`text-[10px] font-semibold gap-1 ${tc.cls}`}>
-                          {tc.icon} {tc.label}
-                        </Badge>
-                        {act.callStatus && (
-                          <span className="text-[9px] text-muted-foreground block mt-0.5">
-                            {callStatusLabels[act.callStatus] || act.callStatus}
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3">
-                        <Link href={`/agents/${act.agency?.id}`} className="hover:text-primary transition-colors">
-                          <p className="font-medium text-slate-800 truncate max-w-[180px]">{act.agency?.companyName || "—"}</p>
-                        </Link>
-                      </td>
-                      <td className="px-4 py-3">
-                        <p className="text-xs text-muted-foreground truncate max-w-[250px]">{act.content}</p>
-                        {act.completionNote && (
-                          <p className="text-[10px] text-emerald-600 truncate max-w-[250px] mt-0.5">✓ {act.completionNote}</p>
-                        )}
-                      </td>
-                      <td className="px-4 py-3">
-                        <span className="text-xs text-muted-foreground flex items-center gap-1">
-                          {act.agency?.contacts?.[0]?.province ? (<><MapPin size={11} /> {act.agency.contacts[0].province}</>) : "—"}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3">
-                        <span className="text-xs text-muted-foreground flex items-center gap-1">
-                          {act.agency?.sectors?.[0]?.name ? (<><Building2 size={11} /> {act.agency.sectors[0].name}</>) : "—"}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3">
-                        <Badge variant="outline" className={`text-[10px] font-semibold ${sc.cls}`}>
-                          {sc.label}
-                        </Badge>
-                      </td>
-                      <td className="px-4 py-3">
-                        {act.creator?.name ? (
-                          <span className="text-[10px] text-amber-600 font-semibold flex items-center gap-1">
-                            <UserCircle size={12} /> {act.creator.name}
-                          </span>
-                        ) : <span className="text-[10px] text-slate-300">—</span>}
-                      </td>
-                      <td className="px-4 py-3">
-                        {act.agency?.representative?.name ? (
-                          <span className="text-[10px] text-indigo-600 font-semibold">👤 {act.agency.representative.name}</span>
-                        ) : <span className="text-[10px] text-slate-300">—</span>}
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <span className="text-xs text-muted-foreground flex items-center justify-end gap-1">
-                          <Clock size={11} /> {formatTimeAgo(act.createdAt)}
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-          </>
-        )}
-      </div>
-      {currentType === "all" && <DeliveryHistory path="/activities" filter={currentFilter} page={params.mailPage} />}
+  const filters = parseHistoryParams(params);
+  const [history, representatives] = await Promise.all([getOperationPage(selected.id, filters), getRepresentativeOptions(selected.id)]);
+  const isFiltered = filters.period !== "all" || filters.type !== "all" || filters.representativeId !== "all";
+  const exportFilters = { period: filters.period, type: filters.type, representativeId: filters.representativeId };
+  const href = (page: number) => reportHref("/activities", selected.id, { ...filters, page });
+  const from = history.total ? (history.page - 1) * REPORT_PAGE_SIZE + 1 : 0;
+  const through = history.total ? Math.min(history.total, from + history.rows.length - 1) : 0;
+  return <div className="space-y-5 p-6 lg:p-8" data-testid="activities-category" data-category-id={selected.id}>
+    {title}{picker}
+    <h2 className="font-semibold text-lg">{selected.name}</h2>
+    <ActivityFilters categoryId={selected.id} filters={filters} representatives={representatives} />
+    <div className="flex flex-wrap justify-between items-center gap-2">
+      <p data-testid="report-total" data-total={history.total} className="text-sm font-medium">{history.total.toLocaleString("tr-TR")} işlem{history.total > 0 && <span className="text-muted-foreground"> · {from}–{through} gösteriliyor</span>}</p>
+      {access?.canExport && <ReportExportButton key={`${selected.id}:${JSON.stringify(exportFilters)}:${history.total}`} categoryId={selected.id} kind="activities" filters={exportFilters} expectedRows={history.total} />}
     </div>
-  );
+    <OperationTable rows={history.rows} emptyText={isFiltered ? "Bu filtrede kayıt bulunamadı" : "Bu kategori için henüz işlem kaydı yok"} />
+    {history.totalPages > 1 && <nav className="flex justify-end items-center gap-3 text-sm" aria-label="İşlem geçmişi sayfaları">
+      {history.page > 1 && <Button asChild variant="outline" size="sm"><Link prefetch={false} href={href(history.page - 1)}>Önceki</Link></Button>}
+      <span data-testid="report-page" data-page={history.page}>Sayfa {history.page} / {history.totalPages}</span>
+      {history.page < history.totalPages && <Button asChild variant="outline" size="sm"><Link prefetch={false} href={href(history.page + 1)}>Sonraki</Link></Button>}
+    </nav>}
+  </div>;
 }

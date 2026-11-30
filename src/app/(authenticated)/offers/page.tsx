@@ -34,7 +34,7 @@ export default async function OffersPage({ searchParams }: { searchParams: Promi
         })}
         {!open.length && !recent.length && <p>Henüz mailing başlatılmadı.</p>}
       </section>
-      <DeliveryHistory path="/offers" page={mailPage} />
+      <DeliveryHistory page={mailPage} />
       <CommunicationHub initialEntries={JSON.parse(JSON.stringify(entries))} />
     </div>
   );

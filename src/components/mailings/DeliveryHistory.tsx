@@ -1,15 +1,14 @@
 import Link from "next/link";
-import { activityStartDate } from "@/services/DashboardService";
 import prisma from "@/lib/prisma";
 
-export async function DeliveryHistory({ path, filter, page = "1" }: { path: string; filter?: string; page?: string }) {
+// System-wide delivery history belongs only to the mailing screen.
+export async function DeliveryHistory({ page = "1" }: { page?: string }) {
   const requested = Number(page);
-  const start = activityStartDate(filter);
-  const where = start ? { createdAt: { gte: start } } : {};
+  const where = {};
   const total = await prisma.smtpDelivery.count({ where });
   const last = Math.max(1, Math.ceil(total / 50));
   const current = Number.isSafeInteger(requested) && requested >= 1 && requested <= last ? requested : 1;
-  const href = (n: number) => path + "?" + new URLSearchParams({ mailPage: String(n), ...(filter ? { filter } : {}) });
+  const href = (n: number) => "/offers?" + new URLSearchParams({ mailPage: String(n) });
   const rows = await prisma.smtpDelivery.findMany({ where, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 50, skip: (current - 1) * 50,
     select: { id: true, recipient: true, subject: true, accountName: true, fromEmail: true, createdAt: true, status: true } });
   return <section className="bg-white rounded-xl border p-5 space-y-3">

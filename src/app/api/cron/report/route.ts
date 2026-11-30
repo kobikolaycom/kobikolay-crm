@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ReportService } from "@/services/ReportService";
 import { crmResetPaused } from "@/lib/crm-reset-maintenance";
+import { removeExpiredReportExports } from "@/services/report-export";
 
 // Vercel Cron Job security
 const CRON_SECRET = process.env.CRON_SECRET;
@@ -41,6 +42,7 @@ export async function GET(request: NextRequest) {
 
   try {
     if (await crmResetPaused()) return NextResponse.json({ message: "CRM data reset in progress; report skipped." });
+    if (type === "daily" && !isTest) await removeExpiredReportExports().catch(() => console.warn("Expired report export cleanup will be retried."));
     let result;
 
     if (isTest && testEmail) {

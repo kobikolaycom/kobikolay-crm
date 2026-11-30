@@ -13,6 +13,8 @@ model Role {
   name        String   @unique
   description String?
   permissions String[]
+  reportAllCategories Boolean @default(true) @map("report_all_categories")
+  reportCategoryIds String[] @default([]) @map("report_category_ids")
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
   users       User[]
@@ -36,6 +38,7 @@ model User {
   createdConversations    Conversation[] @relation("CreatedConversations")
   sentMailLogs            MailLog[]       @relation("SentMailLogs")
   representativeAgencies  Agency[]       @relation("RepresentativeAgencies")
+  reportExports           ReportExport[]
   role                    Role           @relation(fields: [roleId], references: [id])
 
   @@map("users")
@@ -67,6 +70,7 @@ model Agency {
   categoryId       String?        @map("category_id")
   category         BusinessCategory? @relation(fields: [categoryId], references: [id])
 
+  @@index([categoryId, status, representativeId], map: "agencies_report_scope_idx")
   @@map("agencies")
 }
 
@@ -83,6 +87,7 @@ model BusinessCategory {
   updatedAt   DateTime @updatedAt @map("updated_at")
   agencies    Agency[]
   emailTemplates EmailTemplate[]
+  reportExports ReportExport[]
 
   @@map("business_categories")
 }
@@ -104,6 +109,7 @@ model Contact {
   updatedAt DateTime @updatedAt @map("updated_at")
   agency    Agency   @relation(fields: [agencyId], references: [id], onDelete: Cascade)
 
+  @@index([agencyId, createdAt, id], map: "contacts_report_primary_idx")
   @@map("contacts")
 }
 
@@ -181,6 +187,8 @@ model MailLog {
 
   delivery     SmtpDelivery?
 
+  @@index([agencyId, createdAt, id], map: "mail_logs_report_history_idx")
+  @@index([agencyId, status], map: "mail_logs_report_status_idx")
   @@map("mail_logs")
 }
 
@@ -224,6 +232,8 @@ model CampaignLog {
   agency       Agency     @relation(fields: [agencyId], references: [id], onDelete: Cascade)
   campaign     Campaign   @relation(fields: [campaignId], references: [id], onDelete: Cascade)
 
+  @@index([agencyId, createdAt, id], map: "campaign_logs_report_history_idx")
+  @@index([agencyId, status], map: "campaign_logs_report_status_idx")
   @@map("campaign_logs")
 }
 
@@ -246,6 +256,8 @@ model Activity {
 
   @@index([dueDate])
   @@index([status])
+  @@index([agencyId, createdAt, id], map: "activities_report_history_idx")
+  @@index([agencyId, type, status, dueDate], map: "activities_report_tasks_idx")
   @@map("activities")
 }
 
@@ -340,6 +352,8 @@ model Conversation {
   @@index([agencyId])
   @@index([channelType])
   @@index([status])
+  @@index([agencyId, channelType, createdAt, id], map: "conversations_report_history_idx")
+  @@index([agencyId, updatedAt, id], map: "conversations_report_recent_idx")
   @@map("conversations")
 }
 
@@ -356,6 +370,7 @@ model ConversationMessage {
   createdAt       DateTime     @default(now()) @map("created_at")
 
   @@index([conversationId])
+  @@index([conversationId, createdAt, id], map: "conversation_messages_report_recent_idx")
   @@map("conversation_messages")
 }
 
@@ -428,4 +443,40 @@ model SmtpDelivery {
 
   @@index([createdAt])
   @@map("smtp_deliveries")
+}
+
+enum ReportExportKind {
+  DASHBOARD
+  ACTIVITIES
+}
+
+enum ReportExportStatus {
+  QUEUED
+  RUNNING
+  READY
+  FAILED
+}
+
+// Temporary authenticated Excel export; no public Blob URL or permanent customer-data copy.
+model ReportExport {
+  id           String             @id @default(cuid())
+  ownerId      String             @map("owner_id")
+  categoryId   String             @map("category_id")
+  kind         ReportExportKind
+  status       ReportExportStatus @default(QUEUED)
+  filters      Json
+  expectedRows Int                @map("expected_rows")
+  rowCount     Int?               @map("row_count")
+  file         Bytes?
+  error        String?
+  createdAt    DateTime           @default(now()) @map("created_at")
+  startedAt    DateTime?          @map("started_at")
+  expiresAt    DateTime           @map("expires_at")
+  updatedAt    DateTime           @updatedAt @map("updated_at")
+  owner        User               @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  category     BusinessCategory   @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId, expiresAt], map: "report_exports_owner_expiry_idx")
+  @@index([expiresAt], map: "report_exports_expiry_idx")
+  @@map("report_exports")
 }

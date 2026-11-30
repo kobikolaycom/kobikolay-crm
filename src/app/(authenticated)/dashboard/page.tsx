@@ -1,334 +1,68 @@
-import React from "react";
 import Link from "next/link";
-import { Button } from "@/components/ui/button";
+import { Building2, MessageSquare, Send, Calendar, Phone, ClipboardList, ArrowUpRight, Clock } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { 
-  Users, 
-  MessageSquare,
-  Send,
-  ArrowUpRight,
-  Clock,
-  CheckCircle2,
-  Mail,
-  MessageCircle,
-  Calendar,
-  FileText,
-  MapPin,
-  Building2,
-  UserCircle,
-  Phone,
-  ClipboardList,
-  Bell
-} from "lucide-react";
-import { DashboardService } from "@/services/DashboardService";
-import { DashboardTasksClient } from "./DashboardTasksClient";
-import { auth } from "@/auth";
-
+import { PageHeader } from "@/components/layout/PageHeader";
+import { CategorySelector } from "@/components/reports/CategorySelector";
+import { ReportExportButton } from "@/components/reports/ReportExportButton";
+import { OperationTable } from "@/components/reports/OperationTable";
+import { reportPageSelection } from "@/lib/report-access";
+import { emptyReportFilters, reportHref, typeLabels, type OperationType } from "@/lib/report-params";
+import { getDashboardReport } from "@/services/category-report";
 
 export const dynamic = "force-dynamic";
+const trDate = (value: string) => new Date(value).toLocaleString("tr-TR", { timeZone: "Europe/Istanbul" });
 
-function formatTimeAgo(date: Date): string {
-  const now = new Date();
-  const diffMs = now.getTime() - new Date(date).getTime();
-  const diffMin = Math.floor(diffMs / 60000);
-  const diffHour = Math.floor(diffMin / 60);
-  const diffDay = Math.floor(diffHour / 24);
-
-  if (diffMin < 1) return "Az önce";
-  if (diffMin < 60) return `${diffMin}dk önce`;
-  if (diffHour < 24) return `${diffHour}sa önce`;
-  if (diffDay < 7) return `${diffDay}g önce`;
-  return new Date(date).toLocaleDateString("tr-TR");
-}
-
-function channelIcon(channelType: string) {
-  const map: Record<string, React.ReactNode> = {
-    WHATSAPP: <MessageCircle className="text-emerald-500 w-4 h-4" />,
-    INSTAGRAM: <Send className="text-pink-500 w-4 h-4" />,
-    MESSENGER: <MessageSquare className="text-blue-500 w-4 h-4" />,
-    MANUAL_NOTE: <Mail className="text-amber-500 w-4 h-4" />,
-  };
-  return map[channelType] || <MessageSquare className="w-4 h-4" />;
-}
-
-export default async function DashboardPage() {
-  const session = await auth();
-  
-  const userId = session?.user?.id;
-
-  const [stats, recentConversations, recentActivities, overdueTasks, todayTasks, upcomingTasks] = await Promise.all([
-    DashboardService.getStats(),
-    DashboardService.getRecentConversations(),
-    DashboardService.getRecentActivities(10),
-    DashboardService.getOverdueTasks(userId),
-    DashboardService.getTodayTasks(userId),
-    DashboardService.getUpcomingTasks(userId),
-  ]);
-
-  // Serialize dates for client
-  const serializeTasks = (tasks: any[]) => tasks.map(t => ({
-    ...t,
-    dueDate: t.dueDate ? t.dueDate.toISOString() : null,
-    createdAt: undefined,
-    updatedAt: undefined,
-  }));
-
-  const typeConfig: Record<string, { label: string; icon: React.ReactNode; cls: string }> = {
-    CALL_LOG: { label: "Çağrı", icon: <Phone size={13} />, cls: "bg-blue-50 text-blue-700 border-blue-200" },
-    TASK_ASSIGNMENT: { label: "Görev", icon: <ClipboardList size={13} />, cls: "bg-purple-50 text-purple-700 border-purple-200" },
-    SELF_REMINDER: { label: "Hatırlatıcı", icon: <Bell size={13} />, cls: "bg-amber-50 text-amber-700 border-amber-200" },
-    MANUAL_NOTE: { label: "Not", icon: <FileText size={13} />, cls: "bg-teal-50 text-teal-700 border-teal-200" },
-  };
-
-  return (
-    <div className="space-y-8 animate-in fade-in duration-500 p-6 lg:p-8">
-      {/* Welcome banner */}
-      {(() => {
-        const quotes = [
-          "İnsanlar ne yaptığınızı satın almazlar, neden yaptığınızı satın alırlar.",
-          "Müşterilerinize satış yapmayı bırakın; onlara yardımcı olmayı seçin.",
-          "Başarı, her gün tekrarlanan küçük çabaların toplamıdır.",
-          "Tüketiciyle bağ kurmayan her pazarlama fikri ölü doğar.",
-        ];
-        const randomQuote = quotes[Math.floor(Math.random() * quotes.length)];
-        const fullName = session?.user?.name || "Kullanıcı";
-        const firstName = fullName.split(" ")[0];
-        return (
-          <div>
-            <h1 className="text-3xl font-bold tracking-tight text-slate-900">Hoşgeldin, {firstName}!</h1>
-            <p className="text-muted-foreground mt-1 italic">&ldquo;{randomQuote}&rdquo;</p>
-          </div>
-        );
-      })()}
-
-      {/* Stats Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-6">
-        <Link href="/agents" className="glass-card rounded-2xl p-6 border shadow-sm flex items-center justify-between hover:border-primary/30 hover:shadow-md transition-all cursor-pointer group">
-          <div>
-            <span className="text-xs text-muted-foreground font-semibold uppercase tracking-wider">Toplam İşletme</span>
-            <h3 className="text-3xl font-extrabold text-slate-900 mt-2 group-hover:text-primary transition-colors">{stats.totalAgencies.toLocaleString()}</h3>
-          </div>
-          <div className="w-12 h-12 rounded-2xl bg-primary/10 flex items-center justify-center text-primary">
-            <Users size={22} />
-          </div>
-        </Link>
-
-        <Link href="/inbox" className="glass-card rounded-2xl p-6 border shadow-sm flex items-center justify-between hover:border-green-300 hover:shadow-md transition-all cursor-pointer group">
-          <div>
-            <span className="text-xs text-muted-foreground font-semibold uppercase tracking-wider">Aktif Sohbetler</span>
-            <h3 className="text-3xl font-extrabold text-slate-900 mt-2 group-hover:text-green-600 transition-colors">{stats.activeConversations}</h3>
-          </div>
-          <div className="w-12 h-12 rounded-2xl bg-green-500/10 flex items-center justify-center text-green-600">
-            <MessageSquare size={22} />
-          </div>
-        </Link>
-
-        <div className="glass-card rounded-2xl p-6 border shadow-sm flex items-center justify-between">
-          <div>
-            <span className="text-xs text-muted-foreground font-semibold uppercase tracking-wider">Bekleyen Görev</span>
-            <h3 className="text-3xl font-extrabold text-slate-900 mt-2">{overdueTasks.length + todayTasks.length + upcomingTasks.length}</h3>
-          </div>
-          <div className="w-12 h-12 rounded-2xl bg-amber-500/10 flex items-center justify-center text-amber-600">
-            <Calendar size={22} />
-          </div>
-        </div>
-
-        <div className="glass-card rounded-2xl p-6 border shadow-sm flex items-center justify-between group">
-          <div>
-            <span className="text-xs text-muted-foreground font-semibold uppercase tracking-wider">Gönderilen Tanıtım</span>
-            <h3 className="text-3xl font-extrabold text-slate-900 mt-2">{stats.sentCampaigns}</h3>
-          </div>
-          <div className="w-12 h-12 rounded-2xl bg-purple-500/10 flex items-center justify-center text-purple-600">
-            <Send size={22} />
-          </div>
-        </div>
-
-        <Link href="/activities?type=CALL_LOG" className="glass-card rounded-2xl p-6 border shadow-sm flex items-center justify-between hover:border-blue-300 hover:shadow-md transition-all cursor-pointer group">
-          <div>
-            <span className="text-xs text-muted-foreground font-semibold uppercase tracking-wider">Yapılan Arama</span>
-            <h3 className="text-3xl font-extrabold text-slate-900 mt-2 group-hover:text-blue-600 transition-colors">{stats.totalCalls}</h3>
-          </div>
-          <div className="w-12 h-12 rounded-2xl bg-blue-500/10 flex items-center justify-center text-blue-600">
-            <Phone size={22} />
-          </div>
-        </Link>
-      </div>
-
-      {/* Main Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-        {/* Recent Conversations */}
-        <div className="lg:col-span-2 glass-card rounded-3xl border shadow-sm overflow-hidden flex flex-col h-[400px]">
-          <div className="px-6 py-5 border-b flex items-center justify-between">
-            <h3 className="font-bold text-slate-900 flex items-center gap-2">
-              <MessageSquare size={18} className="text-primary" /> Son Sohbetler
-            </h3>
-            <Button variant="ghost" size="sm" asChild className="gap-1 text-xs">
-              <Link href="/inbox">Tümünü Gör <ArrowUpRight size={14} /></Link>
-            </Button>
-          </div>
-          <div className="flex-1 overflow-y-auto divide-y">
-            {recentConversations.length === 0 ? (
-              <div className="text-center py-20">
-                <MessageSquare size={32} className="mx-auto text-muted-foreground/30 mb-3" />
-                <p className="text-sm text-muted-foreground">Henüz sohbet bulunmuyor.</p>
-              </div>
-            ) : (
-              recentConversations.map(convo => (
-                <Link 
-                  key={convo.id}
-                  href={`/inbox?conversationId=${convo.id}`}
-                  className="flex items-center justify-between px-6 py-3.5 hover:bg-slate-50 transition-colors cursor-pointer group"
-                >
-                  <div className="flex-1 min-w-0 flex items-start gap-3">
-                    <div className="mt-0.5 shrink-0">{channelIcon(convo.channelType)}</div>
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium truncate group-hover:text-primary transition-colors">
-                        {convo.contactName || convo.agencyName || "Bilinmeyen"}
-                      </p>
-                      <p className="text-xs text-muted-foreground truncate mt-0.5">
-                        {convo.lastMessage || "Mesaj yok"}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0 ml-4">
-                    {convo.status === "OPEN" ? (
-                      <Badge variant="outline" className="text-[9px] font-bold bg-green-50 text-green-700 border-green-200 px-1.5 py-0">Aktif</Badge>
-                    ) : (
-                      <Badge variant="outline" className="text-[9px] font-bold bg-slate-50 text-slate-500 border-slate-200 px-1.5 py-0">Kapandı</Badge>
-                    )}
-                    <span className="text-xs text-muted-foreground flex items-center gap-1">
-                      <Clock size={12} />
-                      {formatTimeAgo(convo.updatedAt)}
-                    </span>
-                  </div>
-                </Link>
-              ))
-            )}
-          </div>
-        </div>
-
-        {/* Tasks Panel - Client Component */}
-        <DashboardTasksClient
-          overdueTasks={serializeTasks(overdueTasks)}
-          todayTasks={serializeTasks(todayTasks)}
-          upcomingTasks={serializeTasks(upcomingTasks)}
-        />
-
-        {/* Son Aktiviteler */}
-        <div className="lg:col-span-3 glass-card rounded-3xl border shadow-sm overflow-hidden flex flex-col">
-          <div className="px-6 py-5 border-b flex items-center justify-between">
-            <h3 className="font-bold text-slate-900 flex items-center gap-2">
-              <ClipboardList size={18} className="text-primary" /> Son Aktiviteler
-            </h3>
-            <Button variant="ghost" size="sm" asChild className="gap-1 text-xs">
-              <Link href="/activities">Tümünü Gör <ArrowUpRight size={14} /></Link>
-            </Button>
-          </div>
-          {recentActivities.length === 0 ? (
-            <div className="text-center py-16">
-              <ClipboardList size={32} className="mx-auto text-muted-foreground/30 mb-3" />
-              <p className="text-sm text-muted-foreground">Henüz aktivite bulunmuyor.</p>
-            </div>
-          ) : (
-            <>
-            {/* Mobile/Tablet card view */}
-            <div className="lg:hidden divide-y">
-              {recentActivities.map((act: any) => {
-                const tc = typeConfig[act.type] || { label: act.type, icon: <FileText size={13} />, cls: "bg-slate-50 text-slate-600 border-slate-200" };
-                return (
-                  <Link key={act.id} href={`/agents/${act.agency?.id}`} className="block px-4 py-3 hover:bg-slate-50 transition-colors">
-                    <div className="flex items-center justify-between mb-1">
-                      <Badge variant="outline" className={`text-[10px] font-semibold gap-1 ${tc.cls}`}>
-                        {tc.icon} {tc.label}
-                      </Badge>
-                      <span className="text-[10px] text-muted-foreground flex items-center gap-1">
-                        <Clock size={10} /> {formatTimeAgo(act.createdAt)}
-                      </span>
-                    </div>
-                    <p className="text-sm font-medium text-slate-800 truncate">{act.agency?.companyName || "—"}</p>
-                    <p className="text-xs text-muted-foreground truncate mt-0.5">{act.content || "—"}</p>
-                    <div className="flex items-center gap-3 mt-1.5">
-                      {act.agency?.contacts?.[0]?.province && (
-                        <span className="text-[10px] text-muted-foreground flex items-center gap-0.5"><MapPin size={10} /> {act.agency.contacts[0].province}</span>
-                      )}
-                      {act.creator?.name && (
-                        <span className="text-[10px] text-amber-600 font-semibold flex items-center gap-0.5"><UserCircle size={10} /> {act.creator.name}</span>
-                      )}
-                    </div>
-                  </Link>
-                );
-              })}
-            </div>
-            {/* Desktop table */}
-            <div className="hidden lg:block overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="bg-slate-50/80 border-b text-xs text-muted-foreground">
-                    <th className="text-left px-5 py-3 font-medium">Tür</th>
-                    <th className="text-left px-4 py-3 font-medium">İşletme</th>
-                    <th className="text-left px-4 py-3 font-medium">İçerik</th>
-                    <th className="text-left px-4 py-3 font-medium">Şehir</th>
-                    <th className="text-left px-4 py-3 font-medium">Sektör</th>
-                    <th className="text-left px-4 py-3 font-medium">Temsilci</th>
-                    <th className="text-left px-4 py-3 font-medium">İşlem Yapan</th>
-                    <th className="text-right px-5 py-3 font-medium">Tarih</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y">
-                  {recentActivities.map((act: any) => {
-                    const tc = typeConfig[act.type] || { label: act.type, icon: <FileText size={13} />, cls: "bg-slate-50 text-slate-600 border-slate-200" };
-                    return (
-                      <tr key={act.id} className="hover:bg-slate-50/60 transition-colors">
-                        <td className="px-5 py-3">
-                          <Badge variant="outline" className={`text-[10px] font-semibold gap-1 ${tc.cls}`}>
-                            {tc.icon} {tc.label}
-                          </Badge>
-                        </td>
-                        <td className="px-4 py-3">
-                          <Link href={`/agents/${act.agency?.id}`} className="hover:text-primary transition-colors">
-                            <p className="font-medium text-slate-800 truncate max-w-[160px]">{act.agency?.companyName || "—"}</p>
-                          </Link>
-                        </td>
-                        <td className="px-4 py-3">
-                          <p className="text-xs text-muted-foreground truncate max-w-[200px]">{act.content || "—"}</p>
-                        </td>
-                        <td className="px-4 py-3">
-                          <span className="text-xs text-muted-foreground flex items-center gap-1">
-                            {act.agency?.contacts?.[0]?.province ? (<><MapPin size={11} /> {act.agency.contacts[0].province}</>) : "—"}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3">
-                          <span className="text-xs text-muted-foreground flex items-center gap-1">
-                            {act.agency?.sectors?.[0]?.name ? (<><Building2 size={11} /> {act.agency.sectors[0].name}</>) : "—"}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3">
-                          {act.agency?.representative?.name ? (
-                            <span className="text-[10px] text-indigo-600 font-semibold">👤 {act.agency.representative.name}</span>
-                          ) : <span className="text-[10px] text-slate-300">—</span>}
-                        </td>
-                        <td className="px-4 py-3">
-                          {act.creator?.name ? (
-                            <span className="text-[10px] text-amber-600 font-semibold flex items-center gap-1">
-                              <UserCircle size={12} /> {act.creator.name}
-                            </span>
-                          ) : <span className="text-[10px] text-slate-300">—</span>}
-                        </td>
-                        <td className="px-4 py-3 text-right">
-                          <span className="text-xs text-muted-foreground flex items-center justify-end gap-1">
-                            <Clock size={11} /> {formatTimeAgo(act.createdAt)}
-                          </span>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-            </>
-          )}
-        </div>
-      </div>
+export default async function DashboardPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const params = await searchParams;
+  const { access, categories, selected, notice } = await reportPageSelection(params.kategori, "dashboard", params.kategoriDurum === "erisim");
+  const title = <PageHeader title="Dashboard" description="Seçili işletme kategorisinin özeti ve son işlemleri." />;
+  const picker = <CategorySelector categories={categories} selectedId={selected?.id} path="/dashboard" notice={notice} />;
+  if (!selected) return <div className="space-y-6 p-6 lg:p-8">{title}{picker}<div role="status" className="rounded-2xl border bg-white p-12 text-center text-muted-foreground">Devam etmek için bir kategori seçin</div></div>;
+  const { stats, totalOperations, recentOperations, conversations, tasks } = await getDashboardReport(selected.id);
+  const statCards = [
+    { key: "totalAgencies", label: "Toplam İşletme", value: stats.totalAgencies, icon: Building2, href: `/agents?categoryId=${encodeURIComponent(selected.id)}`, color: "text-primary bg-primary/10" },
+    { key: "activeConversations", label: "Aktif Sohbetler", value: stats.activeConversations, icon: MessageSquare, color: "text-green-600 bg-green-50" },
+    { key: "pendingTasks", label: "Bekleyen Görev", value: stats.pendingTasks, icon: Calendar, color: "text-amber-600 bg-amber-50" },
+    { key: "sentPromotions", label: "Gönderilen Tanıtım", value: stats.sentPromotions, icon: Send, href: reportHref("/activities", selected.id, { type: "EMAIL" }), color: "text-purple-600 bg-purple-50" },
+    { key: "totalCalls", label: "Yapılan Arama", value: stats.totalCalls, icon: Phone, href: reportHref("/activities", selected.id, { type: "CALL_LOG" }), color: "text-blue-600 bg-blue-50" },
+  ];
+  return <div className="space-y-6 p-6 lg:p-8" data-testid="dashboard-category" data-category-id={selected.id}>
+    {title}{picker}
+    <div className="flex flex-wrap gap-3 items-center justify-between"><h2 className="text-lg font-semibold">{selected.name}</h2>
+      {access?.canExport && <ReportExportButton key={`${selected.id}:${totalOperations}`} categoryId={selected.id} kind="dashboard" filters={emptyReportFilters} expectedRows={totalOperations} />}</div>
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4" data-testid="dashboard-stats">
+      {statCards.map(card => {
+        const content = <><div><span className="text-xs text-muted-foreground font-semibold uppercase">{card.label}</span><p data-testid={`stat-${card.key}`} data-value={card.value} className="text-3xl font-extrabold mt-2">{card.value.toLocaleString("tr-TR")}</p></div><div className={`w-11 h-11 shrink-0 rounded-xl flex items-center justify-center ${card.color}`}><card.icon size={21} /></div></>;
+        const cls = "glass-card rounded-2xl p-5 border shadow-sm flex gap-2 items-center justify-between";
+        return card.href ? <Link prefetch={false} key={card.key} href={card.href} className={`${cls} hover:border-primary/40`}>{content}</Link> : <div key={card.key} className={cls}>{content}</div>;
+      })}
     </div>
-  );
+    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <section className="lg:col-span-2 glass-card rounded-2xl border bg-white overflow-hidden">
+        <h3 className="font-semibold flex items-center gap-2 p-5 border-b"><MessageSquare size={18} /> Son Sohbetler</h3>
+        <div className="divide-y max-h-[380px] overflow-y-auto">
+          {!conversations.length && <p className="p-10 text-center text-muted-foreground">Bu kategoride henüz sohbet bulunmuyor.</p>}
+          {conversations.map(conversation => <Link prefetch={false} href={`/agents/${encodeURIComponent(conversation.agencyId)}`} key={conversation.id} className="flex gap-4 justify-between px-5 py-3 hover:bg-slate-50" data-testid="report-conversation">
+            <div className="min-w-0"><p className="font-medium truncate">{conversation.contactName || conversation.companyName}</p><p className="text-xs text-muted-foreground truncate">{conversation.companyName} · {conversation.lastMessage || "Mesaj yok"}</p></div>
+            <div className="flex flex-col items-end gap-1"><Badge variant="outline">{conversation.status === "OPEN" ? "Aktif" : "Kapandı"}</Badge><span className="text-xs text-muted-foreground whitespace-nowrap">{trDate(conversation.updatedAt)}</span></div>
+          </Link>)}
+        </div>
+      </section>
+      <section className="glass-card rounded-2xl border bg-white overflow-hidden">
+        <h3 className="font-semibold flex items-center gap-2 p-5 border-b"><Calendar size={18} /> Bekleyen Görevler ({stats.pendingTasks.toLocaleString("tr-TR")})</h3>
+        <div className="divide-y max-h-[380px] overflow-y-auto">
+          {!tasks.length && <p className="p-10 text-center text-muted-foreground">Bu kategoride bekleyen görev yok.</p>}
+          {tasks.map(task => <Link prefetch={false} href={`/agents/${encodeURIComponent(task.agencyId)}`} key={task.id} className="block p-4 hover:bg-slate-50" data-testid="report-task">
+            <p className="text-xs font-semibold text-primary">{typeLabels[task.type as OperationType] || task.type} · {task.companyName}</p><p className="text-sm font-medium mt-1">{task.content}</p><p className="text-xs text-muted-foreground flex gap-1 items-center mt-1"><Clock size={12} /> {task.dueDate ? trDate(task.dueDate) : "Tarih yok"} {task.assignedName ? ` · ${task.assignedName}` : ""}</p>
+          </Link>)}
+        </div>
+      </section>
+    </div>
+    <section className="space-y-3">
+      <div className="flex flex-wrap justify-between items-center gap-2"><div><h3 className="font-semibold flex items-center gap-2"><ClipboardList size={18} /> Son İşlemler</h3><p className="text-sm text-muted-foreground" data-testid="report-total" data-total={totalOperations}>{totalOperations.toLocaleString("tr-TR")} işlem · Son {recentOperations.length} kayıt</p></div>
+        <Link prefetch={false} href={reportHref("/activities", selected.id)} className="text-sm flex items-center gap-1 text-primary hover:underline">Tüm işlemleri gör <ArrowUpRight size={14} /></Link>
+      </div>
+      <OperationTable rows={recentOperations} />
+    </section>
+  </div>;
 }

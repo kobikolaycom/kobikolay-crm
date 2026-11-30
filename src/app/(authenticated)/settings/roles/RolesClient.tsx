@@ -22,9 +22,10 @@ import { createRoleAction, updateRoleAction, deleteRoleAction } from "./actions"
 interface RolesClientProps {
   roles: any[];
   permissions: { key: string; label: string; group: string; description: string }[];
+  categories: { id: string; name: string }[];
 }
 
-export function RolesClient({ roles, permissions }: RolesClientProps) {
+export function RolesClient({ roles, permissions, categories }: RolesClientProps) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
 
@@ -42,6 +43,8 @@ export function RolesClient({ roles, permissions }: RolesClientProps) {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [selectedPerms, setSelectedPerms] = useState<string[]>([]);
+  const [allReportCategories, setAllReportCategories] = useState(true);
+  const [reportCategoryIds, setReportCategoryIds] = useState<string[]>([]);
 
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [deleteId, setDeleteId] = useState("");
@@ -53,6 +56,7 @@ export function RolesClient({ roles, permissions }: RolesClientProps) {
     setName("");
     setDescription("");
     setSelectedPerms([]);
+    setAllReportCategories(true); setReportCategoryIds([]);
     setShowDialog(true);
   };
 
@@ -62,6 +66,8 @@ export function RolesClient({ roles, permissions }: RolesClientProps) {
     setName(role.name);
     setDescription(role.description || "");
     setSelectedPerms(role.permissions || []);
+    setAllReportCategories(role.name === "Super Admin" || role.reportAllCategories);
+    setReportCategoryIds((role.reportCategoryIds || []).filter((id: string) => categories.some(c => c.id === id)));
     setShowDialog(true);
   };
 
@@ -84,10 +90,10 @@ export function RolesClient({ roles, permissions }: RolesClientProps) {
     startTransition(async () => {
       try {
         if (isEditing) {
-          await updateRoleAction(editingId, { name, description, permissions: selectedPerms });
+          await updateRoleAction(editingId, { name, description, permissions: selectedPerms, reportAllCategories: allReportCategories, reportCategoryIds });
           toast.success("Rol güncellendi");
         } else {
-          await createRoleAction({ name, description, permissions: selectedPerms });
+          await createRoleAction({ name, description, permissions: selectedPerms, reportAllCategories: allReportCategories, reportCategoryIds });
           toast.success("Rol oluşturuldu");
         }
         setShowDialog(false);
@@ -145,6 +151,7 @@ export function RolesClient({ roles, permissions }: RolesClientProps) {
                     <Button 
                       variant="ghost" 
                       size="icon" 
+                      aria-label={`${role.name} rolünü düzenle`}
                       className="h-8 w-8 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50"
                       onClick={() => handleOpenEdit(role)}
                     >
@@ -189,6 +196,7 @@ export function RolesClient({ roles, permissions }: RolesClientProps) {
                     <span className="text-xs text-muted-foreground italic">Yetki tanımlanmamış</span>
                   )}
                 </div>
+                <p className="text-xs text-muted-foreground mt-4"><strong>Rapor kategori erişimi: </strong>{isSuperAdmin || role.reportAllCategories ? "Tüm kategoriler" : categories.filter(c => role.reportCategoryIds?.includes(c.id)).map(c => c.name).join(", ") || "Kategori erişimi yok"}</p>
               </div>
             </div>
           );
@@ -311,8 +319,20 @@ export function RolesClient({ roles, permissions }: RolesClientProps) {
                 </div>
               )}
             </div>
+            <fieldset className="space-y-3 border-t pt-4">
+              <legend className="font-semibold text-sm">Dashboard ve İşlem Geçmişi — kategori erişimi</legend>
+              {name === "Super Admin" ? <p className="text-sm text-muted-foreground">Super Admin tüm kategorilere erişir.</p> : <>
+                <label className="flex items-center gap-2 text-sm"><input type="radio" name="report-category-scope" checked={allReportCategories} onChange={() => setAllReportCategories(true)} /> Tüm kategorilere erişim (yeni kategoriler dahil)</label>
+                <label className="flex items-center gap-2 text-sm"><input type="radio" name="report-category-scope" checked={!allReportCategories} onChange={() => setAllReportCategories(false)} /> Yalnızca seçilen kategoriler</label>
+                {!allReportCategories && <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-md bg-slate-50 border p-3">
+                  {categories.map(category => <label key={category.id} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={reportCategoryIds.includes(category.id)} onChange={event => setReportCategoryIds(ids => event.target.checked ? [...ids, category.id] : ids.filter(id => id !== category.id))} /> {category.name}</label>)}
+                  {!categories.length && <p className="text-sm text-muted-foreground">Henüz kategori bulunmuyor.</p>}
+                  {!reportCategoryIds.length && <p className="text-xs text-amber-700 sm:col-span-2">Hiçbir kategoriye erişim verilmeyecek.</p>}
+                </div>}
+              </>}
+            </fieldset>
           </div>
-          
+
           <DialogFooter className="shrink-0 pt-4 border-t">
             <Button variant="outline" onClick={() => setShowDialog(false)} className="rounded-xl">
               İptal

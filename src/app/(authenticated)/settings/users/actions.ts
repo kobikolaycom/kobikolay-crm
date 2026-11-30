@@ -2,8 +2,19 @@
 
 import prisma from "@/lib/prisma";
 import bcrypt from "bcryptjs";
-import { auth } from "@/auth";
 import { revalidatePath } from "next/cache";
+import { requireUserManager, type ReportAccess } from "@/lib/report-access";
+
+async function assertAssignableRole(actor: ReportAccess, roleId: string) {
+  const role = await prisma.role.findUnique({ where: { id: roleId }, select: { name: true, permissions: true } });
+  if (!role) throw new Error("Rol bulunamadı.");
+  if (!actor.isAdmin && (role.name === "Super Admin" || role.permissions.includes("*"))) throw new Error("Tam yetkili rol atama izniniz yok.");
+}
+async function assertManagedUser(actor: ReportAccess, userId: string) {
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { id: true, roleId: true } });
+  if (!user) throw new Error("Kullanıcı bulunamadı.");
+  await assertAssignableRole(actor, user.roleId);
+}
 
 export async function createUserAction(data: {
   name: string;
@@ -11,8 +22,8 @@ export async function createUserAction(data: {
   password: string;
   roleId: string;
 }) {
-  const session = await auth();
-  if (!session?.user) throw new Error("Yetkisiz erişim");
+  const actor = await requireUserManager();
+  await assertAssignableRole(actor, data.roleId);
 
   // Check if email already exists
   const existing = await prisma.user.findUnique({
@@ -37,8 +48,9 @@ export async function createUserAction(data: {
 }
 
 export async function updateUserAction(userId: string, data: { name: string; email: string; roleId: string }) {
-  const session = await auth();
-  if (!session?.user) throw new Error("Yetkisiz erişim");
+  const actor = await requireUserManager();
+  await assertManagedUser(actor, userId);
+  await assertAssignableRole(actor, data.roleId);
 
   const existing = await prisma.user.findUnique({ where: { email: data.email } });
   if (existing && existing.id !== userId) {
@@ -59,14 +71,14 @@ export async function updateUserAction(userId: string, data: { name: string; ema
 }
 
 export async function toggleUserStatusAction(userId: string) {
-  const session = await auth();
-  if (!session?.user) throw new Error("Yetkisiz erişim");
+  const actor = await requireUserManager();
+  await assertManagedUser(actor, userId);
 
   const user = await prisma.user.findUnique({ where: { id: userId } });
   if (!user) throw new Error("Kullanıcı bulunamadı");
 
   // Don't allow deactivating yourself
-  if (user.id === session.user.id) {
+  if (user.id === actor.userId) {
     throw new Error("Kendi hesabınızı pasife alamazsınız");
   }
 
@@ -80,10 +92,10 @@ export async function toggleUserStatusAction(userId: string) {
 }
 
 export async function deleteUserAction(userId: string) {
-  const session = await auth();
-  if (!session?.user) throw new Error("Yetkisiz erişim");
+  const actor = await requireUserManager();
+  await assertManagedUser(actor, userId);
 
-  if (userId === session.user.id) {
+  if (userId === actor.userId) {
     throw new Error("Kendi hesabınızı silemezsiniz");
   }
 
@@ -132,14 +144,13 @@ export async function deleteUserAction(userId: string) {
 }
 
 export async function getRolesAction() {
-  const session = await auth();
-  if (!session?.user) throw new Error("Yetkisiz erişim");
+  await requireUserManager();
   return prisma.role.findMany({ orderBy: { name: "asc" } });
 }
 
 export async function updateUserPasswordAction(userId: string, newPassword: string) {
-  const session = await auth();
-  if (!session?.user) throw new Error("Yetkisiz erişim");
+  const actor = await requireUserManager();
+  await assertManagedUser(actor, userId);
 
   const hashedPassword = await bcrypt.hash(newPassword, 12);
   await prisma.user.update({
@@ -152,8 +163,8 @@ export async function updateUserPasswordAction(userId: string, newPassword: stri
 }
 
 export async function toggleReportRecipientAction(userId: string) {
-  const session = await auth();
-  if (!session?.user) throw new Error("Yetkisiz erişim");
+  const actor = await requireUserManager();
+  await assertManagedUser(actor, userId);
 
   const user = await prisma.user.findUnique({ where: { id: userId } });
   if (!user) throw new Error("Kullanıcı bulunamadı");

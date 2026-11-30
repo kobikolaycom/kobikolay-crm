@@ -24,6 +24,8 @@ import {
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { signOut } from "next-auth/react";
+import { useReportCategory } from "@/components/reports/ReportCategoryProvider";
+import { reportHref } from "@/lib/report-params";
 
 const navItems = [
   { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
@@ -41,6 +43,8 @@ export function Sidebar({ logoUrl, categories = [] }: { logoUrl?: string | null;
   const [isIsletmelerOpen, setIsIsletmelerOpen] = useState(true);
   const pathname = usePathname();
   const categoryId = useSearchParams().get("categoryId");
+  const reportCategoryId = useReportCategory();
+  const navigationHref = (path: string) => path === "/dashboard" || path === "/activities" ? reportHref(path, reportCategoryId) : path;
 
   const toggleSidebar = () => setIsCollapsed(!isCollapsed);
   const toggleMobile = () => setIsMobileOpen(!isMobileOpen);
@@ -152,7 +156,7 @@ export function Sidebar({ logoUrl, categories = [] }: { logoUrl?: string | null;
               ? pathname === "/settings" || pathname.startsWith("/settings/")
               : pathname === item.href || pathname.startsWith(item.href + "/");
             return (
-              <Link key={item.name} href={item.href} prefetch={false}>
+              <Link key={item.name} href={navigationHref(item.href)} prefetch={false}>
                 <div
                   className={cn(
                     "flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-all hover:bg-accent hover:text-accent-foreground",
@@ -222,7 +226,7 @@ export function Sidebar({ logoUrl, categories = [] }: { logoUrl?: string | null;
                   ? pathname === "/settings" || pathname.startsWith("/settings/")
                   : pathname === item.href || pathname.startsWith(item.href + "/");
                 return (
-                  <Link key={item.name} href={item.href} onClick={toggleMobile} prefetch={false}>
+                  <Link key={item.name} href={navigationHref(item.href)} onClick={toggleMobile} prefetch={false}>
                     <div
                       className={cn(
                         "flex items-center gap-4 rounded-xl p-4 text-lg transition-all",

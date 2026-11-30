@@ -4,6 +4,7 @@ import { Sidebar } from "@/components/layout/sidebar";
 import { AutoLogout } from "@/components/layout/AutoLogout";
 import { businessCategoryOrder } from "@/services/BusinessCategoryService";
 import prisma from "@/lib/prisma";
+import { ReportCategoryProvider } from "@/components/reports/ReportCategoryProvider";
 
 export default async function AuthenticatedLayout({
   children,
@@ -19,18 +20,21 @@ export default async function AuthenticatedLayout({
   let logoUrl: string | null = null;
   let categories: { id: string; name: string }[] = [];
   try {
-    const logoSetting = await prisma.systemSetting.findFirst({ where: { category: "corporate", key: "logo_url" } });
+    const [logoSetting, allCategories] = await Promise.all([
+      prisma.systemSetting.findFirst({ where: { category: "corporate", key: "logo_url" } }),
+      prisma.businessCategory.findMany({ select: { id: true, name: true }, orderBy: businessCategoryOrder }),
+    ]);
     logoUrl = logoSetting?.value || null;
-    categories = await prisma.businessCategory.findMany({ select: { id: true, name: true }, orderBy: businessCategoryOrder });
+    categories = allCategories;
   } catch {}
 
   return (
-    <div className="flex h-screen bg-slate-50">
+    <ReportCategoryProvider><div className="flex h-screen bg-slate-50">
       <Sidebar logoUrl={logoUrl} categories={categories} />
       <AutoLogout />
       <main className="flex-1 overflow-y-auto pt-14 md:pt-0">
         {children}
       </main>
-    </div>
+    </div></ReportCategoryProvider>
   );
 }
