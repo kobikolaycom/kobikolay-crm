@@ -107,18 +107,13 @@ export function MailingComposer({ categoryId, ids, runId, onClose }: { categoryI
           <ul className="max-h-36 overflow-y-auto text-sm">{preview.recipients.map(r => <li key={r.id}>{r.companyName} · {r.email}</li>)}</ul>
           <p className="text-sm"><strong>Gönderim özeti</strong><br/>{preview.categoryName} · {preview.templateName}<br/>{preview.senderLabel} · {preview.recipients.length} alıcı</p>
         </div>}
-        <Button disabled={busy || !senderId || !preview?.recipients.length} onClick={() => void work(async () => {
-          await deliver(await request({ ...selection, action: "start", requestId: requestId.current, signature: preview!.signature }));
-        })}>Onayla ve gönderimi başlat</Button>
+        <Button disabled>Toplu gönderim güvenlik kontrolü için kapalı</Button>
       </div>}
       {run && <div className="space-y-3">
         <p>{run.categoryName} · {run.name}<br/>{run.sender}</p>
         <p role="status">{run.status === "COMPLETED" ? "Tamamlandı" : run.status === "CANCELLED" ? "Durduruldu" : run.error ? "Duraklatıldı" : "Gönderim sürüyor"} · {run.sent} gönderildi / {run.total} alıcı</p>
         {run.error && <><p role="alert" className="text-red-700">{run.error}</p><p className="text-sm">Aynı hesapla yeniden deneyebilir veya bu alıcıyı atlayabilirsiniz. Teslim durumu belirsizse yeniden denemek ikinci bir e-posta gönderebilir.</p></>}
         {!busy && run.status === "SENDING" && <div className="flex flex-wrap gap-2">
-          {run.error ? <><Button onClick={() => decide("retry")}>Aynı hesapla tekrar dene</Button><Button variant="outline" onClick={() => decide("skip")}>Alıcıyı atla ve devam et</Button></>
-            : run.busy ? <Button onClick={() => void work(async () => setRun((await refreshRun(run.id)).run))}>Durumu yenile</Button>
-            : <Button onClick={() => void work(() => deliver(run))}>Kalan alıcılara devam et</Button>}
           {!run.busy && <Button variant="outline" onClick={() => decide("cancel")}>Kalan gönderimi durdur</Button>}
         </div>}
         <Link href="/offers" className="text-sm underline">Mailing geçmişi</Link>

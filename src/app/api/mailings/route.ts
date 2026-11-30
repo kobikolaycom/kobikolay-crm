@@ -29,11 +29,8 @@ export async function POST(request: Request) {
     if (await crmResetPaused()) return crmResetResponse();
     const data = await request.json();
     if (data.action === "preview") return Response.json(await previewMailing(data));
-    if (data.action === "start") return Response.json(await startMailing(data, user.id, data.requestId, data.signature));
-    if (typeof data.id === "string") {
-      if (data.action === "step") return Response.json(await stepMailing(data.id, user.id));
-      if (["retry", "skip", "cancel"].includes(data.action)) return Response.json(await decideMailing(data.id, user.id, data.action));
-    }
+    if (data.action === "cancel" && typeof data.id === "string") return Response.json(await decideMailing(data.id, user.id, "cancel"));
+    if (["start", "step", "retry", "skip"].includes(data.action)) return Response.json({ error: "Toplu gönderim güvenlik kontrolü için kapalı." }, { status: 423 });
     return Response.json({ error: "Geçersiz işlem." }, { status: 400 });
   } catch (e) {
     return Response.json({ error: e instanceof MailingError ? e.message : "İşlem doğrulanamadı. Mailing geçmişini kontrol edin." }, { status: e instanceof MailingError ? 409 : 500 });
