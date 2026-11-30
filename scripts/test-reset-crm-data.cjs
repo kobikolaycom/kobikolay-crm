@@ -1,11 +1,12 @@
 /* Destructive integration tests, constrained to the explicitly created loopback fixture. */
 const assert = require("node:assert/strict");
-const { mkdtemp } = require("node:fs/promises");
+const { mkdtemp, readFile } = require("node:fs/promises");
+const { createHash } = require("node:crypto");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { PrismaClient } = require("@prisma/client");
 const { backup, readBackup } = require("../prisma/migrations/20261130_smtp_accounts/apply.cjs");
-const { prepare, execute, verify, abort, journal, counts, tables, protectedTables } = require("./reset-crm-data.cjs");
+const { prepare, backupPrepared, execute, verify, abort, journal, counts, tables, protectedTables } = require("./reset-crm-data.cjs");
 
 const url = new URL(process.env.DATABASE_URL || "");
 assert.equal(url.hostname, "127.0.0.1");
@@ -62,6 +63,9 @@ async function run() {
     archive: async file => { archives.push(file.pathname); return { ...file, archive: "fixture-backup/" + file.pathname }; },
     remove: async file => { assert.ok(Object.values(await counts(db)).every(n => n === 0)); assert.equal(files.get(file.url).etag, file.etag); files.delete(file.url); },
     databaseBackup: async () => { await backup(archivePath); await readBackup(archivePath, ["--file=/dev/null"]); return archivePath; },
+    verifyDatabase: async (_db, path) => { await readBackup(path, ["--file=/dev/null"]); return createHash("sha256").update(await readFile(path)).digest("hex"); },
+    verifyFile: async file => assert.ok(archives.includes(file.pathname)),
+    revision: "fixture-backup-release",
     drainMs: 0,
   };
 
@@ -85,6 +89,13 @@ async function run() {
 
   await db.$executeRawUnsafe("CREATE FUNCTION public.fixture_delete_failure() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture failure'; END $$");
   await db.$executeRawUnsafe("CREATE TRIGGER fixture_delete_failure BEFORE DELETE ON public.offers FOR EACH STATEMENT EXECUTE FUNCTION public.fixture_delete_failure()");
+  await assert.rejects(execute(db, storage), /separate non-destructive backup/);
+  await backupPrepared(db, storage);
+  assert.deepEqual(await counts(db), before);
+  assert.equal(files.size, 2);
+  await assert.rejects(execute(db, storage), /separate release/);
+  storage.revision = "fixture-reset-release";
+  console.log("PASS: independent verified backup release is required before any deletion");
   await assert.rejects(execute(db, storage));
   assert.equal((await journal(db)).phase, "backedUp");
   assert.deepEqual(await counts(db), before);

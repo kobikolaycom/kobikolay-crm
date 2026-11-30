@@ -1,8 +1,13 @@
 // One-time, explicitly authorized CRM data reset. Never use a web endpoint or TRUNCATE CASCADE.
-// Production: prepare -> (maintenance deployment Ready) -> execute -> verify.
+// Production: prepare -> (maintenance deployment Ready) -> backup -> (verified backup Ready) -> execute -> verify.
 const { PrismaClient } = require("@prisma/client");
 const { randomUUID, randomBytes, hkdfSync, createCipheriv, createDecipheriv, createHash } = require("node:crypto");
 const { list, get, put, del } = require("@vercel/blob");
+const fs = require("node:fs");
+const { tmpdir } = require("node:os");
+const { join } = require("node:path");
+const { pipeline } = require("node:stream/promises");
+const { spawnSync } = require("node:child_process");
 const { backup, readBackup } = require("../prisma/migrations/20261130_smtp_accounts/apply.cjs");
 const { privateBackup } = require("../prisma/migrations/20261130_smtp_accounts/vercel-backup.cjs");
 const { encryptionKey } = require("../src/lib/integrations/crypto.cjs");
@@ -189,13 +194,54 @@ async function archiveFile(file) {
   const decipher = createDecipheriv("aes-256-gcm", key, copy.subarray(0, 12));
   decipher.setAuthTag(copy.subarray(-16));
   check(digest(Buffer.concat([decipher.update(copy.subarray(12, -16)), decipher.final()])) === digest(plain), "Private file archive cannot be restored");
-  return { ...file, archive: name };
+  return { ...file, archive: name, archiveDigest: digest(encrypted) };
+}
+function privateOptions() {
+  return { access: "private", storeId: process.env.CRM_BACKUP_STORE_ID, token: process.env.CRM_BACKUP_READ_WRITE_TOKEN, useCache: false };
+}
+async function verifyFileArchive(file) {
+  check(file.archive.startsWith("resets/" + operation + "/files/"), "Unexpected file archive location");
+  const bytes = (await readBlob(file.archive, privateOptions())).bytes;
+  check(digest(bytes) === file.archiveDigest, "Private file archive no longer matches verified backup");
+  const key = hkdfSync("sha256", encryptionKey(), Buffer.from(operation), Buffer.from("blob backup v1"), 32);
+  const decipher = createDecipheriv("aes-256-gcm", key, bytes.subarray(0, 12));
+  decipher.setAuthTag(bytes.subarray(-16));
+  const plain = Buffer.concat([decipher.update(bytes.subarray(12, -16)), decipher.final()]);
+  const newline = plain.indexOf(10);
+  check(newline > 0 && JSON.parse(plain.subarray(0, newline).toString()).pathname === file.pathname && plain.length - newline - 1 === file.size, "File archive is not recoverable");
+}
+async function verifyDatabaseArchive(db, pathname) {
+  check(pathname.startsWith("resets/" + operation + "/database/"), "Unexpected database archive location");
+  // Each Vercel build has a fresh filesystem; obtain a matching restore client if needed.
+  const [{ version }] = await db.$queryRaw`SELECT current_setting('server_version_num')::integer AS version`;
+  const major = Math.floor(version / 10000);
+  const restoreMajor = () => Number(spawnSync("pg_restore", ["--version"], { encoding: "utf8" }).stdout?.match(/PostgreSQL\) (\d+)/)?.[1]);
+  if (!(restoreMajor() >= major)) {
+    const installation = spawnSync("dnf", ["install", "-y", "--quiet", "postgresql" + major], { stdio: "inherit" });
+    check(installation.status === 0 && restoreMajor() >= major, "Compatible PostgreSQL clients unavailable");
+  }
+  const directory = await fs.promises.mkdtemp(join(tmpdir(), "crm-verified-reset-"));
+  const local = join(directory, "verified.enc");
+  try {
+    const blob = await get(pathname, privateOptions());
+    check(blob?.statusCode === 200 && blob.stream, "Private database backup no longer available");
+    await pipeline(blob.stream, fs.createWriteStream(local, { flags: "wx", mode: 0o600 }));
+    const hash = createHash("sha256");
+    for await (const chunk of fs.createReadStream(local)) hash.update(chunk);
+    await readBackup(local, ["--file=/dev/null"]);
+    return hash.digest("hex");
+  } finally {
+    await fs.promises.rm(directory, { recursive: true, force: true });
+  }
 }
 const productionStorage = {
   list: listFiles,
   archive: archiveFile,
   remove: file => del(file.url, { ...storeOptions(), ifMatch: file.etag }),
   databaseBackup: db => privateBackup(db, backup, readBackup, "resets/" + operation + "/database"),
+  verifyDatabase: verifyDatabaseArchive,
+  verifyFile: verifyFileArchive,
+  revision: process.env.VERCEL_GIT_COMMIT_SHA,
   drainMs: 330000,
 };
 function manifestMatches(files, manifest, allowMissing = false) {
@@ -277,10 +323,10 @@ async function clearDatabase(db) {
     return next;
   });
 }
-async function execute(db, storage) {
+async function backupPrepared(db, storage) {
   let state = await journal(db);
   check(state, "Prepare the reset and activate the maintenance deployment first");
-  if (state.phase === "completed") { console.log("Reset already completed; destructive step skipped."); return state; }
+  if (state.phase === "completed") { console.log("Reset already completed; backup skipped."); return state; }
   await frozen(db, state);
   if (state.phase === "paused") {
     // All pre-pause application invocations (including SMTP and 300s imports) must expire.
@@ -289,19 +335,42 @@ async function execute(db, storage) {
     const files = await storage.list();
     const databaseBackup = await storage.databaseBackup(db);
     check(!!databaseBackup, "Verified database backup is missing");
+    const databaseDigest = await storage.verifyDatabase(db, databaseBackup);
+    check(!!databaseDigest, "Database backup cannot be restored");
     const manifest = [];
-    for (const file of files) manifest.push(await storage.archive(file));
+    for (const file of files) {
+      const archive = await storage.archive(file);
+      await storage.verifyFile(archive);
+      manifest.push(archive);
+    }
     check(manifestMatches(await storage.list(), manifest), "Operational files changed during backup");
     state = await tx(db, async client => {
       const current = await journal(client);
       if (current.phase !== "paused") return current;
       await frozen(client, current);
-      const next = { ...current, phase: "backedUp", databaseBackup, manifest };
+      const next = { ...current, phase: "backedUp", databaseBackup, databaseDigest, manifest,
+        backupRevision: storage.revision, backupCompletedAt: new Date().toISOString() };
       await saveJournal(client, next);
       return next;
     });
-    log("Verified private backups", { database: databaseBackup, files: manifest.length });
   }
+  check(state.phase === "backedUp", "Backup phase is not available");
+  log("Verified private backups; no CRM deletion performed", { database: state.databaseBackup, files: state.manifest.length, completedAt: state.backupCompletedAt });
+  check(equal(state.before, await counts(db)), "CRM row counts unexpectedly changed during backup");
+  check(equal(state.queueBefore, await queue(db)), "Mail queue changed during backup");
+  await frozen(db, state);
+  return state;
+}
+async function execute(db, storage) {
+  let state = await journal(db);
+  check(state, "Prepare the reset and activate the maintenance deployment first");
+  if (state.phase === "completed") { console.log("Reset already completed; destructive step skipped."); return state; }
+  await frozen(db, state);
+  check(["backedUp", "dbCleared"].includes(state.phase) && !!state.backupCompletedAt && !!state.databaseDigest, "Run and verify the separate non-destructive backup phase before applying reset");
+  check(state.backupRevision && storage.revision && storage.revision !== state.backupRevision, "Reset must be executed in a separate release after backup verification");
+  // Re-download and authenticate the archived database and each private file before any deletion.
+  check(await storage.verifyDatabase(db, state.databaseBackup) === state.databaseDigest, "Verified private database archive changed");
+  for (const file of state.manifest) await storage.verifyFile(file);
   if (state.phase === "backedUp") {
     check(manifestMatches(await storage.list(), state.manifest), "Operational files changed before database reset");
     state = await clearDatabase(db);
@@ -368,6 +437,7 @@ async function run() {
   try {
     switch (process.argv[2]) {
       case "--prepare": return await prepare(db, productionStorage);
+      case "--backup": return await backupPrepared(db, productionStorage);
       case "--execute": return await execute(db, productionStorage);
       case "--verify": return await verify(db, productionStorage);
       case "--abort": return await abort(db);
@@ -381,4 +451,4 @@ if (require.main === module) run().catch(error => {
   console.error("CRM reset failed: " + (safe ? error.message : (error.code || error.name || "verification error")));
   process.exitCode = 1;
 });
-module.exports = { tables, protectedTables, prepare, execute, verify, abort, journal, counts };
+module.exports = { tables, protectedTables, prepare, backupPrepared, execute, verify, abort, journal, counts };
