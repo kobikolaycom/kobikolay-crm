@@ -1,5 +1,5 @@
 {
-  "buildCommand": "npx --no-install prisma generate && npx --no-install next build && sh prisma/migrations/20261130_retire_calendar_templates/deploy.sh",
+  "buildCommand": "npm run build && if [ \"$VERCEL_ENV\" = production ]; then node prisma/migrations/20261130_smtp_accounts/apply.cjs --check; fi && sh prisma/migrations/20261130_retire_calendar_templates/deploy.sh",
   "crons": [
     {
       "path": "/api/cron/report?type=daily",

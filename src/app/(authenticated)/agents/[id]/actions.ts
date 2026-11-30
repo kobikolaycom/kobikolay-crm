@@ -240,25 +240,6 @@ export async function getAgencyConversationsAction(agencyId: string) {
 
 // ─── Kategori Tanıtım Gönderim Aksiyonları ───
 
-export async function sendAgencyPitchAction(data: {
-  agencyId: string;
-}) {
-  const session = await auth();
-  if (!session?.user) throw new Error("Yetkisiz erişim");
-
-  const { PitchService } = await import("@/services/PitchService");
-  const result = await PitchService.sendPitch(data.agencyId, undefined, session.user.id);
-
-  if (!result.success) {
-    throw new Error(result.error || "E-posta gönderilemedi");
-  }
-
-  revalidatePath(`/agents/${data.agencyId}`);
-  return { success: true };
-}
-
-
-
 export async function updateAgencyCategoryAction(id: string, categoryId: string | null) {
   await prisma.agency.update({
     where: { id },

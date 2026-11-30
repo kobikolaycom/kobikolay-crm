@@ -1,12 +1,17 @@
 import { PageHeader } from "@/components/layout/PageHeader";
 import { ShieldCheck, Server, Key, Paintbrush, ArrowRight } from "lucide-react";
+import { auth } from "@/auth";
+import { SystemMode } from "./SystemMode";
+import { SystemSettingService } from "@/services/SystemSettingService";
 import Link from "next/link";
 
 import { getReportCategorySettings } from "./report-category-actions";
 import { ReportCategorySettings } from "./ReportCategorySettings";
 
 export default async function SettingsPage() {
-  const reportSettings = await getReportCategorySettings();
+  const [reportSettings, session] = await Promise.all([getReportCategorySettings(), auth()]);
+  const isAdmin = session?.user?.role === "Super Admin" && session.user.isActive !== false;
+  const testMode = isAdmin && (await SystemSettingService.get("system", "testMode")) === "true";
 
   return (
     <div className="space-y-8 animate-in fade-in duration-500 p-6 lg:p-8">
@@ -68,6 +73,7 @@ export default async function SettingsPage() {
         </Link>
       </div>
 
+      {isAdmin && <SystemMode initial={testMode} />}
       {reportSettings && (
         <ReportCategorySettings
           key={reportSettings.selectedId}

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { verifyWebhookSignature } from "@/lib/webhook-verify";
+import { verifyWebhookSignature, verifyChallenge } from "@/lib/webhook-verify";
 
 /**
  * GET: Meta Webhook Doğrulama (Verification Challenge)
@@ -13,53 +13,18 @@ export async function GET(req: NextRequest) {
   const token = searchParams.get("hub.verify_token");
   const challenge = searchParams.get("hub.challenge");
 
-  console.log("[Instagram Webhook] Verify request:", { mode, token, challenge: challenge?.substring(0, 20) });
-
-  if (mode === "subscribe" && token && challenge) {
-    // Environment variable'dan kontrol et
-    const envToken = process.env.META_WEBHOOK_VERIFY_TOKEN;
-    
-    if (envToken && token === envToken) {
-      console.log("[Instagram Webhook] Verification successful");
-      return new NextResponse(challenge, { 
-        status: 200,
-        headers: { "Content-Type": "text/plain" },
-      });
-    }
-
-    // 3. DB'den kontrol et (fallback)
-    try {
-      const { InstagramService } = await import("@/services/InstagramService");
-      const isValid = await InstagramService.verifyWebhook(token);
-      if (isValid) {
-        console.log("[Instagram Webhook] Verification successful via DB");
-        return new NextResponse(challenge, { 
-          status: 200,
-          headers: { "Content-Type": "text/plain" },
-        });
-      }
-    } catch (e) {
-      console.error("[Instagram Webhook] DB verify failed:", e);
-    }
-
-    console.warn("[Instagram Webhook] Verification failed - token mismatch. Received:", token);
-    return new NextResponse("Forbidden", { status: 403 });
+  if (mode === "subscribe" && token && challenge && await verifyChallenge("meta", token)) {
+    return new NextResponse(challenge, { status: 200, headers: { "Content-Type": "text/plain" } });
   }
-
-  return new NextResponse("Bad Request", { status: 400 });
+  return new NextResponse("Forbidden", { status: 403 });
 }
 
-/**
- * POST: Instagram Webhook Event'lerini alır ve işler.
- * Gelen DM mesajlarını ConversationMessage olarak kaydeder.
- * Profil bilgilerini (isim, kullanıcı adı, profil fotoğrafı vb.) çeker.
- */
 export async function POST(req: NextRequest) {
   try {
     const rawBody = await req.text();
     const signature = req.headers.get("x-hub-signature-256");
 
-    if (!verifyWebhookSignature(rawBody, signature)) {
+    if (!(await verifyWebhookSignature(rawBody, signature))) {
       console.warn("[Instagram Webhook] Invalid signature - rejecting request");
       return NextResponse.json({ error: "Invalid signature" }, { status: 403 });
     }

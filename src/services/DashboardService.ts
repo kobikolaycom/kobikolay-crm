@@ -39,6 +39,13 @@ export interface RecentNote {
   updatedAt: Date;
 }
 
+export function activityStartDate(filter?: string) {
+  const days = filter === "today" ? 0 : filter === "week" ? 7 : filter === "month" ? 30 : undefined;
+  if (days === undefined) return undefined;
+  const day = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Istanbul" }).format(new Date());
+  return new Date(new Date(day + "T00:00:00+03:00").getTime() - days * 86400000);
+}
+
 export class DashboardService {
   // Turkey timezone helper (UTC+3)
   private static getTurkeyToday(): Date {
@@ -198,21 +205,8 @@ export class DashboardService {
    */
   static async getRecentActivities(limit = 50, dateFilter?: string, typeFilter?: string): Promise<any[]> {
     try {
-      const TR_OFFSET = 3 * 60 * 60 * 1000;
-      const nowTR = new Date(Date.now() + TR_OFFSET);
-      const todayStart = new Date(Date.UTC(nowTR.getUTCFullYear(), nowTR.getUTCMonth(), nowTR.getUTCDate()));
-      todayStart.setTime(todayStart.getTime() - TR_OFFSET);
-
-      let dateWhere: any = {};
-      if (dateFilter === "today") {
-        dateWhere = { createdAt: { gte: todayStart } };
-      } else if (dateFilter === "week") {
-        const weekAgo = new Date(todayStart.getTime() - 7 * 24 * 60 * 60 * 1000);
-        dateWhere = { createdAt: { gte: weekAgo } };
-      } else if (dateFilter === "month") {
-        const monthAgo = new Date(todayStart.getTime() - 30 * 24 * 60 * 60 * 1000);
-        dateWhere = { createdAt: { gte: monthAgo } };
-      }
+      const start = activityStartDate(dateFilter);
+      const dateWhere: any = start ? { createdAt: { gte: start } } : {};
 
       // Type filter
       if (typeFilter && typeFilter !== "MANUAL_NOTE") {

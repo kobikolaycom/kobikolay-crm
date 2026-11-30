@@ -1,80 +1,10 @@
 "use server";
 
-import { PitchService } from "@/services/PitchService";
 import { canResetAgencyTestData } from "@/lib/agency-test-reset";
 import { auth } from "@/auth";
 import { randomUUID } from "node:crypto";
 import prisma from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
-
-export async function dispatchBulkPitchChunkAction(
-  agencyIds: string[],
-  coverLetter: string,
-  chunkIndex: number,
-  chunkSize: number,
-  templateId?: string
-) {
-  const session = await auth();
-  if (!session?.user) throw new Error("Yetkisiz erişim");
-  const userId = session.user.id;
-
-  const start = chunkIndex * chunkSize;
-  const chunk = agencyIds.slice(start, start + chunkSize);
-
-  if (chunk.length === 0) return { done: true, sent: 0 };
-
-  // ── Daily Send Limit Check ──
-  const DAILY_LIMIT = 800;
-  const todayStart = new Date();
-  todayStart.setHours(0, 0, 0, 0);
-  const todaySentCount = await prisma.mailLog.count({
-    where: {
-      sentAt: { gte: todayStart },
-      status: "SENT",
-    },
-  });
-  if (todaySentCount >= DAILY_LIMIT) {
-    throw new Error(
-      `Günlük mail gönderim limitine (${DAILY_LIMIT}) ulaşıldı. Spam riski nedeniyle daha fazla mail gönderilemez. Yarın tekrar deneyebilirsiniz.`
-    );
-  }
-
-  const results = [];
-  for (const agencyId of chunk) {
-    // ── Deduplication: Skip if a mail was sent to this agency in the last 1 hour ──
-    const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
-    const recentMail = await prisma.mailLog.findFirst({
-      where: {
-        agencyId,
-        sentAt: { gte: oneHourAgo },
-        status: "SENT",
-      },
-    });
-    if (recentMail) {
-      console.warn(`[BulkSend] Skipping agency ${agencyId} — mail already sent within 1 hour`);
-      results.push({ success: false, error: "Duplicate skipped (1-hour cooldown)" });
-      continue;
-    }
-
-    // PitchService handles everything: greeting, intro, sector blocks, PDFs, sending
-    const result = await PitchService.sendPitch(agencyId, coverLetter, userId, templateId);
-    if (result.templateUnavailable) throw new Error(result.error);
-    results.push(result);
-    // Wait 1 second between each mail
-    await new Promise(resolve => setTimeout(resolve, 1000));
-
-    // Every 25 mails, pause for 5 extra seconds to cool down SMTP
-    const sentSoFar = results.filter(r => (r as any).success).length;
-    if (sentSoFar > 0 && sentSoFar % 25 === 0) {
-      console.log(`[BulkSend] Cooling down for 5s after ${sentSoFar} mails...`);
-      await new Promise(resolve => setTimeout(resolve, 5000));
-    }
-  }
-
-  revalidatePath("/agents");
-
-  return { done: start + chunkSize >= agencyIds.length, sent: chunk.length, results };
-}
 
 export async function deleteAgencyAction(id: string) {
   const session = await auth();
@@ -119,7 +49,7 @@ export async function deleteAgencyAction(id: string) {
 
     if (blocks.length > 0) {
       throw new Error(
-        `Bu acente canlı modda silinemez. Bağlı geçmiş kayıtlar var: ${blocks.join(", ")}. Sistem Ayarları > API & Entegrasyonlar sayfasından Test Modunu açarak silebilirsiniz.`
+        `Bu acente canlı modda silinemez. Bağlı geçmiş kayıtlar var: ${blocks.join(", ")}. Ayarlar > Sistem Çalışma Modu bölümünden Test Modunu açarak silebilirsiniz.`
       );
     }
   }

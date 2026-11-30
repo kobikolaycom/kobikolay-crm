@@ -1,60 +1,57 @@
-import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
+import prisma from "@/lib/prisma";
+import { tabs } from "@/lib/integrations/fields";
+import { deleteAccount, editAccount, publicAccountFields } from "@/services/SmtpService";
+import { editIntegration, readIntegration } from "@/services/IntegrationService";
 import { SystemSettingService } from "@/services/SystemSettingService";
 
-// Helper: Check if user has admin privileges
-function isAdmin(session: any): boolean {
-  const role = session?.user?.role;
-  const permissions = session?.user?.permissions;
-  return role === "Super Admin" || (Array.isArray(permissions) && permissions.includes("*"));
+async function authorize() {
+  const user = (await auth())?.user;
+  if (!user) return Response.json({ error: "Oturum açmanız gerekiyor." }, { status: 401 });
+  if (user.isActive === false || (user.role !== "Super Admin" && !user.permissions?.includes("*"))) {
+    return Response.json({ error: "Entegrasyon yönetim yetkiniz yok." }, { status: 403 });
+  }
+  return user;
 }
 
-export async function GET() {
-  const session = await auth();
-  if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-
-  // Only admins can view integration settings (contains sensitive credentials)
-  if (!isAdmin(session)) {
-    return NextResponse.json({ error: "Yetkisiz: Bu sayfaya erişim yetkiniz yok" }, { status: 403 });
-  }
-
+export async function GET(request: Request) {
+  const user = await authorize();
+  if (user instanceof Response) return user;
+  const tab = tabs.find(t => t.id === new URL(request.url).searchParams.get("tab"));
+  if (!tab) return Response.json({ error: "Bir entegrasyon seçin." }, { status: 400 });
   try {
-    const [smtp, whatsapp, meta, meta_capi, system] = await Promise.all([
-      SystemSettingService.getByCategory("smtp"),
-      SystemSettingService.getByCategory("whatsapp"),
-      SystemSettingService.getByCategory("meta"),
-      SystemSettingService.getByCategory("meta_capi"),
-      SystemSettingService.getByCategory("system"),
-    ]);
-
-    return NextResponse.json({ smtp, whatsapp, meta, meta_capi, system, userRole: session.user.role });
+    const data = tab.id === "smtp"
+      ? { accounts: (await prisma.smtpAccount.findMany({ select: { ...publicAccountFields, password: true }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] }))
+          .map(({ password, ...account }) => ({ ...account, hasPassword: Boolean(password) })) }
+      : await readIntegration(tab.id);
+    return Response.json(data, { headers: { "Cache-Control": "private, no-store" } });
   } catch {
-    return NextResponse.json({ smtp: {}, whatsapp: {}, meta: {}, meta_capi: {}, system: {}, userRole: null });
+    return Response.json({ error: "Entegrasyon bilgileri yüklenemedi." }, { status: 503 });
   }
 }
 
-export async function POST(req: NextRequest) {
-  const session = await auth();
-  if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-
-  // Only admins can modify integration settings
-  if (!isAdmin(session)) {
-    return NextResponse.json({ error: "Yetkisiz: Ayarları değiştirme yetkiniz yok" }, { status: 403 });
-  }
-
+export async function POST(request: Request) {
+  const user = await authorize();
+  if (user instanceof Response) return user;
   try {
-    const { category, entries } = await req.json();
-
-    // Validate category
-    const allowedCategories = ["smtp", "whatsapp", "meta", "meta_capi", "system"];
-    if (!category || !allowedCategories.includes(category)) {
-      return NextResponse.json({ error: "Geçersiz kategori" }, { status: 400 });
+    const body = await request.json();
+    if (body.tab === "system" && typeof body.enabled === "boolean" && user.role === "Super Admin") {
+      await SystemSettingService.saveCategory("system", [{ key: "testMode", value: String(body.enabled) }]);
+      return Response.json({ saved: true });
     }
-
-    await SystemSettingService.saveCategory(category, entries);
-    return NextResponse.json({ success: true });
-  } catch (error: any) {
-    console.error("Settings save error:", error);
-    return NextResponse.json({ error: "Ayarlar kaydedilemedi" }, { status: 500 });
+    const tab = tabs.find(t => t.id === body.tab);
+    const invalid = () => Response.json({ error: "Geçersiz istek." }, { status: 400 });
+    if (!tab) return invalid();
+    if (tab.id === "smtp" && body.action === "delete" && typeof body.id === "string" && body.id) {
+      const result = await deleteAccount(body.id);
+      return Response.json(result, { status: "error" in result ? 409 : 200 });
+    }
+    if (!["save", "test"].includes(body.action) || !body.values || typeof body.values !== "object" || Array.isArray(body.values)) return invalid();
+    if (tab.id === "smtp" && (typeof body.active !== "boolean" || (body.id != null && typeof body.id !== "string"))) return invalid();
+    const result = tab.id === "smtp" ? await editAccount(body, body.action === "test")
+      : await editIntegration(tab.id, body.values, body.version, body.action === "test");
+    return Response.json(result, { status: "errors" in result ? 422 : "error" in result ? 409 : 200 });
+  } catch {
+    return Response.json({ error: "Ayarlar işlenemedi. Bağlantı yapılandırmasını kontrol edin." }, { status: 500 });
   }
 }

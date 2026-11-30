@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect } from "react";
+import { MailingComposer } from "@/components/mailings/MailingComposer";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
 import { Badge } from "@/components/ui/badge";
@@ -41,7 +42,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
-import { dispatchBulkPitchChunkAction, deleteAgencyAction, createAgencyAction, resetBatchImportedAgenciesAction, updateAgencyAction } from "./actions";
+import { deleteAgencyAction, createAgencyAction, resetBatchImportedAgenciesAction, updateAgencyAction } from "./actions";
 import { useRouter, useSearchParams, usePathname } from "next/navigation";
 import { useDebouncedCallback } from "use-debounce";
 
@@ -70,7 +71,6 @@ interface AgentsTableClientProps {
   initialSortBy?: string;
   initialSortOrder?: string;
   initialCategoryId: string;
-  templates?: any[];
 }
 
 function isTravelAgencyCategory(category: { name: string; slug?: string }) {
@@ -122,7 +122,7 @@ function callStatusBadge(status: string) {
   return <Badge variant="outline" className={`text-[10px] font-semibold ${v.cls}`}>{v.label}</Badge>;
 }
 
-export function AgentsTableClient({ agencies, categories, users, btkZones, provinces, districts, mailInteractions, canResetTestData, callStatuses = ["none", ...Object.keys(callStatusStyles)], total, currentPage, pageSize, initialCampaignFilter = "all", initialDateFrom = "", initialDateTo = "", initialMailInteraction = "all", initialRepresentativeId = "", initialCallStatusFilter = "all", initialBtkZone = "all", initialProvince = "all", initialDistrict = "all", initialSortBy = "", initialSortOrder = "", initialCategoryId, templates = [] }: AgentsTableClientProps) {
+export function AgentsTableClient({ agencies, categories, users, btkZones, provinces, districts, mailInteractions, canResetTestData, callStatuses = ["none", ...Object.keys(callStatusStyles)], total, currentPage, pageSize, initialCampaignFilter = "all", initialDateFrom = "", initialDateTo = "", initialMailInteraction = "all", initialRepresentativeId = "", initialCallStatusFilter = "all", initialBtkZone = "all", initialProvince = "all", initialDistrict = "all", initialSortBy = "", initialSortOrder = "", initialCategoryId }: AgentsTableClientProps) {
   const { data: session } = useSession();
   const user = session?.user;
   const canExport = user && user.isActive !== false && (
@@ -274,28 +274,6 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
     }
   };
 
-  // Modal State
-  const [selectedTemplateId, setSelectedTemplateId] = useState<string>("none");
-  const [coverLetter, setCoverLetter] = useState("");
-  const [isSending, setIsSending] = useState(false);
-  const [progress, setProgress] = useState(0);
-  const sendLockRef = useRef(false); // Synchronous lock to prevent double-click spam
-
-  const openBulkSendModal = () => {
-    const defaultTpl = templates.find(t => t.isDefault && t.categoryId === initialCategoryId)
-      ?? templates.find(t => t.isDefault && !t.categoryId)
-      ?? templates[0];
-    
-    if (defaultTpl) {
-      setSelectedTemplateId(defaultTpl.id);
-      setCoverLetter(defaultTpl.content);
-    } else {
-      setSelectedTemplateId("");
-      setCoverLetter("");
-    }
-    setIsModalOpen(true);
-  };
-
   // Toggle selection
   const toggleSelect = (id: string) => {
     setSelectedIds((prev) =>
@@ -336,44 +314,6 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
     }
 
     router.push(`${pathname}?${params.toString()}`);
-  };
-
-  // Bulk Send
-  const handleBulkSend = async () => {
-    // Synchronous lock check — prevents double-click / rapid re-entry
-    if (sendLockRef.current) return;
-    if (selectedIds.length === 0) return;
-    sendLockRef.current = true; // Lock immediately (synchronous, not batched like setState)
-    setIsSending(true);
-    setProgress(0);
-
-    // Snapshot the IDs to send so subsequent state changes don't affect the loop
-    const idsToSend = [...selectedIds];
-    const totalCount = idsToSend.length;
-
-    try {
-      for (let i = 0; i < totalCount; i++) {
-        await dispatchBulkPitchChunkAction(
-          idsToSend, 
-          coverLetter, 
-          i, 
-          1, // chunkSize = 1 for granular progress
-          selectedTemplateId || undefined
-        );
-        setProgress(Math.round(((i + 1) / totalCount) * 100));
-      }
-      toast.success(`${totalCount} işletmeye tanıtım gönderildi`);
-      await new Promise(r => setTimeout(r, 800)); // Let the user see 100% progress
-      setIsModalOpen(false);
-      setSelectedIds([]);
-      setProgress(0);
-      router.refresh();
-    } catch (error) {
-      toast.error("Gönderim sırasında hata oluştu");
-    } finally {
-      setIsSending(false);
-      sendLockRef.current = false; // Release lock
-    }
   };
 
   // Excel Import
@@ -559,6 +499,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
           />
         </div>
         <div className="flex items-center gap-2 flex-wrap">
+          <Button variant="outline" asChild><Link href="/offers">Mailing geçmişi</Link></Button>
           <Button
             variant="outline"
             onClick={() => { resetCreateForm(); setShowCreateDialog(true); }}
@@ -599,7 +540,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
                 <span className="hidden sm:inline">Seçilenleri Sil</span>
               </Button>
               <Button
-                onClick={openBulkSendModal}
+                onClick={() => setIsModalOpen(true)}
                 className="gap-1.5 rounded-xl text-xs sm:text-sm"
               >
                 <Send size={16} />
@@ -1270,99 +1211,17 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
       </div>
 
       {/* Bulk Send Modal */}
-      {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl overflow-hidden">
-            <div className="p-6 border-b flex items-center justify-between">
-              <div>
-                <h3 className="text-lg font-bold text-slate-900">Toplu Tanıtım Gönderimi</h3>
-                <p className="text-sm text-muted-foreground mt-0.5">
-                  {selectedIds.length} işletme seçildi — her işletmeye kişiselleştirilmiş e-posta gönderilecek
-                </p>
-              </div>
-              <Button variant="ghost" size="icon" onClick={() => setIsModalOpen(false)} className="rounded-full">
-                <X size={18} />
-              </Button>
-            </div>
-
-            <div className="p-6 space-y-5 max-h-[65vh] overflow-y-auto">
-              {/* Template Selection */}
-              <div className="space-y-2">
-                <Label className="text-sm font-semibold">Şablon Seçimi</Label>
-                <Select value={selectedTemplateId} onValueChange={(val) => {
-                  setSelectedTemplateId(val);
-                  if (val !== "none") {
-                    const t = templates?.find((x: any) => x.id === val);
-                    if (t) setCoverLetter(t.content);
-                  }
-                }}>
-                  <SelectTrigger className="w-full rounded-xl bg-slate-50/50">
-                    <SelectValue placeholder="Şablon Seçin" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {templates?.map((t: any) => (
-                      <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-2">
-                  <Label className="text-sm font-semibold flex items-center gap-2">
-                    <Mail size={14} />
-                    E-posta Önizleme
-                  </Label>
-                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-5 text-sm space-y-3">
-                    <div className="bg-gradient-to-r from-indigo-600 to-purple-600 rounded-lg p-4 text-center text-white">
-                      <p className="font-bold text-base">acenteyazılım.com</p>
-                      <p className="text-xs text-white/70">Dijital Seyahat Altyapı Çözümleri</p>
-                    </div>
-                    <div className="space-y-2 mt-3">
-                      <p className="font-semibold text-slate-700">Sayın <span className="text-primary">[Yetkili Kişi]</span>,</p>
-                      <div className="text-[11px] text-slate-500 max-h-40 overflow-y-auto bg-slate-50 rounded-lg p-3">
-                        {coverLetter ? coverLetter.split('\n').map((line, i) => (
-                          <p key={i} className="mb-1">{line}</p>
-                        )) : "Lütfen bir şablon seçin"}
-                      </div>
-                    </div>
-                    <hr className="border-slate-200" />
-                    <div className="text-center text-xs text-slate-400 pt-2 border-t border-slate-200">
-                      Saygılarımızla, <strong>KobiKolay Ekibi</strong>
-                    </div>
-                  </div>
-                  <p className="text-[11px] text-muted-foreground">
-                    ℹ️ Her işletme için kişi adı ve işletme adı otomatik olarak doldurulacaktır. Yetkili kişi tanımlı değilse &quot;Sayın Yetkili&quot; yazılacaktır.
-                  </p>
-                </div>
-
-              {isSending && (
-                <div className="space-y-2">
-                  <div className="flex justify-between text-sm">
-                    <span>Gönderiliyor...</span>
-                    <span>{progress}%</span>
-                  </div>
-                  <div className="h-2 w-full bg-muted rounded-full overflow-hidden">
-                    <div
-                      className="h-full bg-primary transition-all duration-500"
-                      style={{ width: `${progress}%` }}
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="p-6 border-t bg-muted/30 flex justify-end gap-3">
-              <Button variant="outline" onClick={() => setIsModalOpen(false)} disabled={isSending} className="rounded-xl">
-                İptal
-              </Button>
-              <Button onClick={handleBulkSend} disabled={isSending} className="gap-2 rounded-xl">
-                {isSending ? <RefreshCw className="animate-spin" size={16} /> : <Send size={16} />}
-                {isSending ? "İşleniyor..." : `${selectedIds.length} İşletmeye Gönder`}
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
+      {(isModalOpen || searchParams.get("mailing")) && <MailingComposer
+        categoryId={initialCategoryId} ids={selectedIds} runId={searchParams.get("mailing") || undefined}
+        onClose={() => {
+          setIsModalOpen(false);
+          if (searchParams.has("mailing")) {
+            const next = new URLSearchParams(searchParams.toString());
+            next.delete("mailing");
+            router.replace(pathname + "?" + next);
+          }
+          router.refresh();
+        }} />}
       {/* ─── EXCEL IMPORT DIALOG ─── */}
       <Dialog open={showImportDialog} onOpenChange={setShowImportDialog}>
         <DialogContent className="sm:max-w-lg rounded-2xl">

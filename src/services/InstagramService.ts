@@ -1,7 +1,6 @@
 import { SystemSettingService } from "./SystemSettingService";
 import { ConversationService } from "./ConversationService";
 import prisma from "@/lib/prisma";
-import crypto from "crypto";
 
 export interface InstagramProfile {
   name?: string;
@@ -60,19 +59,15 @@ export class InstagramService {
       const igData = await igResponse.json();
 
       if (igResponse.ok) {
-        console.log(`[InstagramService] Instagram API ile mesaj gönderildi:`, JSON.stringify(igData));
         return igData;
       }
 
-      console.error(`[InstagramService] Instagram API Hata (${igResponse.status}):`, JSON.stringify(igData?.error || igData));
-      
       if (isInstagramToken) {
-        throw new Error(igData.error?.message || `Instagram API Hata (${igResponse.status})`);
+        throw new Error(`Instagram erişim veya gönderim hatası (HTTP ${igResponse.status}).`);
       }
-    } catch (e: any) {
-      console.error("[InstagramService] Instagram API gönderim hatası:", e);
+    } catch {
       if (isInstagramToken) {
-        throw new Error(e.message || "Instagram mesaj gönderilemedi");
+        throw new Error("Instagram erişimi veya gönderimi başarısız.");
       }
     }
 
@@ -84,15 +79,12 @@ export class InstagramService {
       const fbData = await fbResponse.json();
 
       if (fbResponse.ok) {
-        console.log(`[InstagramService] Facebook API ile mesaj gönderildi:`, JSON.stringify(fbData));
         return fbData;
       }
 
-      console.error(`[InstagramService] Facebook API hata (${fbResponse.status}):`, JSON.stringify(fbData?.error || fbData));
-      throw new Error(fbData.error?.message || "Instagram mesaj gönderilemedi");
-    } catch (e: any) {
-      console.error("[InstagramService] Tüm endpointler başarısız:", e);
-      throw new Error(e.message || "Instagram mesaj gönderilemedi — API bağlantısı kurulamadı.");
+      throw new Error(`Meta erişim veya gönderim hatası (HTTP ${fbResponse.status}).`);
+    } catch {
+      throw new Error("Instagram erişimi veya gönderimi başarısız.");
     }
   }
 
@@ -118,18 +110,15 @@ export class InstagramService {
         const igData = await igResponse.json();
 
         if (igResponse.ok && (igData.name || igData.username)) {
-          console.log(`[InstagramService] Profil bulundu (IG Graph):`, JSON.stringify(igData));
           return {
             name: igData.name,
             username: igData.username,
             profile_pic: undefined,
           };
-        } else {
-          console.warn(`[InstagramService] IG Graph API hata:`, JSON.stringify(igData?.error || igData));
         }
-      } catch (e) {
-        console.error("[InstagramService] IG Graph API profil hatası:", e);
-      }
+      } catch {
+      // Profil sorgusu başarısızsa bir sonraki desteklenen uç nokta denenir.
+    }
     }
 
     // Çekilecek alanlar
@@ -143,15 +132,10 @@ export class InstagramService {
       const fbData = await fbResponse.json();
 
       if (fbResponse.ok && (fbData.name || fbData.username)) {
-        console.log(`[InstagramService] Profil bulundu (FB Graph):`, JSON.stringify(fbData));
         return fbData;
       }
-
-      if (!fbResponse.ok) {
-        console.warn(`[InstagramService] FB Graph API hata:`, JSON.stringify(fbData?.error || fbData));
-      }
-    } catch (e) {
-      console.error("[InstagramService] FB Graph API profil hatası:", e);
+    } catch {
+      // Profil sorgusu başarısızsa bir sonraki desteklenen uç nokta denenir.
     }
 
     // 2. Instagram Graph API ile dene (alternatif endpoint)
@@ -162,15 +146,10 @@ export class InstagramService {
       const igData = await igResponse.json();
 
       if (igResponse.ok && (igData.name || igData.username)) {
-        console.log(`[InstagramService] Profil bulundu (IG Graph):`, JSON.stringify(igData));
         return igData;
       }
-
-      if (!igResponse.ok) {
-        console.warn(`[InstagramService] IG Graph API hata:`, JSON.stringify(igData?.error || igData));
-      }
-    } catch (e) {
-      console.error("[InstagramService] IG Graph API profil hatası:", e);
+    } catch {
+      // Profil sorgusu başarısızsa bir sonraki desteklenen uç nokta denenir.
     }
 
     // 3. Sadece temel alanlarla tekrar dene (bazı alanlar izin gerektirebilir)
@@ -181,15 +160,10 @@ export class InstagramService {
       const basicData = await basicResponse.json();
 
       if (basicResponse.ok && basicData.name) {
-        console.log(`[InstagramService] Temel profil bulundu:`, JSON.stringify(basicData));
         return basicData;
       }
-
-      if (!basicResponse.ok) {
-        console.warn(`[InstagramService] Temel profil API hata:`, JSON.stringify(basicData?.error || basicData));
-      }
-    } catch (e) {
-      console.error("[InstagramService] Temel profil hatası:", e);
+    } catch {
+      // Profil sorgusu başarısızsa bir sonraki desteklenen uç nokta denenir.
     }
 
     console.warn(`[InstagramService] userId=${userId} için hiçbir profil verisi alınamadı.`);
@@ -272,23 +246,4 @@ export class InstagramService {
     return conversation;
   }
 
-  /**
-   * Webhook verify token doğrulaması.
-   */
-  static async verifyWebhook(verifyToken: string): Promise<boolean> {
-    const creds = await this.getCredentials();
-    // Timing-safe comparison to prevent timing attacks
-    const timingSafeCompare = (a: string, b: string): boolean => {
-      try {
-        return crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
-      } catch { return false; }
-    };
-    // Webhook verify token'ı meta ayarlarından kontrol et
-    const savedToken = await SystemSettingService.get("meta", "webhookVerifyToken");
-    if (savedToken) {
-      return timingSafeCompare(verifyToken, savedToken);
-    }
-    // Fallback: appSecret ile karşılaştır
-    return timingSafeCompare(verifyToken, creds.appSecret);
-  }
 }

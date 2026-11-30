@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { verifyWebhookSignature } from "@/lib/webhook-verify";
+import { verifyWebhookSignature, verifyChallenge } from "@/lib/webhook-verify";
 import prisma from "@/lib/prisma";
 import { ConversationService } from "@/services/ConversationService";
 
@@ -9,29 +9,10 @@ export async function GET(req: NextRequest) {
   const token = searchParams.get("hub.verify_token");
   const challenge = searchParams.get("hub.challenge");
 
-  console.log("[Messenger Webhook] Verify request:", { mode, token, challenge: challenge?.substring(0, 20) });
-
-  if (mode === "subscribe" && token && challenge) {
-    const envToken = process.env.META_WEBHOOK_VERIFY_TOKEN;
-    
-    if (envToken && token === envToken) {
-      return new NextResponse(challenge, { status: 200, headers: { "Content-Type": "text/plain" } });
-    }
-    
-    // Check DB as fallback
-    try {
-      const dbToken = await prisma.systemSetting.findUnique({
-        where: { category_key: { category: "meta", key: "webhookVerifyToken" } }
-      });
-      if (dbToken?.value === token) {
-        return new NextResponse(challenge, { status: 200, headers: { "Content-Type": "text/plain" } });
-      }
-    } catch (e) {}
-
-    return new NextResponse("Forbidden", { status: 403 });
+  if (mode === "subscribe" && token && challenge && await verifyChallenge("meta", token)) {
+    return new NextResponse(challenge, { status: 200, headers: { "Content-Type": "text/plain" } });
   }
-
-  return new NextResponse("Bad Request", { status: 400 });
+  return new NextResponse("Forbidden", { status: 403 });
 }
 
 export async function POST(req: NextRequest) {
@@ -39,7 +20,7 @@ export async function POST(req: NextRequest) {
     const rawBody = await req.text();
     const signature = req.headers.get("x-hub-signature-256");
 
-    if (!verifyWebhookSignature(rawBody, signature)) {
+    if (!(await verifyWebhookSignature(rawBody, signature))) {
       console.warn("[Messenger Webhook] Invalid signature - rejecting request");
       return NextResponse.json({ error: "Invalid signature" }, { status: 403 });
     }
