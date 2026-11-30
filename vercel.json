@@ -1,4 +1,5 @@
 {
+  "buildCommand": "npx --no-install prisma generate && npx --no-install next build && sh prisma/migrations/20261130_retire_calendar_templates/deploy.sh",
   "crons": [
     {
       "path": "/api/cron/report?type=daily",

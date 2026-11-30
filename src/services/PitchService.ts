@@ -35,10 +35,17 @@ export class PitchService {
       const agencyName = agency.companyName;
       const authorizedPerson = agency.authorizedPerson;
 
-      // Fetch specific template if requested, otherwise default
-      const offerTemplate = templateId 
-        ? await prisma.emailTemplate.findUnique({ where: { id: templateId } })
+      const offerTemplate = templateId
+        ? await EmailTemplateService.getById(templateId)
         : await EmailTemplateService.getDefault("offer_intro", agency.categoryId || undefined);
+
+      if (templateId && !offerTemplate) {
+        return {
+          success: false,
+          templateUnavailable: true,
+          error: "Seçilen şablon artık kullanılamıyor. Lütfen güncel bir şablon seçin.",
+        };
+      }
 
       const greeting = authorizedPerson
         ? `Sayın ${authorizedPerson},`

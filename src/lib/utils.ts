@@ -6,7 +6,7 @@ export function cn(...inputs: ClassValue[]) {
 }
 
 /**
- * Escapes HTML special characters to prevent XSS in email templates.
+ * Escapes HTML metacharacters to prevent XSS in email templates.
  */
 export function escapeHtml(str: string): string {
   if (!str) return "";

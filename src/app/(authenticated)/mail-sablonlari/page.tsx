@@ -26,7 +26,7 @@ export default async function MailSablonlariPage() {
     <div className="space-y-6 p-6 lg:p-8">
       <PageHeader
         title="Mail Şablonları"
-        description="Teklif ve tanıtım e-postalarınızın ön yazılarını ve özel gün şablonlarınızı yönetin."
+        description="Teklif ve tanıtım e-postalarınızın ön yazılarını yönetin."
       />
       <MailTemplatesClient
         templates={JSON.parse(JSON.stringify(templates))}

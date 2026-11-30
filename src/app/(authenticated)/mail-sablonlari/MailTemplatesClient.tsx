@@ -9,13 +9,6 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
   Dialog,
   DialogContent,
   DialogHeader,
@@ -33,7 +26,6 @@ import {
   Mail,
   Eye,
   Code2,
-  FileText,
   Copy,
   CheckCircle2,
   Circle,
@@ -76,11 +68,6 @@ const PLACEHOLDERS = [
   "{{currentDate}}",
   "{{unsubscribeUrl}}",
 ];
-
-const CATEGORY_LABELS: Record<string, string> = {
-  offer_intro: "Tanıtım Maili Ön Yazısı",
-  special: "Özel Gün Şablonu",
-};
 
 // ─── Yardımcı: placeholder'ları değiştir ───
 function parseTemplate(content: string): string {
@@ -152,23 +139,20 @@ export function MailTemplatesClient({ templates }: { templates: EmailTemplate[] 
 
   // Form durumları
   const [formName, setFormName] = useState("");
-  const [formCategory, setFormCategory] = useState("special");
   const [formSubject, setFormSubject] = useState("");
   const [formContent, setFormContent] = useState("");
   const [formIsDefault, setFormIsDefault] = useState(false);
 
   // Şablonları kategoriye göre ayır
   const offerIntroTemplates = templates.filter((t) => t.category === "offer_intro");
-  const specialTemplates = templates.filter((t) => t.category === "special");
 
   // Önizleme
   const previewContent = useMemo(() => parseTemplate(formContent), [formContent]);
 
   // ─── Form işlemleri ───
-  const openCreate = (category: string = "special") => {
+  const openCreate = () => {
     setEditingTemplate(null);
     setFormName("");
-    setFormCategory(category);
     setFormSubject("");
     setFormContent("");
     setFormIsDefault(false);
@@ -178,7 +162,6 @@ export function MailTemplatesClient({ templates }: { templates: EmailTemplate[] 
   const openEdit = (template: EmailTemplate) => {
     setEditingTemplate(template);
     setFormName(template.name);
-    setFormCategory(template.category);
     setFormSubject(template.subject || "");
     setFormContent(template.content);
     setFormIsDefault(template.isDefault);
@@ -195,7 +178,7 @@ export function MailTemplatesClient({ templates }: { templates: EmailTemplate[] 
       try {
         const fd = new FormData();
         fd.set("name", formName.trim());
-        fd.set("category", formCategory);
+        fd.set("category", editingTemplate?.category ?? "offer_intro");
         fd.set("subject", formSubject.trim());
         fd.set("content", formContent);
         fd.set("isDefault", String(formIsDefault));
@@ -260,10 +243,6 @@ export function MailTemplatesClient({ templates }: { templates: EmailTemplate[] 
     });
   };
 
-  const isEditingDefault =
-    editingTemplate !== null &&
-    editingTemplate.category === "offer_intro";
-
   return (
     <>
       {/* ─── ÜST BÖLÜM: Tanıtım Maili Şablonları ─── */}
@@ -290,7 +269,7 @@ export function MailTemplatesClient({ templates }: { templates: EmailTemplate[] 
               </p>
             </div>
           </div>
-          <Button onClick={() => openCreate("offer_intro")} className="gap-2 rounded-xl">
+          <Button onClick={openCreate} className="gap-2 rounded-xl">
             <Plus size={16} /> Yeni Şablon
           </Button>
         </div>
@@ -307,7 +286,7 @@ export function MailTemplatesClient({ templates }: { templates: EmailTemplate[] 
             <Button
               variant="outline"
               className="mt-4 gap-2 rounded-xl"
-              onClick={() => openCreate("offer_intro")}
+              onClick={openCreate}
             >
               <Plus size={16} /> İlk Şablonu Oluştur
             </Button>
@@ -406,98 +385,6 @@ export function MailTemplatesClient({ templates }: { templates: EmailTemplate[] 
         )}
       </div>
 
-      {/* ─── ALT BÖLÜM: Özel Gün Şablonları ─── */}
-      <div className="bg-white rounded-2xl border shadow-sm overflow-hidden">
-        <div className="px-6 py-5 border-b flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-amber-500/10 flex items-center justify-center text-amber-600">
-              <FileText size={20} />
-            </div>
-            <div>
-              <h3 className="font-semibold text-slate-900">
-                Özel Gün Şablonları
-              </h3>
-              <p className="text-xs text-muted-foreground">
-                Bayram, yılbaşı ve özel gün e-postaları
-              </p>
-            </div>
-          </div>
-          <Button onClick={() => openCreate("special")} className="gap-2 rounded-xl">
-            <Plus size={16} /> Yeni Şablon
-          </Button>
-        </div>
-
-        {specialTemplates.length === 0 ? (
-          <div className="text-center py-16">
-            <Mail
-              size={40}
-              className="mx-auto text-muted-foreground/30 mb-3"
-            />
-            <p className="text-sm text-muted-foreground">
-              Henüz özel gün şablonu eklenmemiş
-            </p>
-            <Button
-              variant="outline"
-              className="mt-4 gap-2 rounded-xl"
-              onClick={() => openCreate("special")}
-            >
-              <Plus size={16} /> Şablon Ekle
-            </Button>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 p-6">
-            {specialTemplates.map((template) => (
-              <div
-                key={template.id}
-                className="border rounded-xl p-4 hover:shadow-md transition-shadow group"
-              >
-                <div className="flex items-start justify-between mb-2">
-                  <h4 className="font-semibold text-slate-900 text-sm">
-                    {template.name}
-                  </h4>
-                  <div className="flex items-center gap-1 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity">
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-7 w-7 rounded-lg text-muted-foreground hover:text-primary"
-                      onClick={() => openEdit(template)}
-                    >
-                      <Pencil size={13} />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-7 w-7 rounded-lg text-muted-foreground hover:text-blue-600"
-                      onClick={() => handleDuplicate(template)}
-                      title="Kopyala"
-                    >
-                      <Copy size={13} />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-7 w-7 rounded-lg text-muted-foreground hover:text-red-600"
-                      onClick={() => handleDelete(template)}
-                    >
-                      <Trash2 size={13} />
-                    </Button>
-                  </div>
-                </div>
-                {template.subject && (
-                  <p className="text-xs text-muted-foreground mb-1.5 line-clamp-1">
-                    Konu: {template.subject}
-                  </p>
-                )}
-                <p className="text-xs text-slate-500 leading-relaxed whitespace-pre-wrap line-clamp-3">
-                  {template.content.slice(0, 200)}
-                  {template.content.length > 200 && "..."}
-                </p>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
       {/* ─── PLACEHOLDER REFERANS KUTUSU ─── */}
       <div className="bg-slate-50 border rounded-2xl px-6 py-4">
         <div className="flex items-center gap-2 mb-3">
@@ -547,36 +434,9 @@ export function MailTemplatesClient({ templates }: { templates: EmailTemplate[] 
                   <Input
                     value={formName}
                     onChange={(e) => setFormName(e.target.value)}
-                    placeholder="Örn: Yılbaşı Kutlaması"
+                    placeholder="Örn: Acentelere Tanıtım"
                     className="rounded-xl"
                   />
-                </div>
-
-                {/* Kategori */}
-                <div className="space-y-2">
-                  <Label>Kategori</Label>
-                  <Select
-                    value={formCategory}
-                    onValueChange={setFormCategory}
-                    disabled={isEditingDefault}
-                  >
-                    <SelectTrigger className="rounded-xl">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="offer_intro">
-                        Tanıtım Maili Ön Yazısı
-                      </SelectItem>
-                      <SelectItem value="special">
-                        Özel Gün Şablonu
-                      </SelectItem>
-                    </SelectContent>
-                  </Select>
-                  {isEditingDefault && (
-                    <p className="text-xs text-muted-foreground">
-                      Varsayılan şablonların kategorisi değiştirilemez.
-                    </p>
-                  )}
                 </div>
 
                 {/* Konu */}
@@ -588,7 +448,7 @@ export function MailTemplatesClient({ templates }: { templates: EmailTemplate[] 
                     onChange={(e) => setFormSubject(e.target.value)}
                     onFocus={() => setActiveField("subject")}
                     onClick={() => setActiveField("subject")}
-                    placeholder="Örn: {{companyName}} - Mutlu Yıllar! 🎄"
+                    placeholder="Örn: {{companyName}} için çözüm önerimiz"
                     className="rounded-xl"
                   />
                 </div>
@@ -665,20 +525,18 @@ export function MailTemplatesClient({ templates }: { templates: EmailTemplate[] 
                 </div>
 
                 {/* Varsayılan Checkbox */}
-                {formCategory === "offer_intro" && (
-                  <div className="flex items-center gap-2">
-                    <Checkbox
-                      id="isDefault"
-                      checked={formIsDefault}
-                      onCheckedChange={(checked) =>
-                        setFormIsDefault(checked === true)
-                      }
-                    />
-                    <Label htmlFor="isDefault" className="text-sm cursor-pointer">
-                      Aktif (varsayılan) şablon olarak ayarla
-                    </Label>
-                  </div>
-                )}
+                <div className="flex items-center gap-2">
+                  <Checkbox
+                    id="isDefault"
+                    checked={formIsDefault}
+                    onCheckedChange={(checked) =>
+                      setFormIsDefault(checked === true)
+                    }
+                  />
+                  <Label htmlFor="isDefault" className="text-sm cursor-pointer">
+                    Aktif (varsayılan) şablon olarak ayarla
+                  </Label>
+                </div>
               </div>
 
               {/* Sağ: Önizleme Paneli */}

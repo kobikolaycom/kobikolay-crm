@@ -57,6 +57,7 @@ export async function dispatchBulkPitchChunkAction(
 
     // PitchService handles everything: greeting, intro, sector blocks, PDFs, sending
     const result = await PitchService.sendPitch(agencyId, coverLetter, userId, templateId);
+    if (result.templateUnavailable) throw new Error(result.error);
     results.push(result);
     // Wait 1 second between each mail
     await new Promise(resolve => setTimeout(resolve, 1000));

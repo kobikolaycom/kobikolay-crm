@@ -354,8 +354,8 @@ model SystemSetting {
 
 model EmailTemplate {
   id        String   @id @default(cuid())
-  name      String                          // "Yılbaşı Şablonu", "Genel Tanıtım" vb.
-  category  String   @default("special")    // "offer_intro" | "promotion_intro" | "special"
+  name      String
+  category  String   @default("offer_intro")
   categoryId String? @map("category_id")
   businessCategory BusinessCategory? @relation(fields: [categoryId], references: [id], onDelete: Cascade)
   subject   String?                         // Konu satırı şablonu
