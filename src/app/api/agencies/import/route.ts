@@ -1,292 +1,143 @@
 import { NextRequest } from "next/server";
+import { randomUUID } from "node:crypto";
+import type { Prisma } from "@prisma/client";
 import { auth } from "@/auth";
 import prisma from "@/lib/prisma";
-import * as XLSX from "xlsx";
+import { businessHeaders, BusinessSpreadsheetError, parseBusinessWorkbook } from "@/lib/business-excel";
+import { missingRequiredFields, type BusinessFormValues } from "@/lib/business-forms";
 
-export const maxDuration = 300; // 5 minutes max
+export const maxDuration = 300;
+
+function importContacts(agencyId: string, values: BusinessFormValues): Prisma.ContactCreateManyInput[] {
+  const phones = (values.phone || "").split(/\r?\n/);
+  const emails = (values.email || "").split(/\r?\n/);
+  const count = Math.max(phones.length, emails.length);
+  // The export keeps multiple contacts in one enterprise row with line breaks.
+  // A multiline street address in a single contact stays intact.
+  function part(key: "address" | "province" | "district", index: number) {
+    const value = values[key] || "";
+    const lines = value.split(/\r?\n/);
+    return (count > 1 && lines.length === count ? lines[index] : index === 0 ? value : "").trim() || null;
+  }
+  return Array.from({ length: count }, (_, index) => ({
+    agencyId,
+    phone: phones[index]?.trim() || null,
+    email: emails[index]?.trim() || null,
+    address: part("address", index), province: part("province", index), district: part("district", index),
+  })).filter(contact => contact.phone || contact.email || contact.address || contact.province || contact.district);
+}
 
 export async function POST(req: NextRequest) {
-  const session = await auth();
-  if (!session?.user) {
-    return new Response(JSON.stringify({ error: "Yetkisiz erişim" }), {
-      status: 401,
-      headers: { "Content-Type": "application/json" },
-    });
-  }
-
-  // Role check: only admins can import
-  const role = session.user.role;
-  const permissions = (session.user as any).permissions;
-  if (role !== "Super Admin" && !(Array.isArray(permissions) && permissions.includes("*"))) {
-    return new Response(JSON.stringify({ error: "Import için yetkiniz yok" }), {
-      status: 403,
-      headers: { "Content-Type": "application/json" },
-    });
+  const user = (await auth())?.user;
+  if (!user) return Response.json({ error: "Yetkisiz erişim." }, { status: 401 });
+  if (user.isActive === false || (user.role !== "Super Admin" && !user.permissions?.includes("*"))) {
+    return Response.json({ error: "İçe aktarım için yetkiniz yok." }, { status: 403 });
   }
 
   try {
-    const formData = await req.formData();
-    const file = formData.get("file") as File | null;
-    const rawCategory = formData.get("categoryId");
+    const form = await req.formData();
+    const file = form.get("file");
+    const rawCategory = form.get("categoryId");
     const categoryId = typeof rawCategory === "string" ? rawCategory.trim() : "";
-    if (!categoryId || categoryId === "all" || categoryId === "none") {
-      return Response.json({ error: "İçe aktarmak için bir kategori seçin." }, { status: 400 });
-    }
+    if (!categoryId) return Response.json({ error: "İçe aktarmak için bir kategori seçin." }, { status: 400 });
     const category = await prisma.businessCategory.findUnique({
-      where: { id: categoryId },
-      select: { id: true },
+      where: { id: categoryId }, select: { id: true, formType: true },
     });
-    if (!category) {
-      return Response.json({ error: "Kategori bulunamadı." }, { status: 404 });
-    }
+    if (!category) return Response.json({ error: "Kategori bulunamadı." }, { status: 404 });
+    if (!file || typeof file === "string") return Response.json({ error: "Dosya yüklenmedi." }, { status: 400 });
+    if (file.size > 10 * 1024 * 1024) return Response.json({ error: "Dosya boyutu 10 MB'ı aşamaz." }, { status: 400 });
+    if (!/\.(xlsx|xls)$/i.test(file.name)) return Response.json({ error: "Sadece .xlsx ve .xls dosyaları kabul edilir." }, { status: 400 });
 
-    if (!file) {
-      return new Response(JSON.stringify({ error: "Dosya yüklenmedi" }), {
-        status: 400,
-        headers: { "Content-Type": "application/json" },
-      });
-    }
-
-    // File validation: size (max 10MB) and type
-    const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB
-    if (file.size > MAX_FILE_SIZE) {
-      return new Response(JSON.stringify({ error: "Dosya boyutu 10MB'ı aşamaz" }), {
-        status: 400,
-        headers: { "Content-Type": "application/json" },
-      });
-    }
-    const allowedExtensions = [".xlsx", ".xls"];
-    const fileName = file.name?.toLowerCase() || "";
-    if (!allowedExtensions.some(ext => fileName.endsWith(ext))) {
-      return new Response(JSON.stringify({ error: "Sadece .xlsx ve .xls dosyaları kabul edilir" }), {
-        status: 400,
-        headers: { "Content-Type": "application/json" },
-      });
-    }
-
-    // Read Excel file
-    const buffer = Buffer.from(await file.arrayBuffer());
-    const workbook = XLSX.read(buffer, { type: "buffer" });
-    const sheetName = workbook.SheetNames[0];
-    const sheet = workbook.Sheets[sheetName];
-    const rows: any[] = XLSX.utils.sheet_to_json(sheet, { defval: "" });
-
-    if (rows.length === 0) {
-      return new Response(JSON.stringify({ error: "Excel dosyası boş" }), {
-        status: 400,
-        headers: { "Content-Type": "application/json" },
-      });
-    }
-
-    // Detect column mappings
-    const keys = Object.keys(rows[0]);
-    const normalizeHeader = (value: string) => value.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").toLocaleLowerCase("tr-TR")
-      .normalize("NFKD").replace(/\p{M}/gu, "").replace(/ı/g, "i")
-      .replace(/[^a-z0-9]+/g, " ").trim();
-    const columns = keys.map(key => ({ key, label: normalizeHeader(key) }));
-    const findCol = (aliases: string[]) => {
-      const labels = aliases.map(normalizeHeader);
-      for (const label of labels) {
-        const exact = columns.find(column => column.label === label);
-        if (exact) return exact.key;
-      }
-      for (const label of labels) {
-        const match = columns.find(column => {
-          if (["adres", "adresi"].includes(label) && /mail|posta/.test(column.label)) return false;
-          return ` ${column.label} `.includes(` ${label} `);
-        });
-        if (match) return match.key;
-      }
-    };
-
-    const companyCol = findCol(["İşletme adı", "firma adı", "şirket adı", "acente adı", "ticaret unvanı", "firma", "şirket", "company name", "company", "unvan", "ünvan", "işletme", "acente", "ad"]);
-    const docCol = findCol(["belge no", "belge numarası", "document no", "belge", "document", "türsab", "sicil"]);
-    const phoneCol = findCol(["telefon", "telefonu", "tel", "phone"]);
-    const emailCol = findCol(["e-posta", "e-mail", "eposta", "email", "mail"]);
-    const addressCol = findCol(["adres", "açık adres", "adresi", "address"]);
-    const provinceCol = findCol(["il", "ili", "şehir", "province", "city"]);
-    const districtCol = findCol(["ilçe", "ilçesi", "district"]);
-    const websiteCol = findCol(["web sitesi", "website", "web", "site"]);
-    const authorizedCol = findCol(["yetkili kişi adı", "yetkili kişi", "yetkili", "authorized", "kişi", "sorumlu"]);
-    const btkCol = findCol(["btk bölgesi", "btk", "bölge", "bölgesi", "zone"]);
-
-    if (!companyCol) {
-      return new Response(
-        JSON.stringify({
-          error: "Excel'de firma adı sütunu bulunamadı. Sütun başlığında 'firma', 'şirket', 'acente' veya 'unvan' olmalı.",
-          columns: keys,
-        }),
-        { status: 400, headers: { "Content-Type": "application/json" } }
-      );
-    }
-
-    if (!emailCol) {
-      return new Response(
-        JSON.stringify({
-          error: "Excel'de e-posta sütunu bulunamadı. Sütun başlığında 'mail', 'email' veya 'e-posta' olmalı.",
-          columns: keys,
-        }),
-        { status: 400, headers: { "Content-Type": "application/json" } }
-      );
-    }
-
-    // ─── STREAMING RESPONSE ───
+    // Validate the complete sheet before writing any database row.
+    const rows = parseBusinessWorkbook(Buffer.from(await file.arrayBuffer()), category.formType);
+    const columns = businessHeaders(category.formType);
     const encoder = new TextEncoder();
     const stream = new ReadableStream({
       async start(controller) {
         const total = rows.length;
         let created = 0;
         let skipped = 0;
-        let errors: string[] = [];
-        const BATCH_SIZE = 50;
+        let examplesSkipped = 0;
+        const errors: string[] = [];
+        const send = (data: object) => controller.enqueue(encoder.encode(JSON.stringify(data) + "\n"));
+        send({ type: "start", total, columns });
 
-        // Send initial info
-        controller.enqueue(
-          encoder.encode(
-            JSON.stringify({ type: "start", total, columns: keys }) + "\n"
-          )
-        );
-
-        // Get existing documentNos for fast duplicate check
-        const existingDocs = new Set<string>();
-        const allExisting = await prisma.agency.findMany({
-          select: { documentNo: true },
-        });
-        allExisting.forEach((a) => existingDocs.add(a.documentNo));
-
-        for (let i = 0; i < total; i += BATCH_SIZE) {
-          const batch = rows.slice(i, i + BATCH_SIZE);
-          const agenciesToCreate: any[] = [];
-          const contactsToCreate: any[] = [];
-
-          for (const row of batch) {
-            
-            const companyName = String(row[companyCol] || "").trim();
-            if (!companyName) {
-              skipped++;
-              continue;
-            }
-
-            const email = emailCol ? String(row[emailCol] || "").trim() : "";
-            if (!email) {
-              skipped++;
-              continue;
-            }
-
-            let documentNo = docCol ? String(row[docCol] || "").trim() : "";
-
-            if (!documentNo) {
-              documentNo = `AUTO-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-            }
-
-            if (existingDocs.has(documentNo)) {
-              skipped++;
-              continue;
-            }
-
-            // Mark as seen
-            existingDocs.add(documentNo);
-
-            const agencyId = crypto.randomUUID();
-            agenciesToCreate.push({
-              id: agencyId,
-              companyName,
-              documentNo,
-              categoryId,
-              website: websiteCol ? String(row[websiteCol] || "").trim() || null : null,
-              authorizedPerson: authorizedCol ? String(row[authorizedCol] || "").trim() || null : null,
-              btkZone: btkCol ? String(row[btkCol] || "").trim() || null : null,
-              status: "PASSIVE",
-            });
-
-            // Build contact data
-            const phone = phoneCol ? String(row[phoneCol] || "").trim() : "";
-            // email is already defined
-            const address = addressCol ? String(row[addressCol] || "").trim() : "";
-            const province = provinceCol ? String(row[provinceCol] || "").trim() : "";
-            const district = districtCol ? String(row[districtCol] || "").trim() : "";
-
-            if (phone || email || address || province || district) {
-              contactsToCreate.push({
-                agencyId,
-                phone: phone || null,
-                email: email || null,
-                address: address || null,
-                province: province || null,
-                district: district || null,
-              });
-            }
-          }
-
-          // Batch insert agencies
-          if (agenciesToCreate.length > 0) {
-            try {
-              await prisma.agency.createMany({
-                data: agenciesToCreate,
-                skipDuplicates: true,
-              });
-
-              // Batch insert contacts
-              if (contactsToCreate.length > 0) {
-                await prisma.contact.createMany({
-                  data: contactsToCreate,
-                  skipDuplicates: true,
-                });
+        const batchSize = 50;
+        try {
+          for (let index = 0; index < total; index += batchSize) {
+            const batch = rows.slice(index, index + batchSize);
+            const candidates: { agency: Prisma.AgencyCreateManyInput; contacts: Prisma.ContactCreateManyInput[]; rowNumber: number }[] = [];
+            for (const row of batch) {
+              if (row.example) {
+                skipped++;
+                examplesSkipped++;
+                continue;
               }
-
-              created += agenciesToCreate.length;
-            } catch (err: any) {
-              errors.push(`Batch ${Math.floor(i / BATCH_SIZE) + 1}: ${err.message}`);
+              const values = row.values;
+              const missing = missingRequiredFields(category.formType, values);
+              if (missing.length) {
+                skipped++;
+                errors.push(`Satır ${row.rowNumber}: zorunlu alanlar eksik (${missing.join(", ")}).`);
+                continue;
+              }
+              const agencyId = randomUUID();
+              candidates.push({
+                agency: {
+                  id: agencyId,
+                  companyName: values.companyName!.trim(),
+                  documentNo: values.documentNo?.trim() || `AUTO-${randomUUID()}`,
+                  categoryId: category.id,
+                  authorizedPerson: values.authorizedPerson?.trim() || null,
+                  website: values.website?.trim() || null,
+                  btkZone: values.btkZone?.trim() || null,
+                  status: "PASSIVE",
+                },
+                contacts: importContacts(agencyId, values),
+                rowNumber: row.rowNumber,
+              });
             }
+
+            if (candidates.length) {
+              try {
+                const inserted = await prisma.$transaction(async tx => {
+                  const agencies = await tx.agency.createManyAndReturn({
+                    data: candidates.map(row => row.agency),
+                    skipDuplicates: true,
+                    select: { id: true },
+                  });
+                  const ids = new Set(agencies.map(agency => agency.id));
+                  const contacts = candidates.filter(row => ids.has(row.agency.id!)).flatMap(row => row.contacts);
+                  if (contacts.length) await tx.contact.createMany({ data: contacts });
+                  return ids;
+                });
+                created += inserted.size;
+                for (const row of candidates) {
+                  if (!inserted.has(row.agency.id!)) {
+                    skipped++;
+                    errors.push(`Satır ${row.rowNumber}: belge numarası zaten kayıtlı.`);
+                  }
+                }
+              } catch {
+                skipped += candidates.length;
+                errors.push(`Satır ${batch[0].rowNumber}–${batch[batch.length - 1].rowNumber}: kayıt grubu kaydedilemedi.`);
+              }
+            }
+
+            const processed = Math.min(index + batchSize, total);
+            send({ type: "progress", processed, total, percent: Math.round(processed / total * 100), created, skipped });
           }
-
-          // Send progress update
-          const processed = Math.min(i + BATCH_SIZE, total);
-          const percent = Math.round((processed / total) * 100);
-          controller.enqueue(
-            encoder.encode(
-              JSON.stringify({
-                type: "progress",
-                processed,
-                total,
-                percent,
-                created,
-                skipped,
-              }) + "\n"
-            )
-          );
+          send({ type: "done", success: true, created, skipped, examplesSkipped, total, errors: errors.slice(0, 20) });
+        } catch {
+          send({ type: "error", error: "İçe aktarım tamamlanamadı. Eklenen kayıtları kontrol edin." });
+        } finally {
+          controller.close();
         }
-
-        // Send final result
-        controller.enqueue(
-          encoder.encode(
-            JSON.stringify({
-              type: "done",
-              success: true,
-              created,
-              skipped,
-              total,
-              errors: errors.slice(0, 10),
-            }) + "\n"
-          )
-        );
-
-        controller.close();
       },
     });
-
-    return new Response(stream, {
-      headers: {
-        "Content-Type": "text/plain; charset=utf-8",
-        "Transfer-Encoding": "chunked",
-        "Cache-Control": "no-cache",
-      },
-    });
-  } catch (error: any) {
-    console.error("Excel import error:", error);
-    return new Response(
-      JSON.stringify({ error: "Import işlemi başarısız oldu" }),
-      { status: 500, headers: { "Content-Type": "application/json" } }
-    );
+    return new Response(stream, { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-cache" } });
+  } catch (error) {
+    if (error instanceof BusinessSpreadsheetError) return Response.json({ error: error.message }, { status: 400 });
+    console.error("[Agencies] Excel import failed");
+    return Response.json({ error: "İçe aktarım başarısız." }, { status: 500 });
   }
 }

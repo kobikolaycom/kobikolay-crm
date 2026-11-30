@@ -17,6 +17,7 @@ async function main() {
         data: {
           name: "Acenteler",
           slug: "acenteler",
+          formType: "TRAVEL_AGENCY",
           description: "TURSAB'a kayıtlı seyahat acenteleri",
           icon: "Building2",
           color: "#4f46e5",

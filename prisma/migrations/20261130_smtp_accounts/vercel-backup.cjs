@@ -18,7 +18,7 @@ async function archiveDigest(path) {
   for await (const chunk of fs.createReadStream(path)) hash.update(chunk);
   return hash.digest("hex");
 }
-async function privateBackup(client, createBackup, verifyBackup) {
+async function privateBackup(client, createBackup, verifyBackup, folder = "migrations/smtp-accounts") {
   const token = process.env.CRM_BACKUP_READ_WRITE_TOKEN;
   const storeId = process.env.CRM_BACKUP_STORE_ID;
   if (process.env.VERCEL_ENV !== "production" || !token || !storeId) {
@@ -37,7 +37,7 @@ async function privateBackup(client, createBackup, verifyBackup) {
   const directory = await fs.promises.mkdtemp(join(tmpdir(), "crm-pg-archive-"));
   const local = join(directory, "backup.enc");
   const roundTrip = join(directory, "readback.enc");
-  const pathname = "migrations/smtp-accounts/" + new Date().toISOString().replace(/:/g, "-") + "-" + randomUUID() + ".dump.enc";
+  const pathname = folder + "/" + new Date().toISOString().replace(/:/g, "-") + "-" + randomUUID() + ".dump.enc";
   try {
     console.log("Preparing encrypted full PostgreSQL backup.");
     await createBackup(local);
@@ -54,6 +54,7 @@ async function privateBackup(client, createBackup, verifyBackup) {
     if (original !== restored) throw new Error("Private backup verification failed");
     await verifyBackup(roundTrip, ["--file=/dev/null"]);
     console.log("Private full database backup verified: " + pathname);
+    return pathname;
   } finally {
     await fs.promises.rm(directory, { recursive: true, force: true });
   }

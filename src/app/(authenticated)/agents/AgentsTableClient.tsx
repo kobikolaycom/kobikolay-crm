@@ -45,10 +45,11 @@ import { toast } from "sonner";
 import { deleteAgencyAction, createAgencyAction, resetBatchImportedAgenciesAction, updateAgencyAction } from "./actions";
 import { useRouter, useSearchParams, usePathname } from "next/navigation";
 import { useDebouncedCallback } from "use-debounce";
+import { businessForms, fieldHeader, formValues, missingRequiredFields, type BusinessFormType, type BusinessFormValues } from "@/lib/business-forms";
 
 interface AgentsTableClientProps {
   agencies: any[];
-  categories: any[];
+  categories: { id: string; name: string; formType: BusinessFormType }[];
   users: any[];
   btkZones: string[];
   provinces: string[];
@@ -73,12 +74,23 @@ interface AgentsTableClientProps {
   initialCategoryId: string;
 }
 
-function isTravelAgencyCategory(category: { name: string; slug?: string }) {
-  return [category.name, category.slug].some(value => {
-    const key = value?.toLocaleLowerCase("tr-TR").replace(/ı/g, "i")
-      .replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-    return !!key && /^(?:seyahat-)?(?:acente|acenta|acenteler|acentalar|acentesi|acentasi|acenteleri|acentalari)(?:-tr)?$/.test(key);
-  });
+function BusinessFormFields({ formType, prefix, values, onChange }: {
+  formType: BusinessFormType;
+  prefix: string;
+  values: BusinessFormValues;
+  onChange: (values: BusinessFormValues) => void;
+}) {
+  return <div className="grid grid-cols-1 gap-4 py-2 sm:grid-cols-2">
+    {businessForms[formType].fields.map(field => (
+      <div key={field.key} className={field.fullWidth ? "space-y-2 sm:col-span-2" : "space-y-2"}>
+        <Label htmlFor={prefix + "-" + field.key}>{fieldHeader(field)}</Label>
+        <Input id={prefix + "-" + field.key} type={field.inputType || "text"}
+          value={values[field.key] || ""} required={field.required} placeholder={field.placeholder}
+          onChange={event => onChange({ ...values, [field.key]: event.target.value })}
+          className="rounded-xl" />
+      </div>
+    ))}
+  </div>;
 }
 
 function statusBadge(status: string) {
@@ -166,14 +178,17 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
 
   // Excel Import State
   const [showImportDialog, setShowImportDialog] = useState(false);
+  const [importCategoryId, setImportCategoryId] = useState("");
+  const importCategory = categories.find(category => category.id === importCategoryId);
   const [importFile, setImportFile] = useState<File | null>(null);
+  const [importError, setImportError] = useState("");
   const [importing, setImporting] = useState(false);
   const [importPercent, setImportPercent] = useState(0);
   const [importProcessed, setImportProcessed] = useState(0);
   const [importTotal, setImportTotal] = useState(0);
   const [importCreatedLive, setImportCreatedLive] = useState(0);
   const [importSkippedLive, setImportSkippedLive] = useState(0);
-  const [importResult, setImportResult] = useState<{ created: number; skipped: number; total: number; errors: string[] } | null>(null);
+  const [importResult, setImportResult] = useState<{ created: number; skipped: number; examplesSkipped: number; total: number; errors: string[] } | null>(null);
 
   // Reset Batch Upload State
   const [showResetConfirmDialog, setShowResetConfirmDialog] = useState(false);
@@ -188,53 +203,34 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
   // Create Agency State
   const [showCreateDialog, setShowCreateDialog] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
-  const [newCompanyName, setNewCompanyName] = useState("");
-  const [newDocumentNo, setNewDocumentNo] = useState("");
-  const [newPhone, setNewPhone] = useState("");
-  const [newEmail, setNewEmail] = useState("");
-  const [newAddress, setNewAddress] = useState("");
-  const [newProvince, setNewProvince] = useState("");
-  const [newDistrict, setNewDistrict] = useState("");
-  const [newAuthorized, setNewAuthorized] = useState("");
-  const [newWebsite, setNewWebsite] = useState("");
-  const [newBtkZone, setNewBtkZone] = useState("");
+  const [newValues, setNewValues] = useState<BusinessFormValues>({});
   const newCategory = categories.find(category => category.id === initialCategoryId);
-  const isNewAgencyAcente = !!newCategory && isTravelAgencyCategory(newCategory);
-  const showBusinessForm = !!newCategory && !isNewAgencyAcente;
-  const canCreate = !!(newCompanyName.trim() && newPhone.trim() && newEmail.trim()
-    && (showBusinessForm || newDocumentNo.trim()));
+  const canCreate = !!newCategory && !missingRequiredFields(newCategory.formType, newValues).length;
 
   // Edit Agency State
   const [showEditDialog, setShowEditDialog] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [editingAgency, setEditingAgency] = useState<any>(null);
-  const [editCompanyName, setEditCompanyName] = useState("");
-  const [editDocumentNo, setEditDocumentNo] = useState("");
-  const [editPhone, setEditPhone] = useState("");
-  const [editEmail, setEditEmail] = useState("");
-  const [editAddress, setEditAddress] = useState("");
-  const [editProvince, setEditProvince] = useState("");
-  const [editDistrict, setEditDistrict] = useState("");
-  const [editAuthorized, setEditAuthorized] = useState("");
-  const [editWebsite, setEditWebsite] = useState("");
-  const [editBtkZone, setEditBtkZone] = useState("");
+  const [editValues, setEditValues] = useState<BusinessFormValues>({});
   const [editCategoryId, setEditCategoryId] = useState<string>("");
-  const isEditAgencyAcente = categories.find((c: any) => c.id === editCategoryId)?.name.toLowerCase().includes("acente") || false;
+  const editCategory = categories.find(category => category.id === editCategoryId);
+  const canEdit = !!editCategory && !missingRequiredFields(editCategory.formType, editValues).length;
 
   const openEditDialog = (agency: any) => {
     setEditingAgency(agency);
-    setEditCompanyName(agency.companyName || "");
-    setEditDocumentNo(agency.documentNo || "");
-    setEditAuthorized(agency.authorizedPerson || "");
-    setEditWebsite(agency.website || "");
-    setEditBtkZone(agency.btkZone || "");
-    
     const contact = agency.contacts?.[0];
-    setEditPhone(contact?.phone || "");
-    setEditEmail(contact?.email || "");
-    setEditAddress(contact?.address || "");
-    setEditProvince(contact?.province || "");
-    setEditDistrict(contact?.district || "");
+    setEditValues({
+      companyName: agency.companyName || "",
+      documentNo: agency.documentNo || "",
+      authorizedPerson: agency.authorizedPerson || "",
+      website: agency.website || "",
+      btkZone: agency.btkZone || "",
+      phone: contact?.phone || "",
+      email: contact?.email || "",
+      address: contact?.address || "",
+      province: contact?.province || "",
+      district: contact?.district || "",
+    });
     
     const catId = agency.categoryId || "none";
     setEditCategoryId(catId);
@@ -243,27 +239,18 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
   };
 
   const handleUpdateAgency = async () => {
-    if (!editingAgency) return;
-    if (!editCompanyName.trim() || !editDocumentNo.trim() || !editPhone.trim() || !editEmail.trim()) {
-      toast.error("Firma adı, TÜRSAB numarası, telefon ve e-posta zorunludur");
+    if (!editingAgency || !editCategory) return;
+    if (!canEdit) {
+      toast.error("Zorunlu alanlar: " + missingRequiredFields(editCategory.formType, editValues).join(", "));
       return;
     }
     setIsEditing(true);
     try {
       await updateAgencyAction(editingAgency.id, {
-        companyName: editCompanyName.trim(),
-        documentNo: editDocumentNo.trim(),
-        phone: editPhone.trim() || undefined,
-        email: editEmail.trim() || undefined,
-        address: editAddress.trim() || undefined,
-        province: editProvince.trim() || undefined,
-        district: editDistrict.trim() || undefined,
-        authorizedPerson: editAuthorized.trim() || undefined,
-        website: editWebsite.trim() || undefined,
-        btkZone: editBtkZone.trim() || undefined,
-        categoryId: editCategoryId !== "none" ? editCategoryId : undefined,
+        ...formValues(editCategory.formType, editValues),
+        categoryId: editCategoryId,
       });
-      toast.success(`"${editCompanyName.trim()}" başarıyla güncellendi`);
+      toast.success(`"${editValues.companyName?.trim()}" başarıyla güncellendi`);
       setShowEditDialog(false);
       setEditingAgency(null);
       router.refresh();
@@ -318,6 +305,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
 
   // Excel Import
   const handleImportFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!importCategory) return;
     const file = e.target.files?.[0];
     if (file) {
       const validTypes = ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.ms-excel"];
@@ -327,14 +315,16 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
       }
       setImportFile(file);
       setImportResult(null);
+      setImportError("");
       setImportPercent(0);
     }
   };
 
   const handleImport = async () => {
-    if (!importFile) return;
+    if (!importFile || !importCategory) return;
     setImporting(true);
     setImportResult(null);
+    setImportError("");
     setImportPercent(0);
     setImportProcessed(0);
     setImportTotal(0);
@@ -344,13 +334,13 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
     try {
       const fd = new FormData();
       fd.append("file", importFile);
-      fd.append("categoryId", initialCategoryId);
+      fd.append("categoryId", importCategoryId);
 
       const res = await fetch("/api/agencies/import", { method: "POST", body: fd });
 
       if (!res.ok) {
         const errData = await res.json();
-        toast.error(errData.error || "Import hatası");
+        setImportError(errData.error || "İçe aktarım başarısız.");
         setImporting(false);
         return;
       }
@@ -382,7 +372,9 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
                 setImportSkippedLive(msg.skipped);
               } else if (msg.type === "done") {
                 setImportResult(msg);
-                toast.success(`${msg.created} işletme başarıyla eklendi`);
+                toast.success(`${msg.created} işletme eklendi, ${msg.examplesSkipped} örnek satır atlandı.`);
+              } else if (msg.type === "error") {
+                setImportError(msg.error);
               }
             } catch {
               // Skip malformed JSON lines
@@ -391,14 +383,16 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
         }
       }
     } catch (err) {
-      toast.error("İçe aktarma sırasında hata oluştu");
+      setImportError("İçe aktarma sırasında hata oluştu.");
     } finally {
       setImporting(false);
     }
   };
 
   const resetImport = () => {
+    setImportCategoryId("");
     setImportFile(null);
+    setImportError("");
     setImportResult(null);
     setImportPercent(0);
     setImportProcessed(0);
@@ -442,30 +436,17 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
 
   // Create Agency
   const handleCreateAgency = async () => {
-    if (!canCreate) {
-      toast.error(showBusinessForm
-        ? "İşletme adı, telefon ve e-posta zorunludur"
-        : "Firma adı, TÜRSAB numarası, telefon ve e-posta zorunludur");
+    if (!newCategory || !canCreate) {
+      toast.error(newCategory ? "Zorunlu alanlar: " + missingRequiredFields(newCategory.formType, newValues).join(", ") : "Bir kategori seçin.");
       return;
     }
     setIsCreating(true);
     try {
       await createAgencyAction({
-        companyName: newCompanyName.trim(),
-        documentNo: showBusinessForm ? undefined : newDocumentNo.trim(),
-        phone: newPhone.trim() || undefined,
-        email: newEmail.trim() || undefined,
-        address: newAddress.trim() || undefined,
-        authorizedPerson: newAuthorized.trim() || undefined,
-        ...(!showBusinessForm && {
-          province: newProvince.trim() || undefined,
-          district: newDistrict.trim() || undefined,
-          website: newWebsite.trim() || undefined,
-          btkZone: newBtkZone.trim() || undefined,
-        }),
+        ...formValues(newCategory.formType, newValues),
         categoryId: initialCategoryId,
       });
-      toast.success(`"${newCompanyName.trim()}" başarıyla eklendi`);
+      toast.success(`"${newValues.companyName?.trim()}" başarıyla eklendi`);
       setShowCreateDialog(false);
       resetCreateForm();
       router.refresh();
@@ -477,9 +458,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
   };
 
   const resetCreateForm = () => {
-    setNewCompanyName(""); setNewDocumentNo(""); setNewPhone(""); setNewEmail("");
-    setNewAddress(""); setNewProvince(""); setNewDistrict("");
-    setNewAuthorized(""); setNewWebsite(""); setNewBtkZone("");
+    setNewValues({});
   };
 
   return (
@@ -1223,7 +1202,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
           router.refresh();
         }} />}
       {/* ─── EXCEL IMPORT DIALOG ─── */}
-      <Dialog open={showImportDialog} onOpenChange={setShowImportDialog}>
+      <Dialog open={showImportDialog} onOpenChange={open => { if (!importing) setShowImportDialog(open); }}>
         <DialogContent className="sm:max-w-lg rounded-2xl">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
@@ -1236,6 +1215,23 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
           </DialogHeader>
 
           <div className="space-y-4 py-4">
+            <div className="space-y-2">
+              <Label htmlFor="import-category">İşletme kategorisi *</Label>
+              <select id="import-category" className="w-full rounded-md border p-2 text-sm" required disabled={importing}
+                value={importCategoryId} onChange={event => {
+                  resetImport();
+                  setImportCategoryId(event.target.value);
+                }}>
+                <option value="">Kategori seçin</option>
+                {categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
+              </select>
+              {importCategory && <p className="text-sm text-muted-foreground">{businessForms[importCategory.formType].label}</p>}
+              {importCategory ? (
+                <Button variant="outline" asChild><a href={`/api/agencies/import/template?categoryId=${encodeURIComponent(importCategory.id)}`}>
+                  <FileSpreadsheet size={16} /> Örnek dosyayı indir
+                </a></Button>
+              ) : <Button variant="outline" disabled>Örnek dosyayı indir</Button>}
+            </div>
             {/* File Upload */}
             <div className="space-y-2">
               <Label>Excel Dosyası (.xlsx, .xls)</Label>
@@ -1253,7 +1249,8 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
                       variant="ghost"
                       size="icon"
                       className="h-8 w-8 rounded-lg"
-                      onClick={() => setImportFile(null)}
+                      disabled={importing}
+                      onClick={() => { setImportFile(null); setImportError(""); }}
                     >
                       <X size={14} />
                     </Button>
@@ -1265,12 +1262,13 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
                       Excel dosyasını seçin veya sürükleyin
                     </p>
                     <p className="text-xs text-muted-foreground/70 mt-1">
-                      Sütunlar: firma/şirket adı, belge no, telefon, e-posta, adres, il, ilçe, yetkili
+                      {importCategory ? "İndirilen örnekteki sütun başlıklarını koruyun." : "Önce işletme kategorisini seçin."}
                     </p>
                     <input
                       type="file"
                       accept=".xlsx,.xls"
                       className="hidden"
+                      disabled={!importCategory || importing}
                       onChange={handleImportFileChange}
                     />
                   </label>
@@ -1278,7 +1276,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
               </div>
             </div>
 
-            <p className="text-sm text-muted-foreground">Aktarım kategorisi: {newCategory?.name}</p>
+            {importError && <p role="alert" className="text-sm text-red-700 whitespace-pre-line">{importError}</p>}
 
             {/* Loading Animation with Progress */}
             {importing && (
@@ -1346,6 +1344,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
                     <div className="text-xs text-muted-foreground">Toplam Satır</div>
                   </div>
                 </div>
+                <p className="text-sm font-medium text-emerald-800">{importResult.examplesSkipped} ÖRNEK satırı atlandı.</p>
                 {importResult.errors.length > 0 && (
                   <div className="mt-2 text-xs text-red-600 space-y-0.5">
                     {importResult.errors.map((err, i) => <p key={i}>• {err}</p>)}
@@ -1360,13 +1359,17 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
               {importResult ? "Kapat" : "İptal"}
             </Button>
             {!importResult && (
-              <Button onClick={handleImport} disabled={importing || !importFile} className="gap-2 rounded-xl">
+              <Button onClick={handleImport} disabled={importing || !importFile || !importCategory} className="gap-2 rounded-xl">
                 {importing ? <RefreshCw className="animate-spin" size={16} /> : <Upload size={16} />}
                 {importing ? "İçe aktarılıyor..." : "İçe Aktar"}
               </Button>
             )}
             {importResult && (
-              <Button onClick={() => router.refresh()} className="gap-2 rounded-xl">
+              <Button onClick={() => {
+                setShowImportDialog(false);
+                if (importCategoryId === initialCategoryId) router.refresh();
+                else router.push(`${pathname}?${new URLSearchParams({ categoryId: importCategoryId })}`);
+              }} className="gap-2 rounded-xl">
                 <RefreshCw size={16} /> Sayfayı Yenile
               </Button>
             )}
@@ -1410,134 +1413,13 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
               Yeni İşletme Kaydet
             </DialogTitle>
             <DialogDescription>
-              {showBusinessForm ? newCategory.name : "İşletme bilgilerini girin. TÜRSAB numarası mükerrer olamaz."}
+              {newCategory?.name} · {newCategory && businessForms[newCategory.formType].label}
+              {newCategory?.formType === "TRAVEL_AGENCY" && " — TÜRSAB numarası mükerrer olamaz."}
             </DialogDescription>
           </DialogHeader>
 
-          {showBusinessForm ? (
-            <div className="grid grid-cols-1 gap-4 py-2 sm:grid-cols-2">
-              {[
-                { id: "company", label: "İşletme adı", value: newCompanyName, update: setNewCompanyName, required: true },
-                { id: "address", label: "Adres", value: newAddress, update: setNewAddress },
-                { id: "phone", label: "Telefon", type: "tel", value: newPhone, update: setNewPhone, required: true },
-                { id: "email", label: "E-posta", type: "email", value: newEmail, update: setNewEmail, required: true },
-                { id: "person", label: "Yetkili kişi adı", value: newAuthorized, update: setNewAuthorized },
-              ].map(field => (
-                <div key={field.id} className={field.id === "company" ? "space-y-2 sm:col-span-2" : "space-y-2"}>
-                  <Label htmlFor={`new-business-${field.id}`}>{field.label}{field.required && " *"}</Label>
-                  <Input
-                    id={`new-business-${field.id}`}
-                    type={field.type || "text"}
-                    value={field.value}
-                    required={field.required}
-                    onChange={event => field.update(event.target.value)}
-                    className="rounded-xl"
-                  />
-                </div>
-              ))}
-            </div>
-          ) : (
-          <div className="space-y-4 py-2">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="space-y-2 md:col-span-2">
-                <Label>Firma Adı *</Label>
-                <Input
-                  value={newCompanyName}
-                  onChange={(e) => setNewCompanyName(e.target.value)}
-                  placeholder="Örn: ABC Turizm Ltd. Şti."
-                  className="rounded-xl"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>TÜRSAB / Belge No *</Label>
-                <Input
-                  value={newDocumentNo}
-                  onChange={(e) => setNewDocumentNo(e.target.value)}
-                  placeholder="Örn: 12345"
-                  className="rounded-xl"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>Yetkili Kişi</Label>
-                <Input
-                  value={newAuthorized}
-                  onChange={(e) => setNewAuthorized(e.target.value)}
-                  placeholder="Ad Soyad"
-                  className="rounded-xl"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>Telefon *</Label>
-                <Input
-                  value={newPhone}
-                  onChange={(e) => setNewPhone(e.target.value)}
-                  placeholder="0212 XXX XX XX"
-                  className="rounded-xl"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>E-posta *</Label>
-                <Input
-                  value={newEmail}
-                  onChange={(e) => setNewEmail(e.target.value)}
-                  placeholder="info@firma.com"
-                  className="rounded-xl"
-                />
-              </div>
-              <div className="space-y-2 md:col-span-2">
-                <Label>Adres</Label>
-                <Input
-                  value={newAddress}
-                  onChange={(e) => setNewAddress(e.target.value)}
-                  placeholder="Cadde/Sokak No"
-                  className="rounded-xl"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>İl</Label>
-                <Input
-                  value={newProvince}
-                  onChange={(e) => setNewProvince(e.target.value)}
-                  placeholder="İstanbul"
-                  className="rounded-xl"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>İlçe</Label>
-                <Input
-                  value={newDistrict}
-                  onChange={(e) => setNewDistrict(e.target.value)}
-                  placeholder="Beyoğlu"
-                  className="rounded-xl"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>Web Sitesi</Label>
-                <Input
-                  value={newWebsite}
-                  onChange={(e) => setNewWebsite(e.target.value)}
-                  placeholder="https://www.firma.com"
-                  className="rounded-xl"
-                />
-              </div>
-              {isNewAgencyAcente && (
-<div className="space-y-2">
-                <Label>BTK Bölgesi</Label>
-                <Input
-                  value={newBtkZone}
-                  onChange={(e) => setNewBtkZone(e.target.value)}
-                  placeholder="BTK bölge kodu"
-                  className="rounded-xl"
-                />
-              </div>
-)}
-              <div className="space-y-2 md:col-span-2">
-                <Label>Kategori</Label>
-                <p className="text-sm">{newCategory?.name}</p>
-              </div>
-            </div>
-          </div>
-          )}
+          {newCategory && <BusinessFormFields formType={newCategory.formType} prefix="new-business"
+            values={newValues} onChange={setNewValues} />}
 
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowCreateDialog(false)} disabled={isCreating} className="rounded-xl">
@@ -1563,132 +1445,24 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
               İşletme Bilgilerini Güncelle
             </DialogTitle>
             <DialogDescription>
-              İşletme bilgilerini güncelleyin. TÜRSAB numarası mükerrer olamaz.
+              İşletme kategorisine ait form alanlarını güncelleyin.
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-4 py-2">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="space-y-2 md:col-span-2">
-                <Label>Firma Adı *</Label>
-                <Input
-                  value={editCompanyName}
-                  onChange={(e) => setEditCompanyName(e.target.value)}
-                  placeholder="Örn: ABC Turizm Ltd. Şti."
-                  className="rounded-xl"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>TÜRSAB / Belge No *</Label>
-                <Input
-                  value={editDocumentNo}
-                  onChange={(e) => setEditDocumentNo(e.target.value)}
-                  placeholder="Örn: 12345"
-                  className="rounded-xl"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>Yetkili Kişi</Label>
-                <Input
-                  value={editAuthorized}
-                  onChange={(e) => setEditAuthorized(e.target.value)}
-                  placeholder="Ad Soyad"
-                  className="rounded-xl"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>Telefon *</Label>
-                <Input
-                  value={editPhone}
-                  onChange={(e) => setEditPhone(e.target.value)}
-                  placeholder="0212 XXX XX XX"
-                  className="rounded-xl"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>E-posta *</Label>
-                <Input
-                  value={editEmail}
-                  onChange={(e) => setEditEmail(e.target.value)}
-                  placeholder="info@firma.com"
-                  className="rounded-xl"
-                />
-              </div>
-              <div className="space-y-2 md:col-span-2">
-                <Label>Adres</Label>
-                <Input
-                  value={editAddress}
-                  onChange={(e) => setEditAddress(e.target.value)}
-                  placeholder="Cadde/Sokak No"
-                  className="rounded-xl"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>İl</Label>
-                <Input
-                  value={editProvince}
-                  onChange={(e) => setEditProvince(e.target.value)}
-                  placeholder="İstanbul"
-                  className="rounded-xl"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>İlçe</Label>
-                <Input
-                  value={editDistrict}
-                  onChange={(e) => setEditDistrict(e.target.value)}
-                  placeholder="Beyoğlu"
-                  className="rounded-xl"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>Web Sitesi</Label>
-                <Input
-                  value={editWebsite}
-                  onChange={(e) => setEditWebsite(e.target.value)}
-                  placeholder="https://www.firma.com"
-                  className="rounded-xl"
-                />
-              </div>
-              {isEditAgencyAcente && (
-<div className="space-y-2">
-                <Label>BTK Bölgesi</Label>
-                <Input
-                  value={editBtkZone}
-                  onChange={(e) => setEditBtkZone(e.target.value)}
-                  placeholder="BTK bölge kodu"
-                  className="rounded-xl"
-                />
-              </div>
-)}
-              <div className="space-y-2 md:col-span-2">
-                <Label className="text-sm font-semibold">Kategoriler</Label>
-                <div className="grid grid-cols-2 gap-2 mt-1">
-                  {categories.map((s: any) => {
-                    const isChecked = editCategoryId === s.id;
-                    return (
-                      <label
-                        key={s.id}
-                        className={`flex items-center gap-3 px-4 py-3 rounded-xl border text-sm font-medium cursor-pointer transition-all ${
-                          isChecked
-                            ? "bg-primary/5 border-primary text-primary shadow-sm"
-                            : "border-slate-200 text-slate-600 hover:bg-slate-50"
-                        }`}
-                      >
-                        <Checkbox
-                          checked={isChecked}
-                          onCheckedChange={() => {
-                            setEditCategoryId(s.id);
-                          }}
-                        />
-                        <span className="truncate">{s.name}</span>
-                      </label>
-                    );
-                  })}
-                </div>
-              </div>
+          <div className="space-y-3">
+            <Label className="text-sm font-semibold">İşletme kategorisi</Label>
+            <div className="grid grid-cols-2 gap-2">
+              {categories.map(category => (
+                <label key={category.id} className={`flex items-center gap-3 px-4 py-3 rounded-xl border text-sm font-medium cursor-pointer transition-all ${editCategoryId === category.id
+                  ? "bg-primary/5 border-primary text-primary shadow-sm" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>
+                  <Checkbox checked={editCategoryId === category.id} onCheckedChange={() => setEditCategoryId(category.id)} />
+                  <span className="truncate">{category.name}</span>
+                </label>
+              ))}
             </div>
           </div>
+          {editCategory && <BusinessFormFields formType={editCategory.formType} prefix="edit-business"
+            values={editValues} onChange={setEditValues} />}
 
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowEditDialog(false)} disabled={isEditing} className="rounded-xl">
@@ -1696,7 +1470,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
             </Button>
             <Button
               onClick={handleUpdateAgency}
-              disabled={isEditing || !editCompanyName.trim() || !editDocumentNo.trim() || !editPhone.trim() || !editEmail.trim()}
+              disabled={isEditing || !canEdit}
               className="gap-2 rounded-xl"
             >
               {isEditing ? <RefreshCw className="animate-spin" size={16} /> : <Plus size={16} />}

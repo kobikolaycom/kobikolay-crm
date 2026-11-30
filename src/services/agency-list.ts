@@ -190,7 +190,10 @@ export async function listCategoryAgencies(params: ListParams) {
 
 export async function exportCategoryAgencies(filters: AgencyListFilters, db: Prisma.TransactionClient = prisma) {
   type ExportContact = {phone: string | null; email: string | null; address: string | null; province: string | null; district: string | null};
-  type ExportRow = {id: string; companyName: string; authorizedPerson: string | null; category: {name: string; slug: string}; contacts: ExportContact[]};
+  type ExportRow = {
+    id: string; companyName: string; documentNo: string; authorizedPerson: string | null;
+    website: string | null; btkZone: string | null; category: {name: string; slug: string}; contacts: ExportContact[];
+  };
   return db.$queryRaw<ExportRow[]>(sql`
     ${filtered(filters)}, addresses AS (
       SELECT c.agency_id, jsonb_agg(jsonb_build_object('phone', c.phone, 'email', c.email,
@@ -198,9 +201,11 @@ export async function exportCategoryAgencies(filters: AgencyListFilters, db: Pri
         ORDER BY c.created_at, c.id) AS contacts
       FROM contacts c JOIN matched b ON b.id = c.agency_id GROUP BY c.agency_id
     )
-    SELECT b.id, b.company_name AS "companyName", b.authorized_person AS "authorizedPerson",
+    SELECT b.id, b.company_name AS "companyName", b.document_no AS "documentNo",
+      b.authorized_person AS "authorizedPerson", a.website, a.btk_zone AS "btkZone",
       jsonb_build_object('name', cat.name, 'slug', cat.slug) AS category, COALESCE(c.contacts, '[]'::jsonb) AS contacts
     FROM matched b
+    JOIN agencies a ON a.id = b.id
     JOIN business_categories cat ON cat.id = ${filters.categoryId}
     LEFT JOIN addresses c ON c.agency_id = b.id
     ORDER BY ${order(filters)}`);

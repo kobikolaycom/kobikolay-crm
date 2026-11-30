@@ -1,0 +1,81 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { createRequire } = require("node:module");
+const ts = require("typescript");
+const XLSX = require("xlsx");
+
+function loadTypeScript(filename, dependencies = {}) {
+  const absolute = path.resolve(__dirname, "../src/lib", filename);
+  const source = fs.readFileSync(absolute, "utf8");
+  const code = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const module = { exports: {} };
+  const localRequire = createRequire(absolute);
+  new Function("module", "exports", "require", code)(module, module.exports,
+    name => dependencies[name] || localRequire(name));
+  return module.exports;
+}
+const forms = loadTypeScript("business-forms.ts");
+const excel = loadTypeScript("business-excel.ts", { "./business-forms": forms });
+
+const expected = {
+  TRAVEL_AGENCY: ["Firma Adı *", "TÜRSAB / Belge No *", "Yetkili Kişi", "Telefon *", "E-posta *", "Adres", "İl", "İlçe", "Web Sitesi", "BTK Bölgesi"],
+  SHORT: ["İşletme adı *", "Adres", "Telefon *", "E-posta *", "Yetkili kişi adı"],
+};
+
+function fromRows(rows) {
+  const book = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(rows), "Veri");
+  return XLSX.write(book, { type: "buffer", bookType: "xlsx" });
+}
+
+test("only explicit category form types are valid and short form strips full-form fields", () => {
+  assert.equal(forms.isBusinessFormType(""), false);
+  assert.equal(forms.isBusinessFormType("Seyahat"), false);
+  assert.equal(forms.isBusinessFormType("SHORT"), true);
+  assert.equal(forms.isBusinessFormType("TRAVEL_AGENCY"), true);
+  assert.deepEqual(forms.formValues("SHORT", {
+    companyName: "Şeker ", documentNo: "1234", phone: "0212", email: "x@example.test",
+  }), { companyName: "Şeker", address: "", phone: "0212", email: "x@example.test", authorizedPerson: "" });
+  assert.deepEqual(forms.missingRequiredFields("TRAVEL_AGENCY", { companyName: "Şeker", phone: "0", email: "x@example.test" }), ["TÜRSAB / Belge No"]);
+});
+
+for (const type of forms.businessFormTypes) {
+  test(type + " sample, field description, import and export share the exact headers", () => {
+    const book = XLSX.read(excel.exampleBusinessWorkbook(type), { type: "buffer" });
+    assert.deepEqual(book.SheetNames, ["Veri", "Açıklama"]);
+    const data = XLSX.utils.sheet_to_json(book.Sheets.Veri, { header: 1, raw: false });
+    const descriptions = XLSX.utils.sheet_to_json(book.Sheets["Açıklama"], { header: 1 });
+    assert.deepEqual(data[0], expected[type]);
+    assert.deepEqual(data[0], excel.businessHeaders(type));
+    assert.equal(data.length, 2);
+    assert.ok(data[1][0].startsWith("ÖRNEK"));
+    assert.equal(descriptions.length, forms.businessForms[type].fields.length + 1);
+    for (const [index, field] of forms.businessForms[type].fields.entries()) {
+      assert.deepEqual(descriptions[index + 1], [field.label, field.required ? "Zorunlu" : "Opsiyonel", field.format, field.example]);
+    }
+    const filled = [...data[1]];
+    filled[0] = "Işıl Çığ Özgür";
+    const rows = excel.parseBusinessWorkbook(fromRows([...data, filled]), type);
+    assert.equal(rows[0].example, true);
+    assert.equal(rows[1].example, false);
+    assert.equal(rows[1].values.companyName, filled[0]);
+    if (type === "TRAVEL_AGENCY") assert.equal(rows[1].values.documentNo, "0012345");
+
+    const saved = excel.exportBusinessWorkbook(type, [rows[1].values]);
+    assert.deepEqual(excel.parseBusinessWorkbook(saved, type)[0].values, rows[1].values);
+  });
+}
+
+test("missing, extra, changed, duplicate and out-of-order columns are rejected before import", () => {
+  const headers = expected.SHORT;
+  assert.throws(() => excel.parseBusinessWorkbook(fromRows([headers.slice(0, -1)]), "SHORT"), /Eksik sütunlar: Yetkili kişi adı/);
+  assert.throws(() => excel.parseBusinessWorkbook(fromRows([[...headers, "Belge No"]]), "SHORT"), /Fazla veya geçersiz sütunlar: Belge No/);
+  assert.throws(() => excel.parseBusinessWorkbook(fromRows([[...headers.slice(0, 3), "Mail", ...headers.slice(4)]]), "SHORT"), /E-posta \*/);
+  assert.throws(() => excel.parseBusinessWorkbook(fromRows([[...headers, headers[0]]]), "SHORT"), /Tekrarlanan sütunlar/);
+  assert.throws(() => excel.parseBusinessWorkbook(fromRows([[headers[1], headers[0], ...headers.slice(2)]]), "SHORT"), /Sütun sırası/);
+  assert.throws(() => excel.parseBusinessWorkbook(fromRows([headers, ["Şeker", "Adres", "0", "x@example.test", "", "Beklenmeyen değer"]]), "SHORT"), /Sütun 6 \(boş başlık\)/);
+});

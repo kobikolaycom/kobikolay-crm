@@ -227,7 +227,7 @@ export function AgencyDetailClient({ agency, categories = [], notes, conversatio
   }, [agency.id]);
 
   const contact = agency.contacts?.[0];
-  const isAcente = agency.category?.name?.toLowerCase().includes("acente") || false;
+  const isAcente = agency.category?.formType === "TRAVEL_AGENCY";
   const selectedConvo = conversations.find((c) => c.id === selectedConvoId) || null;
 
   // ─── Filter conversations for hub ───

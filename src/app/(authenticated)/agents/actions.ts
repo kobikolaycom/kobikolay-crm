@@ -5,6 +5,22 @@ import { auth } from "@/auth";
 import { randomUUID } from "node:crypto";
 import prisma from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
+import type { Prisma } from "@prisma/client";
+import { formValues, missingRequiredFields, type BusinessFormValues } from "@/lib/business-forms";
+
+type AgencyFormInput = BusinessFormValues & { categoryId: string };
+
+async function checkedAgencyForm(db: Prisma.TransactionClient, data: AgencyFormInput) {
+  if (typeof data.categoryId !== "string" || !data.categoryId.trim()) throw new Error("Bir işletme kategorisi seçin.");
+  const category = await db.businessCategory.findUnique({
+    where: { id: data.categoryId }, select: { id: true, formType: true },
+  });
+  if (!category) throw new Error("İşletme kategorisi bulunamadı.");
+  const values = formValues(category.formType, data);
+  const missing = missingRequiredFields(category.formType, values);
+  if (missing.length) throw new Error("Zorunlu alanlar: " + missing.join(", "));
+  return { category, values };
+}
 
 export async function deleteAgencyAction(id: string) {
   const session = await auth();
@@ -102,57 +118,41 @@ export async function deleteAgencyAction(id: string) {
   return { success: true };
 }
 
-export async function createAgencyAction(data: {
-  companyName: string;
-  documentNo?: string;
-  phone?: string;
-  email?: string;
-  address?: string;
-  province?: string;
-  district?: string;
-  authorizedPerson?: string;
-  website?: string;
-  btkZone?: string;
-  categoryId?: string;
-}) {
+export async function createAgencyAction(data: AgencyFormInput) {
   const session = await auth();
   if (!session?.user) throw new Error("Yetkisiz erişim");
 
-  if (!data.companyName.trim() || !data.phone?.trim() || !data.email?.trim()) {
-    throw new Error("İşletme adı, telefon ve e-posta zorunludur.");
-  }
-
-  if (!data.categoryId?.trim() || data.categoryId === "all") throw new Error("Bir işletme kategorisi seçin.");
+  const { category, values } = await checkedAgencyForm(prisma, data);
 
   // Duplicate TURSAB number check
-  if (data.documentNo) {
+  if (values.documentNo) {
     const existing = await prisma.agency.findFirst({
-      where: { documentNo: data.documentNo },
+      where: { documentNo: values.documentNo },
       select: { id: true, companyName: true },
     });
     if (existing) {
       throw new Error(
-        `Bu TÜRSAB numarası zaten kayıtlı: "${existing.companyName}" (${data.documentNo})`
+        `Bu TÜRSAB numarası zaten kayıtlı: "${existing.companyName}" (${values.documentNo})`
       );
     }
   }
 
   const agency = await prisma.agency.create({
     data: {
-      companyName: data.companyName.trim(),
-      documentNo: data.documentNo || `MANUAL-${randomUUID()}`,
-      authorizedPerson: data.authorizedPerson || null,
-      website: data.website || null,
-      btkZone: data.btkZone || null,
+      companyName: values.companyName!,
+      documentNo: values.documentNo || `MANUAL-${randomUUID()}`,
+      authorizedPerson: values.authorizedPerson || null,
+      website: values.website || null,
+      btkZone: values.btkZone || null,
       status: "ACTIVE",
-      categoryId: data.categoryId,
+      categoryId: category.id,
       contacts: {
         create: {
-          phone: data.phone.trim(),
-          email: data.email.trim(),
-          address: data.address || null,
-          province: data.province || null,
-          district: data.district || null,
+          phone: values.phone!,
+          email: values.email!,
+          address: values.address || null,
+          province: values.province || null,
+          district: values.district || null,
         },
       },
     },
@@ -180,83 +180,54 @@ export async function resetBatchImportedAgenciesAction(categoryId: string) {
   return { success: true, count };
 }
 
-export async function updateAgencyAction(
-  id: string,
-  data: {
-    companyName: string;
-    documentNo: string;
-    phone?: string;
-    email?: string;
-    address?: string;
-    province?: string;
-    district?: string;
-    authorizedPerson?: string;
-    website?: string;
-    btkZone?: string;
-    categoryId?: string;
-  }
-) {
+export async function updateAgencyAction(id: string, data: AgencyFormInput) {
   const session = await auth();
   if (!session?.user) throw new Error("Yetkisiz erişim");
 
-  // Duplicate TURSAB number check (excluding the current agency)
-  if (data.documentNo) {
-    const existing = await prisma.agency.findFirst({
-      where: { 
-        documentNo: data.documentNo,
-        id: { not: id }
-      },
-      select: { id: true, companyName: true },
-    });
-    if (existing) {
-      throw new Error(
-        `Bu TÜRSAB numarası zaten kayıtlı: "${existing.companyName}" (${data.documentNo})`
-      );
+  await prisma.$transaction(async tx => {
+    const { category, values } = await checkedAgencyForm(tx, data);
+    const travel = category.formType === "TRAVEL_AGENCY";
+
+    if (travel) {
+      const duplicate = await tx.agency.findFirst({
+        where: { documentNo: values.documentNo, id: { not: id } },
+        select: { companyName: true },
+      });
+      if (duplicate) throw new Error(`Bu TÜRSAB numarası zaten kayıtlı: "${duplicate.companyName}" (${values.documentNo})`);
     }
-  }
 
-  // Update agency
-  await prisma.agency.update({
-    where: { id },
-    data: {
-      companyName: data.companyName,
-      documentNo: data.documentNo,
-      authorizedPerson: data.authorizedPerson || null,
-      website: data.website || null,
-      btkZone: data.btkZone || null,
-      categoryId: data.categoryId,
-    },
-  });
-
-  // Update or create contact details
-  const existingContact = await prisma.contact.findFirst({
-    where: { agencyId: id },
-    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-  });
-
-  if (existingContact) {
-    await prisma.contact.update({
-      where: { id: existingContact.id },
+    // Editing a short-form record preserves any older full-form data.
+    await tx.agency.update({
+      where: { id },
       data: {
-        phone: data.phone || null,
-        email: data.email || null,
-        address: data.address || null,
-        province: data.province || null,
-        district: data.district || null,
+        categoryId: category.id,
+        companyName: values.companyName!,
+        authorizedPerson: values.authorizedPerson || null,
+        ...(travel ? {
+          documentNo: values.documentNo!,
+          website: values.website || null,
+          btkZone: values.btkZone || null,
+        } : {}),
       },
     });
-  } else if (data.phone || data.email || data.address || data.province || data.district) {
-    await prisma.contact.create({
-      data: {
-        agencyId: id,
-        phone: data.phone || null,
-        email: data.email || null,
-        address: data.address || null,
-        province: data.province || null,
-        district: data.district || null,
-      },
+
+    const contactValues = {
+      phone: values.phone!,
+      email: values.email!,
+      address: values.address || null,
+      ...(travel ? { province: values.province || null, district: values.district || null } : {}),
+    };
+    const existingContact = await tx.contact.findFirst({
+      where: { agencyId: id },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      select: { id: true },
     });
-  }
+    if (existingContact) {
+      await tx.contact.update({ where: { id: existingContact.id }, data: contactValues });
+    } else {
+      await tx.contact.create({ data: { agencyId: id, ...contactValues } });
+    }
+  });
 
   revalidatePath("/agents");
   return { success: true };
