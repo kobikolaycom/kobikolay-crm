@@ -5,7 +5,7 @@
 | Dosya veya dizin | Değişiklik |
 |---|---|
 | `prisma/schema.prisma`, `prisma/migrations/20261130_business_form_types/` | Zorunlu ve değiştirilemeyen form tipi. Eski kategorilerin kayıtlı görünümü bir defaya mahsus geçişte korunur. Üretim geçişi özel depoya doğrulanmış şifreli tam yedek alır. |
-| `prisma/migrations/20261130_smtp_accounts/{apply,vercel-backup}.cjs`, `vercel.json` | Mevcut özel yedek mekanizmasının form tipi geçişinde yeniden kullanılması ve üretim kontrolü. |
+| `prisma/migrations/20261130_smtp_accounts/{apply,vercel-backup}.cjs`, `prisma/deploy.sh`, `vercel.json` | Mevcut özel yedek mekanizmasının form tipi geçişinde yeniden kullanılması. Vercel komut uzunluğu sınırına uygun ortak üretim derleme betiği. |
 | `prisma/seed.ts`, `prisma/migrate-categories.ts` | Önceden tanımlı kurulum kayıtları açık form tipi sağlıyor. |
 | `src/services/BusinessCategoryService.ts`, `src/app/(authenticated)/categories/` | Kategori form tipi seçimi ve saklanması, kayıt sonrası salt okunur gösterim. |
 | `src/lib/business-forms.ts` | Her formun alan sırası, etiketi, zorunluluğu, örnek değeri ve biçim bilgisi için ortak tanım. |
