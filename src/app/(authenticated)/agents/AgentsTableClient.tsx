@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
+import { useSession } from "next-auth/react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -68,6 +69,14 @@ interface AgentsTableClientProps {
   templates?: any[];
 }
 
+function isTravelAgencyCategory(category: { name: string; slug?: string }) {
+  return [category.name, category.slug].some(value => {
+    const key = value?.toLocaleLowerCase("tr-TR").replace(/ı/g, "i")
+      .replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    return !!key && /^(?:seyahat-)?(?:acente|acenta|acenteler|acentalar|acentesi|acentasi|acenteleri|acentalari)(?:-tr)?$/.test(key);
+  });
+}
+
 function statusBadge(status: string) {
   const map: Record<string, { label: string; cls: string }> = {
     ACTIVE:   { label: "Aktif", cls: "bg-emerald-100 text-emerald-700 border-emerald-200" },
@@ -94,6 +103,11 @@ function callStatusBadge(status: string | null | undefined) {
 }
 
 export function AgentsTableClient({ agencies, categories, users, btkZones, provinces, total, currentPage, pageSize, initialCampaignFilter = "all", initialDateFrom = "", initialDateTo = "", initialMailInteraction = "all", initialRepresentativeId = "", initialCallStatusFilter = "all", initialBtkZone = "all", initialProvince = "all", initialDistrict = "all", initialSortBy = "", initialSortOrder = "", initialCategoryId = "all", templates = [] }: AgentsTableClientProps) {
+  const { data: session } = useSession();
+  const user = session?.user;
+  const canExport = user && user.isActive !== false && (
+    user.role === "Super Admin" || user.permissions?.includes("*") || user.permissions?.includes("agents:export")
+  );
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -139,7 +153,11 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
   const [newWebsite, setNewWebsite] = useState("");
   const [newBtkZone, setNewBtkZone] = useState("");
   const [newCategoryId, setNewCategoryId] = useState<string>("");
-  const isNewAgencyAcente = categories.find((c: any) => c.id === newCategoryId)?.name.toLowerCase().includes("acente") || false;
+  const newCategory = categories.find(category => category.id === newCategoryId);
+  const isNewAgencyAcente = !!newCategory && isTravelAgencyCategory(newCategory);
+  const showBusinessForm = !!newCategory && !isNewAgencyAcente;
+  const canCreate = !!(newCompanyName.trim() && newPhone.trim() && newEmail.trim()
+    && (showBusinessForm || newDocumentNo.trim()));
 
   // Edit Agency State
   const [showEditDialog, setShowEditDialog] = useState(false);
@@ -473,23 +491,27 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
 
   // Create Agency
   const handleCreateAgency = async () => {
-    if (!newCompanyName.trim() || !newDocumentNo.trim() || !newPhone.trim() || !newEmail.trim()) {
-      toast.error("Firma adı, TÜRSAB numarası, telefon ve e-posta zorunludur");
+    if (!canCreate) {
+      toast.error(showBusinessForm
+        ? "İşletme adı, telefon ve e-posta zorunludur"
+        : "Firma adı, TÜRSAB numarası, telefon ve e-posta zorunludur");
       return;
     }
     setIsCreating(true);
     try {
       await createAgencyAction({
         companyName: newCompanyName.trim(),
-        documentNo: newDocumentNo.trim(),
+        documentNo: showBusinessForm ? undefined : newDocumentNo.trim(),
         phone: newPhone.trim() || undefined,
         email: newEmail.trim() || undefined,
         address: newAddress.trim() || undefined,
-        province: newProvince.trim() || undefined,
-        district: newDistrict.trim() || undefined,
         authorizedPerson: newAuthorized.trim() || undefined,
-        website: newWebsite.trim() || undefined,
-        btkZone: newBtkZone.trim() || undefined,
+        ...(!showBusinessForm && {
+          province: newProvince.trim() || undefined,
+          district: newDistrict.trim() || undefined,
+          website: newWebsite.trim() || undefined,
+          btkZone: newBtkZone.trim() || undefined,
+        }),
         categoryId: newCategoryId !== "none" ? newCategoryId : undefined,
       });
       toast.success(`"${newCompanyName.trim()}" başarıyla eklendi`);
@@ -506,7 +528,8 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
   const resetCreateForm = () => {
     setNewCompanyName(""); setNewDocumentNo(""); setNewPhone(""); setNewEmail("");
     setNewAddress(""); setNewProvince(""); setNewDistrict("");
-    setNewAuthorized(""); setNewWebsite(""); setNewBtkZone(""); setNewCategoryId("none");
+    setNewAuthorized(""); setNewWebsite(""); setNewBtkZone("");
+    setNewCategoryId(initialCategoryId === "all" ? "none" : initialCategoryId);
   };
 
   return (
@@ -537,6 +560,13 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
           >
             <FileSpreadsheet size={16} /> <span className="hidden sm:inline">Excel ile Aktar</span><span className="sm:hidden">Excel</span>
           </Button>
+          {canExport && (
+            <Button asChild variant="outline" className="gap-1.5 rounded-xl text-xs sm:text-sm">
+              <a href={`/api/agencies/export?categoryId=${encodeURIComponent(initialCategoryId)}`}>
+                <FileSpreadsheet size={16} /> Excel İndir
+              </a>
+            </Button>
+          )}
           <Button
             variant="outline"
             onClick={() => setShowResetConfirmDialog(true)}
@@ -1574,10 +1604,33 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
               Yeni İşletme Kaydet
             </DialogTitle>
             <DialogDescription>
-              İşletme bilgilerini girin. TÜRSAB numarası mükerrer olamaz.
+              {showBusinessForm ? newCategory.name : "İşletme bilgilerini girin. TÜRSAB numarası mükerrer olamaz."}
             </DialogDescription>
           </DialogHeader>
 
+          {showBusinessForm ? (
+            <div className="grid grid-cols-1 gap-4 py-2 sm:grid-cols-2">
+              {[
+                { id: "company", label: "İşletme adı", value: newCompanyName, update: setNewCompanyName, required: true },
+                { id: "address", label: "Adres", value: newAddress, update: setNewAddress },
+                { id: "phone", label: "Telefon", type: "tel", value: newPhone, update: setNewPhone, required: true },
+                { id: "email", label: "E-posta", type: "email", value: newEmail, update: setNewEmail, required: true },
+                { id: "person", label: "Yetkili kişi adı", value: newAuthorized, update: setNewAuthorized },
+              ].map(field => (
+                <div key={field.id} className={field.id === "company" ? "space-y-2 sm:col-span-2" : "space-y-2"}>
+                  <Label htmlFor={`new-business-${field.id}`}>{field.label}{field.required && " *"}</Label>
+                  <Input
+                    id={`new-business-${field.id}`}
+                    type={field.type || "text"}
+                    value={field.value}
+                    required={field.required}
+                    onChange={event => field.update(event.target.value)}
+                    className="rounded-xl"
+                  />
+                </div>
+              ))}
+            </div>
+          ) : (
           <div className="space-y-4 py-2">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-2 md:col-span-2">
@@ -1676,7 +1729,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
                 <Label className="text-sm font-semibold">Kategoriler</Label>
                 <div className="grid grid-cols-2 gap-2 mt-1">
                   {categories.map((s: any) => {
-                    const isChecked = newCategoryId.includes(s.id);
+                    const isChecked = newCategoryId === s.id;
                     return (
                       <label
                         key={s.id}
@@ -1700,6 +1753,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
               </div>
             </div>
           </div>
+          )}
 
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowCreateDialog(false)} disabled={isCreating} className="rounded-xl">
@@ -1707,7 +1761,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, provi
             </Button>
             <Button
               onClick={handleCreateAgency}
-              disabled={isCreating || !newCompanyName.trim() || !newDocumentNo.trim() || !newPhone.trim() || !newEmail.trim()}
+              disabled={isCreating || !canCreate}
               className="gap-2 rounded-xl"
             >
               {isCreating ? <RefreshCw className="animate-spin" size={16} /> : <Plus size={16} />}

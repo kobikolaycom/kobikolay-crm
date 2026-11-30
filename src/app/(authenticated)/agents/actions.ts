@@ -2,6 +2,7 @@
 
 import { PitchService } from "@/services/PitchService";
 import { auth } from "@/auth";
+import { randomUUID } from "node:crypto";
 import prisma from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
 
@@ -171,7 +172,7 @@ export async function deleteAgencyAction(id: string) {
 
 export async function createAgencyAction(data: {
   companyName: string;
-  documentNo: string;
+  documentNo?: string;
   phone?: string;
   email?: string;
   address?: string;
@@ -184,6 +185,10 @@ export async function createAgencyAction(data: {
 }) {
   const session = await auth();
   if (!session?.user) throw new Error("Yetkisiz erişim");
+
+  if (!data.companyName.trim() || !data.phone?.trim() || !data.email?.trim()) {
+    throw new Error("İşletme adı, telefon ve e-posta zorunludur.");
+  }
 
   // Duplicate TURSAB number check
   if (data.documentNo) {
@@ -200,29 +205,24 @@ export async function createAgencyAction(data: {
 
   const agency = await prisma.agency.create({
     data: {
-      companyName: data.companyName,
-      documentNo: data.documentNo || `MANUAL-${Date.now()}`,
+      companyName: data.companyName.trim(),
+      documentNo: data.documentNo || `MANUAL-${randomUUID()}`,
       authorizedPerson: data.authorizedPerson || null,
       website: data.website || null,
       btkZone: data.btkZone || null,
       status: "ACTIVE",
       categoryId: data.categoryId || null,
+      contacts: {
+        create: {
+          phone: data.phone.trim(),
+          email: data.email.trim(),
+          address: data.address || null,
+          province: data.province || null,
+          district: data.district || null,
+        },
+      },
     },
   });
-
-  // Create contact if any contact info provided
-  if (data.phone || data.email || data.address || data.province || data.district) {
-    await prisma.contact.create({
-      data: {
-        agencyId: agency.id,
-        phone: data.phone || null,
-        email: data.email || null,
-        address: data.address || null,
-        province: data.province || null,
-        district: data.district || null,
-      },
-    });
-  }
 
   revalidatePath("/agents");
   return { success: true, id: agency.id };
