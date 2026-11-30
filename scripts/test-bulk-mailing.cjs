@@ -42,6 +42,7 @@ const smtp = new SMTPServer({
     });
   },
 });
+const { bulkHistory } = require("../src/services/MailingService");
 const uuid = randomUUID;
 let now = new Date("2026-11-30T10:00:00+03:00");
 const tick = () =>
@@ -234,7 +235,13 @@ async function main() {
   assert.equal(job.run.ownerId, actor.id);
   assert.ok(job.attemptedAt && job.finishedAt && job.sender && job.email);
   assert.equal(job.run.templateId, template.id);
-  await recordFeedback(actor.id, job.email, "BOUNCED", job.id);
+  await recordFeedback(actor.id, job.email, "BOUNCED");
+  assert.equal((await prisma.bulkJob.findUniqueOrThrow({ where: { id: job.id } })).state, "BOUNCED");
+  assert.equal((await bulkHistory([])).length, 0);
+  const history = await bulkHistory([category.id]);
+  assert.equal(history[0].id, id);
+  assert.equal(history[0].total, await prisma.bulkJob.count({ where: { runId: id } }));
+  assert.ok(history[0].senders.includes("@example.invalid"));
   assert.ok(
     await prisma.bulkSuppression.count({ where: { email: job.email } }),
   );
@@ -245,6 +252,18 @@ async function main() {
     5,
   );
   console.log("T-12 PASS: loopback SMTP, .invalid recipients");
+  // Project two weeks from a cold start without transmitting test recipients.
+  const businesses = Array.from({ length: 140 }, () => {
+    const id = uuid();
+    return { id, categoryId: category.id, companyName: "Test", authorizedPerson: "Ada", documentNo: id };
+  });
+  await prisma.agency.createMany({ data: businesses });
+  await prisma.contact.createMany({ data: businesses.map(r => ({ agencyId: r.id, email: r.id + "@example.invalid" })) });
+  const forecast = await inspectSelection(prisma, { ...input, ids: businesses.map(r => r.id), accountIds: [accounts[1]] },
+    actor.id, new Date("2027-02-01T09:00:00+03:00"));
+  assert.deepEqual(forecast.schedule.map(d => d.count), [20, 20, 20, 20, 20, 40]);
+  assert.equal(received, 5);
+  console.log("Isınma dönemi önizlemesi PASS");
 }
 main()
   .catch((e) => {

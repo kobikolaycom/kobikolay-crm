@@ -55,9 +55,10 @@ export async function GET(req: Request) {
     attemptedAt = { gte: dayStart(now) };
   const params = new URL(req.url).searchParams;
   if (params.get("export") === "1") {
+    const since = { gte: new Date(Date.now() - 30 * 86400000) };
     const rows = await prisma.bulkJob.findMany({
       where: {
-        run: { createdAt: { gte: new Date(Date.now() - 30 * 86400000) } },
+        OR: [{ run: { createdAt: since } }, { attemptedAt: since }, { finishedAt: since }],
       },
       include: { run: true },
       orderBy: { id: "asc" },

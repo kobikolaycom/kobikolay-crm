@@ -145,6 +145,9 @@ export async function inspectSelection(
       },
     }),
   ]);
+  const projectedAccounts = new Map(senders.map(account => [account.id, account]));
+  if (accountIds.some(id => !projectedAccounts.has(id)))
+    throw new BulkError("Seçilen SMTP hesabı değişti. Önizlemeyi yenileyin.");
   const runs = await db.bulkRun.findMany({
     where: { id: { in: pending.map((g) => g.runId) } },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
@@ -204,6 +207,11 @@ export async function inspectSelection(
           ),
         );
         if (!slots) continue;
+        const account = projectedAccounts.get(id)!;
+        if (!account.warmStarted || !account.lastBulkAt ||
+            +start - +account.lastBulkAt >= 30 * 86400000)
+          account.warmStarted = start;
+        account.lastBulkAt = start;
         g.remaining -= slots;
         capacity -= slots;
         quota.set(id, quota.get(id)! - slots);

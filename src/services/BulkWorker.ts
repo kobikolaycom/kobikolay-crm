@@ -13,7 +13,8 @@ import {
 import { checkDomain } from "@/lib/bulk/dns";
 import { EmailTemplateService } from "./EmailTemplateService";
 import { MailService, MailDeliveryError } from "./MailService";
-import { getBaseUrl, escapeHtml } from "@/lib/utils";
+import { getBaseUrl } from "@/lib/utils";
+import { renderBulkEmail } from "@/lib/bulk/email";
 
 type Tx = Prisma.TransactionClient;
 async function pause(tx: Tx, actor: string, reason: string) {
@@ -25,12 +26,21 @@ async function pause(tx: Tx, actor: string, reason: string) {
     data: { actor, action: "PAUSED", detail: { reason } },
   });
 }
+// A worker has a 60-second lifetime. A two-minute-old reservation can no longer
+// be in an active invocation, but its remote SMTP result may still be unknown.
+async function finishExpiredAttempt(tx: Tx, now: Date) {
+  return tx.bulkJob.updateMany({
+    where: { state: "DISPATCHING", attemptedAt: { lte: new Date(+now - 120000) } },
+    data: { state: "ERROR", finishedAt: now, detail: "SMTP teslimi belirsiz. Tekrar denenmeyecek." },
+  });
+}
 export async function changePause(actor: string, paused: boolean) {
   await prisma.$transaction(async (tx) => {
     await lockPolicy(tx);
     if (paused) return pause(tx, actor, "Kullanıcı durdurdu");
     if (!productionReleased())
       throw new BulkError("Güvenlik kabulü tamamlanmadı.");
+    await finishExpiredAttempt(tx, new Date());
     if (await tx.bulkJob.count({ where: { state: "DISPATCHING" } }))
       throw new BulkError(
         "Teslimi belirsiz alıcıyı sağlayıcı kaydıyla doğrulayın.",
@@ -75,14 +85,18 @@ export async function recordFeedback(
     throw new BulkError("Bildirim geçersiz.");
   await prisma.$transaction(async (tx) => {
     await lockPolicy(tx);
-    if (jobId) {
-      const job = await tx.bulkJob.findFirst({
-        where: { id: jobId, email, attemptedAt: { not: null } },
-      });
-      if (!job) throw new BulkError("Adres ve gönderim kaydı eşleşmedi.");
+    const matches = await tx.bulkJob.findMany({
+      where: { email, ...(jobId ? { id: jobId } : {}), attemptedAt: { not: null } },
+      select: { id: true, state: true },
+      take: 2,
+    });
+    if (jobId && !matches.length)
+      throw new BulkError("Adres ve gönderim kaydı eşleşmedi.");
+    const job = matches.length === 1 ? matches[0] : null;
+    if (job && job.state !== kind && job.state !== "COMPLAINT") {
       await tx.bulkJob.update({
         where: { id: job.id },
-        data: { state: kind, detail: "Sağlayıcı bildirimi" },
+        data: { state: kind, detail: "Sağlayıcı bildirimi", finishedAt: new Date() },
       });
     }
     await tx.bulkSuppression.upsert({
@@ -91,9 +105,11 @@ export async function recordFeedback(
       update: { reason: kind },
     });
     await tx.bulkAudit.create({
-      data: { actor, action: kind, detail: { email, jobId: jobId || null } },
+      data: { actor, action: kind, detail: { email, jobId: job?.id || null } },
     });
     if (kind === "COMPLAINT") await pause(tx, actor, "Spam şikâyeti");
+    else if (matches.length > 1)
+      await pause(tx, actor, "Geri bildirim birden fazla gönderimle eşleşti. Gönderim numarasıyla doğrulayın.");
     else await rateGuard(tx);
   });
 }
@@ -109,6 +125,7 @@ async function reserve(now: Date) {
       });
       if (running) {
         if (now.getTime() - running.attemptedAt!.getTime() > 120000) {
+          await finishExpiredAttempt(tx, now);
           await pause(
             tx,
             "system",
@@ -340,15 +357,7 @@ export async function workOne(
     getBaseUrl() +
     "/unsubscribe?token=" +
     encodeURIComponent(business.unsubscribeToken!);
-  const html =
-    body +
-    "<hr><p>" +
-    escapeHtml(account.fromName) +
-    " · " +
-    escapeHtml(account.fromEmail) +
-    '<br>KOBİ KOLAY YAZILIM LİMİTED ŞİRKETİ<br>Barbaros Mah. Şebboy Sokak No:4/1 İç Kapı No:1 Ataşehir/İstanbul</p><a href="' +
-    url +
-    '">Abonelikten çık</a>';
+  const html = renderBulkEmail(body, business.authorizedPerson, account.fromName, account.fromEmail, url);
   const log = await prisma.mailLog.create({
     data: {
       agencyId: job.agencyId,
@@ -405,8 +414,8 @@ export async function workOne(
           errorMessage: detail || null,
         },
       });
-      await tx.bulkJob.update({
-        where: { id: job.id },
+      await tx.bulkJob.updateMany({
+        where: { id: job.id, state: "DISPATCHING" },
         data: { state, detail, finishedAt: clock() },
       });
       if (state === "SENT") {
