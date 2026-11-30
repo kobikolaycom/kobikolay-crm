@@ -17,6 +17,7 @@ function backupKey() {
 }
 function pgEnv() {
   const uri = new URL(dbUrl);
+  if (!["postgres:", "postgresql:"].includes(uri.protocol)) throw new Error("Direct PostgreSQL connection required for pg_dump");
   const env = { ...process.env, PGDATABASE: decodeURIComponent(uri.pathname.slice(1)),
     PGHOST: uri.hostname, PGPORT: uri.port || "5432", PGUSER: decodeURIComponent(uri.username), PGPASSWORD: decodeURIComponent(uri.password) };
   for (const key of ["sslmode", "sslrootcert", "sslcert", "sslkey", "channel_binding", "options"]) {
@@ -99,11 +100,17 @@ async function run() {
     console.log("Archive restored to empty target."); return;
   }
   if (mode === "--check" || await installed(db)) { await check(db); console.log("SMTP schema and encryption key verified."); return; }
-  if (mode !== "--apply" || !filename) throw new Error("Pass --apply and a new durable backup path");
-  const backupPath = resolve(filename);
-  if (backupPath.startsWith(resolve(cwd, "../../..") + "/")) throw new Error("Store backups outside the repository");
-  await backup(backupPath);
-  console.log("Full encrypted database backup verified.");
+  if (mode === "--apply-vercel") {
+    pgEnv();
+    const { privateBackup } = require("./vercel-backup.cjs");
+    await privateBackup(db, backup, readBackup);
+  } else {
+    if (mode !== "--apply" || !filename) throw new Error("Pass --apply and a new durable backup path");
+    const backupPath = resolve(filename);
+    if (backupPath.startsWith(resolve(cwd, "../../..") + "/")) throw new Error("Store backups outside the repository");
+    await backup(backupPath);
+    console.log("Full encrypted database backup verified.");
+  }
   await db.$transaction(async tx => {
     await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(461903820)`;
     if (await installed(tx)) return;
@@ -145,7 +152,11 @@ async function run() {
 }
 run().catch(error => {
   // Never print Prisma query arguments, database URLs or secrets.
-  const known = ["Migration missing", "Restore target must be empty", "Unknown legacy SMTP key", "Store backups outside the repository"];
-  console.error(known.includes(error.message) ? error.message : "Backup, encryption key or migration verification failed.");
+  const known = ["Migration missing", "Restore target must be empty", "Unknown legacy SMTP key", "Store backups outside the repository",
+    "Direct PostgreSQL connection required for pg_dump", "Production private backup store is missing",
+    "Compatible PostgreSQL clients unavailable", "Private backup verification failed", "pg_dump failed", "pg_restore failed"];
+  const code = /^P[0-9]{4}$/.test(error.code || "") ? " (Prisma " + error.code + ")" : "";
+  const service = /^Blob[A-Za-z]+Error$/.test(error.name || "") ? " (" + error.name + ")" : "";
+  console.error(known.includes(error.message) ? error.message : "Backup, encryption key or migration verification failed." + code + service);
   process.exitCode = 1;
 }).finally(() => db.$disconnect());
