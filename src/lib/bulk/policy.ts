@@ -1,0 +1,85 @@
+import { randomInt } from "node:crypto";
+type Window = { startHour: number; endHour: number; weekends: boolean };
+export const categoryLimit = 150;
+const dayFormatter = new Intl.DateTimeFormat("sv-SE", {
+  timeZone: "Europe/Istanbul",
+});
+export function dayStart(date: Date) {
+  return new Date(dayFormatter.format(date) + "T00:00:00+03:00");
+}
+export function windowStart(now: Date, p: Window) {
+  let midnight = dayStart(now).getTime();
+  for (;;) {
+    const weekday = new Date(midnight + 12 * 3600000).getUTCDay();
+    const start = midnight + p.startHour * 3600000,
+      end = midnight + p.endHour * 3600000;
+    if ((p.weekends || (weekday !== 0 && weekday !== 6)) && now.getTime() < end)
+      return new Date(Math.max(now.getTime(), start));
+    midnight += 86400000;
+  }
+}
+export function accountLimit(
+  a: { dailyLimit: number; warmStarted: Date | null; lastBulkAt: Date | null },
+  now: Date,
+) {
+  const inactive =
+    !a.lastBulkAt || now.getTime() - a.lastBulkAt.getTime() >= 30 * 86400000;
+  const age =
+    inactive || !a.warmStarted
+      ? 0
+      : Math.max(0, (now.getTime() - a.warmStarted.getTime()) / 86400000);
+  return Math.min(
+    a.dailyLimit,
+    [20, 40, 80, 150][Math.min(3, Math.floor(age / 7))],
+  );
+}
+export function interval(min: number, max: number) {
+  return randomInt(min, max + 1);
+}
+export function badRate(recent: { state: string }[]) {
+  return (
+    recent.length === 50 &&
+    recent.filter((j) => ["REJECTED", "BOUNCED", "COMPLAINT"].includes(j.state))
+      .length /
+      50 >
+      0.05
+  );
+}
+export function recipientProblem(
+  template: string,
+  business: {
+    companyName: string;
+    authorizedPerson: string | null;
+    documentNo: string;
+    unsubscribeToken: string | null;
+  },
+  email: string,
+) {
+  if (
+    !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email) ||
+    email.length > 254
+  )
+    return "Geçersiz adres";
+  if (!business.unsubscribeToken) return "Çıkış bağlantısı eksik";
+  const values: Record<string, unknown> = {
+    ...business,
+    currentDate: true,
+    unsubscribeUrl: true,
+    baseUrl: true,
+  };
+  for (const [, key] of template.matchAll(/{{([^{}]*)}}/g)) {
+    if (
+      ![
+        "companyName",
+        "documentNo",
+        "authorizedPerson",
+        "currentDate",
+        "baseUrl",
+        "unsubscribeUrl",
+      ].includes(key) ||
+      !String(values[key] || "").trim()
+    )
+      return "Boş veya desteklenmeyen değişken: " + key;
+  }
+  return null;
+}

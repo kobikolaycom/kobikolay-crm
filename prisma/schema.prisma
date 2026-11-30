@@ -407,6 +407,10 @@ model EmailTemplate {
 }
 
 model SmtpAccount {
+  dailyLimit Int @default(150) @map("daily_limit")
+  dkimSelector String @default("") @map("dkim_selector")
+  warmStarted DateTime? @map("warm_started")
+  lastBulkAt DateTime? @map("last_bulk_at")
   id          String   @id @default(cuid())
   name        String
   fromName    String   @map("from_name")
@@ -480,4 +484,68 @@ model ReportExport {
   @@index([ownerId, expiresAt], map: "report_exports_owner_expiry_idx")
   @@index([expiresAt], map: "report_exports_expiry_idx")
   @@map("report_exports")
+}
+
+model BulkPolicy {
+  id Int @id @default(1)
+  paused Boolean @default(true)
+  reason String @default("İlk güvenlik kontrolü")
+  dailyLimit Int @default(150)
+  minSeconds Int @default(60)
+  maxSeconds Int @default(180)
+  startHour Int @default(9)
+  endHour Int @default(18)
+  weekends Boolean @default(false)
+  nextAt DateTime?
+  @@map("bulk_policy")
+}
+model BulkRun {
+  id String @id
+  ownerId String
+  categoryId String
+  categoryName String
+  templateId String
+  templateName String
+  subject String
+  content String
+  accountIds String[]
+  createdAt DateTime @default(now())
+  jobs BulkJob[]
+  @@map("bulk_runs")
+}
+model BulkJob {
+  id String @id @default(cuid())
+  runId String
+  run BulkRun @relation(fields:[runId], references:[id])
+  agencyId String
+  templateId String
+  categoryId String
+  email String
+  companyName String
+  state String @default("QUEUED")
+  accountId String?
+  sender String?
+  attemptedAt DateTime?
+  finishedAt DateTime?
+  detail String?
+  @@unique([agencyId, templateId])
+  @@index([state, categoryId])
+  @@index([attemptedAt, categoryId])
+  @@index([accountId, attemptedAt])
+  @@index([email])
+  @@map("bulk_jobs")
+}
+model BulkAudit {
+  id String @id @default(cuid())
+  actor String
+  action String
+  detail Json
+  createdAt DateTime @default(now())
+  @@map("bulk_audit")
+}
+model BulkSuppression {
+  email String @id
+  reason String
+  createdAt DateTime @default(now())
+  @@map("bulk_suppression")
 }

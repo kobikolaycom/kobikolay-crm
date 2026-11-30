@@ -30,6 +30,7 @@ import { reportHref } from "@/lib/report-params";
 const navItems = [
   { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
   { name: "İşletmeler", href: "/agents", icon: Building2, isDropdown: true },
+  { name: "Mailing denetimi", href: "/offers", icon: Mail },
   { name: "Mesajlar", href: "/inbox", icon: MessageSquare },
   { name: "Mail Şablonları", href: "/mail-sablonlari", icon: FileText },
   { name: "İşlem Geçmişi", href: "/activities", icon: ClipboardList },

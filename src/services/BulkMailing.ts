@@ -1,0 +1,338 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { Prisma } from "@prisma/client";
+import prisma from "@/lib/prisma";
+import {
+  accountLimit,
+  categoryLimit,
+  dayStart,
+  windowStart,
+  recipientProblem,
+} from "@/lib/bulk/policy";
+
+export class BulkError extends Error {}
+export const productionReleased = () =>
+  process.env.VERCEL_ENV === "production"
+    ? process.env.CRM_BULK_RELEASE !== "disabled"
+    : !process.env.VERCEL_ENV && process.env.CRM_BULK_RELEASE === "approved-v1";
+export const lockPolicy = (tx: Prisma.TransactionClient) =>
+  tx.$queryRaw`SELECT id FROM bulk_policy WHERE id=1 FOR UPDATE`;
+export type BulkSelection = {
+  categoryId: string;
+  templateId: string;
+  accountIds: string[];
+  ids: string[];
+};
+export async function inspectSelection(
+  db: Prisma.TransactionClient,
+  input: BulkSelection,
+  actor: string,
+  now = new Date(),
+) {
+  const { categoryId, templateId, ids, accountIds } = input;
+  if (
+    typeof categoryId !== "string" ||
+    typeof templateId !== "string" ||
+    ![ids, accountIds].every(
+      (a) =>
+        Array.isArray(a) && a.length && a.every((x) => typeof x === "string"),
+    )
+  )
+    throw new BulkError("Kategori, şablon, hesap ve alıcı seçin.");
+  const [template, accounts, rows, policy] = await Promise.all([
+    db.emailTemplate.findFirstOrThrow({
+      where: { id: templateId, categoryId },
+      include: { businessCategory: { select: { name: true } } },
+    }),
+    db.smtpAccount.findMany({
+      where: { id: { in: accountIds }, active: true },
+      orderBy: { id: "asc" },
+      select: {
+        id: true,
+        name: true,
+        fromEmail: true,
+        dailyLimit: true,
+        warmStarted: true,
+        lastBulkAt: true,
+      },
+    }),
+    db.agency.findMany({
+      where: { categoryId, id: { in: ids }, status: { not: "DELETED" } },
+      orderBy: { id: "asc" },
+      select: {
+        id: true,
+        companyName: true,
+        isUnsubscribed: true,
+        unsubscribeToken: true,
+        authorizedPerson: true,
+        documentNo: true,
+        contacts: {
+          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+          select: { email: true },
+        },
+      },
+    }),
+    db.bulkPolicy.findUniqueOrThrow({ where: { id: 1 } }),
+  ]);
+  if (accounts.length !== new Set(accountIds).size)
+    throw new BulkError("Seçilen SMTP hesaplarını kontrol edin.");
+  const text = (template.subject || "") + " " + template.content;
+  const emails = rows.flatMap((a) =>
+    a.contacts.map((c) => c.email?.trim().toLowerCase() || ""),
+  );
+  const [blocks, prior, earlier] = await Promise.all([
+    db.bulkSuppression.findMany({
+      where: { email: { in: emails } },
+      select: { email: true },
+    }),
+    db.bulkJob.findMany({
+      where: { agencyId: { in: ids }, templateId },
+      select: { agencyId: true },
+    }),
+    db.campaignLog.findMany({
+      where: {
+        agencyId: { in: ids },
+        status: "SENT",
+        campaign: { templateId },
+      },
+      select: { agencyId: true },
+    }),
+  ]);
+  const excluded = new Set(blocks.map((x) => x.email)),
+    used = new Set([...prior, ...earlier].map((x) => x.agencyId));
+  const recipients: { id: string; email: string; companyName: string }[] = [],
+    warnings: { name: string; reason: string }[] = [];
+  for (const a of rows) {
+    const contacts = a.contacts.map((c) => c.email?.trim().toLowerCase() || "");
+    const email =
+      contacts.find((e) => !excluded.has(e) && !recipientProblem(text, a, e)) ||
+      contacts[0] ||
+      "";
+    const reason = used.has(a.id)
+      ? "İşletme bu şablonla daha önce kuyruğa alındı veya gönderildi"
+      : a.isUnsubscribed
+        ? "Abonelikten çıktı"
+        : excluded.has(email)
+          ? "Adres engel listesinde"
+          : recipientProblem(text, a, email);
+    if (reason) warnings.push({ name: a.companyName, reason });
+    else recipients.push({ id: a.id, email, companyName: a.companyName });
+  }
+  const attemptedAt = { gte: dayStart(now) };
+  const [all, categoryCounts, groups, pending, senders] = await Promise.all([
+    db.bulkJob.count({ where: { attemptedAt } }),
+    db.bulkJob.groupBy({
+      by: ["categoryId"],
+      where: { attemptedAt },
+      _count: true,
+    }),
+    db.bulkJob.groupBy({
+      by: ["accountId"],
+      where: { attemptedAt },
+      _count: true,
+    }),
+    db.bulkJob.groupBy({
+      by: ["runId", "categoryId"],
+      where: { state: "QUEUED" },
+      _count: true,
+    }),
+    db.smtpAccount.findMany({
+      where: { active: true },
+      select: {
+        id: true,
+        lastBulkAt: true,
+        warmStarted: true,
+        dailyLimit: true,
+      },
+    }),
+  ]);
+  const runs = await db.bulkRun.findMany({
+    where: { id: { in: pending.map((g) => g.runId) } },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    select: { id: true, accountIds: true },
+  });
+  const pendingById = new Map(pending.map((g) => [g.runId, g]));
+  const ahead = runs.flatMap((r) => {
+    const g = pendingById.get(r.id)!;
+    return [
+      { category: g.categoryId, accounts: r.accountIds, remaining: g._count },
+    ];
+  });
+  const backlog = ahead.reduce((n, g) => n + g.remaining, 0);
+  const own = {
+    category: categoryId,
+    accounts: accountIds,
+    remaining: recipients.length,
+  };
+  const schedule: { date: string; count: number }[] = [];
+  let day = new Date(Math.max(+now, +(policy.nextAt || now)));
+  while (own.remaining) {
+    const start = windowStart(day, policy),
+      midnight = dayStart(start),
+      sameDay = +midnight === +dayStart(now);
+    const quota = new Map(
+      senders.map((a) => [
+        a.id,
+        Math.max(
+          0,
+          accountLimit(a, start) -
+            (sameDay
+              ? groups.find((g) => g.accountId === a.id)?._count || 0
+              : 0),
+        ),
+      ]),
+    );
+    const catUsage = new Map(
+      categoryCounts.map((g) => [g.categoryId, sameDay ? g._count : 0]),
+    );
+    let capacity = Math.min(
+      policy.dailyLimit - (sameDay ? all : 0),
+      Math.ceil(
+        (+midnight + policy.endHour * 3600000 - +start) /
+          (1000 * policy.maxSeconds),
+      ),
+    );
+    for (const g of [...ahead, own]) {
+      if (capacity <= 0) break;
+      for (const id of g.accounts) {
+        const slots = Math.max(
+          0,
+          Math.min(
+            g.remaining,
+            capacity,
+            categoryLimit - (catUsage.get(g.category) || 0),
+            quota.get(id) || 0,
+          ),
+        );
+        if (!slots) continue;
+        g.remaining -= slots;
+        capacity -= slots;
+        quota.set(id, quota.get(id)! - slots);
+        catUsage.set(g.category, (catUsage.get(g.category) || 0) + slots);
+        if (g === own) {
+          const date = new Intl.DateTimeFormat("sv-SE", {
+            timeZone: "Europe/Istanbul",
+          }).format(start);
+          if (schedule.at(-1)?.date === date)
+            schedule[schedule.length - 1].count += slots;
+          else schedule.push({ date, count: slots });
+        }
+      }
+    }
+    day = new Date(+midnight + 86400000);
+  }
+  const limitReached =
+    all >= policy.dailyLimit ||
+    (categoryCounts.find((c) => c.categoryId === categoryId)?._count || 0) >=
+      categoryLimit ||
+    accounts.every(
+      (a) =>
+        (groups.find((g) => g.accountId === a.id)?._count || 0) >=
+        accountLimit(a, now),
+    );
+  const today =
+    schedule.find(
+      (s) =>
+        s.date ===
+        new Intl.DateTimeFormat("sv-SE", {
+          timeZone: "Europe/Istanbul",
+        }).format(now),
+    )?.count || 0;
+  const snapshot = {
+    owner: actor,
+    categoryId,
+    templateId,
+    version: template.updatedAt,
+    accounts: accounts.map((a) => [a.id, a.name, a.fromEmail, a.dailyLimit]),
+    recipients,
+    schedule,
+    backlog,
+  };
+  const secret = process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET;
+  if (!secret) throw new BulkError("Onay imzalama anahtarı eksik.");
+  const signature = createHmac("sha256", secret)
+    .update(JSON.stringify(snapshot))
+    .digest("hex");
+  return {
+    categoryName: template.businessCategory!.name,
+    templateName: template.name,
+    subject: template.subject || "",
+    content: template.content,
+    senderLabel: accounts
+      .map((a) => a.name + " <" + a.fromEmail + ">")
+      .join(", "),
+    recipients,
+    warnings,
+    signature,
+    today,
+    schedule,
+    backlog,
+    limitReached,
+  };
+}
+
+export async function confirmRun(
+  input: BulkSelection,
+  actor: string,
+  id: string,
+  signature: string,
+) {
+  if (!productionReleased())
+    throw new BulkError("Toplu gönderim güvenlik kilidi etkin.");
+  if (
+    !/^[0-9a-f-]{36}$/i.test(id) ||
+    typeof signature !== "string" ||
+    !/^[0-9a-f]{64}$/.test(signature)
+  )
+    throw new BulkError("Gönderim özetini onaylayın.");
+  return prisma.$transaction(
+    async (tx) => {
+      await lockPolicy(tx);
+      const prior = await tx.bulkRun.findUnique({ where: { id } });
+      if (prior?.ownerId === actor) return id;
+      if ((await tx.bulkPolicy.findUniqueOrThrow({ where: { id: 1 } })).paused)
+        throw new BulkError("Toplu gönderim duraklatıldı.");
+      const p = await inspectSelection(tx, input, actor);
+      if (
+        !p.recipients.length ||
+        !timingSafeEqual(Buffer.from(signature), Buffer.from(p.signature))
+      )
+        throw new BulkError("Gönderim özeti değişti. Önizlemeyi yenileyin.");
+      await tx.bulkRun.create({
+        data: {
+          id,
+          ownerId: actor,
+          categoryId: input.categoryId,
+          categoryName: p.categoryName,
+          templateId: input.templateId,
+          templateName: p.templateName,
+          subject: p.subject,
+          content: p.content,
+          accountIds: input.accountIds,
+        },
+      });
+      await tx.bulkJob.createMany({
+        data: p.recipients.map((r) => ({
+          runId: id,
+          categoryId: input.categoryId,
+          templateId: input.templateId,
+          agencyId: r.id,
+          email: r.email,
+          companyName: r.companyName,
+        })),
+      });
+      await tx.bulkAudit.create({
+        data: {
+          actor,
+          action: "CONFIRMED",
+          detail: {
+            id,
+            accounts: input.accountIds,
+            recipients: p.recipients.length,
+          },
+        },
+      });
+      return id;
+    },
+    { timeout: 30000 },
+  );
+}

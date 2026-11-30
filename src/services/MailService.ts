@@ -18,7 +18,9 @@ export interface SendEmailArgs {
   accountId?: string;
   mailLogId?: string;
 }
-export class MailDeliveryError extends Error {}
+export class MailDeliveryError extends Error {
+  constructor(message:string, public rejected=false, public spam=false) { super(message); }
+}
 
 export class MailService {
   static async sendEmail({ to, subject, html, text, attachments, accountId, mailLogId }: SendEmailArgs) {
@@ -44,7 +46,9 @@ export class MailService {
     } catch (error) {
       const reason = smtpFailure(error);
       await prisma.smtpDelivery.update({ where: { id: delivery.id }, data: { status: "FAILED" } });
-      throw new MailDeliveryError(reason);
+      const response = error as {responseCode?:number;response?:string;command?:string};
+      const spam = /\bspam\b|5\.7\.1|unsolicited/i.test(response.response || "");
+      throw new MailDeliveryError(reason, spam || (Number(response.responseCode)>=500 && /RCPT|DATA/i.test(response.command || "")), spam);
     } finally {
       transport.close();
     }

@@ -1,3 +1,4 @@
+import {BulkControls} from "@/components/mailings/BulkControls";
 import Link from "next/link";
 import { auth } from "@/auth";
 import prisma from "@/lib/prisma";
@@ -34,6 +35,7 @@ export default async function OffersPage({ searchParams }: { searchParams: Promi
         })}
         {!open.length && !recent.length && <p>Henüz mailing başlatılmadı.</p>}
       </section>
+      <BulkControls />
       <DeliveryHistory page={mailPage} />
       <CommunicationHub initialEntries={JSON.parse(JSON.stringify(entries))} />
     </div>

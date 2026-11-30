@@ -6,7 +6,7 @@ import { decryptSecret, encryptSecret } from "@/lib/integrations/crypto.cjs";
 import { fields, validate, type Fields } from "@/lib/integrations/fields";
 
 export const publicAccountFields = {
-  id: true, name: true, fromName: true, fromEmail: true, host: true, port: true, security: true,
+  dailyLimit:true, dkimSelector:true, id: true, name: true, fromName: true, fromEmail: true, host: true, port: true, security: true,
   username: true, replyTo: true, active: true, testStatus: true, testedAt: true, testError: true, updatedAt: true,
 } as const;
 
@@ -50,7 +50,7 @@ export async function testAccount(connection: MailConnection) {
   }
 }
 
-export async function editAccount(input: { id?: string; values: Fields; active: boolean; version?: string }, testOnly: boolean) {
+export async function editAccount(input: { id?: string; values: Fields; active: boolean; version?: string }, testOnly: boolean, actor: string) {
   const old = input.id ? await prisma.smtpAccount.findUnique({ where: { id: input.id } }) : null;
   if (input.id && !old) return { error: "SMTP hesabı bulunamadı." };
   const data: Fields = {};
@@ -61,6 +61,8 @@ export async function editAccount(input: { id?: string; values: Fields; active: 
   // A stored password must only be submitted to its saved connection.
   const sameConnection = !!old && old.host === data.host && old.port === Number(data.port) &&
     old.security === data.security && old.username === data.username;
+  if(input.values.dailyLimit === undefined)data.dailyLimit=String(old?.dailyLimit??150);
+  if(input.values.dkimSelector === undefined)data.dkimSelector=old?.dkimSelector??"";
   const errors = validate("smtp", data, old?.password && sameConnection ? ["password"] : []);
   if (!data.password && old && !sameConnection) errors.password = "Bağlantı bilgisi değişti. Bu sunucu için şifreyi girin.";
   if (Object.keys(errors).length) return { errors };
@@ -80,23 +82,27 @@ export async function editAccount(input: { id?: string; values: Fields; active: 
     return { test: checked };
   }
   const account = {
-    name: data.name, fromName: data.fromName, fromEmail: data.fromEmail, replyTo: data.replyTo || null,
+    dailyLimit:Number(data.dailyLimit), dkimSelector:data.dkimSelector, name: data.name, fromName: data.fromName, fromEmail: data.fromEmail, replyTo: data.replyTo || null,
     ...connection, password: data.password ? encryptSecret(password, "smtp." + id) : old!.password,
     active: input.active, ...result,
   };
-  if (old) {
-    const write = await prisma.smtpAccount.updateMany({ where: { id, updatedAt: old.updatedAt }, data: account });
-    if (!write.count) return { error: "Hesap değişti. Listeyi yenileyip tekrar deneyin." };
-  } else {
-    await prisma.smtpAccount.create({ data: { id, ...account } });
-  }
+  const saved = await prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM bulk_policy WHERE id=1 FOR UPDATE`;
+    if(old) {
+      const write=await tx.smtpAccount.updateMany({where:{id,updatedAt:old.updatedAt},data:account});
+      if(!write.count)return false;
+    } else await tx.smtpAccount.create({data:{id,...account}});
+    if(!old || old.dailyLimit!==account.dailyLimit) await tx.bulkAudit.create({data:{actor,action:"ACCOUNT_LIMIT",detail:{id,before:old?.dailyLimit??null,after:account.dailyLimit}}});
+    return true;
+  });
+  if(!saved)return {error:"Hesap değişti. Listeyi yenileyin."};
   return { saved: true, id, test: checked };
 }
 
 export async function deleteAccount(id: string) {
   return prisma.$transaction(async tx => {
     await tx.$queryRaw`SELECT id FROM smtp_accounts WHERE id = ${id} FOR UPDATE`;
-    if (await tx.campaign.count({ where: { smtpAccountId: id, status: "SENDING" } })) {
+    if (await tx.bulkJob.count({where:{state:{in:["QUEUED","DISPATCHING"]},run:{accountIds:{has:id}}}}) || await tx.campaign.count({ where: { smtpAccountId: id, status: "SENDING" } })) {
       return { error: "Bu hesap devam eden veya duraklatılmış bir mailing’de kullanılıyor. Önce mailingi bitirin." };
     }
     await tx.smtpAccount.deleteMany({ where: { id } });

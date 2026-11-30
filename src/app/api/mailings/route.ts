@@ -1,8 +1,9 @@
+import {reportAccessForUser} from "@/lib/report-access";
 import { auth } from "@/auth";
 import prisma from "@/lib/prisma";
 import { crmResetPaused, crmResetResponse } from "@/lib/crm-reset-maintenance";
 import { activeSenders } from "@/services/SmtpService";
-import { previewMailing, startMailing, stepMailing, decideMailing, MailingError, runSummary, mailingRunFields } from "@/services/MailingService";
+import { decideMailing, MailingError, runSummary, mailingRunFields } from "@/services/MailingService";
 
 export const maxDuration = 60;
 export async function GET(request: Request) {
@@ -11,6 +12,8 @@ export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
   const categoryId = params.get("categoryId");
   if (!categoryId) return Response.json({ error: "Kategori seçin." }, { status: 400 });
+  const access=await reportAccessForUser(user.id);
+  if(!access||!access.allCategories&&!access.categoryIds.includes(categoryId))return new Response(null,{status:403});
   const category = await prisma.businessCategory.findUnique({ where: { id: categoryId }, select: { id: true, name: true } });
   if (!category) return Response.json({ error: "Kategori bulunamadı." }, { status: 404 });
   const [accounts, templates, run] = await Promise.all([
@@ -28,8 +31,8 @@ export async function POST(request: Request) {
   try {
     if (await crmResetPaused()) return crmResetResponse();
     const data = await request.json();
-    if (data.action === "preview") return Response.json(await previewMailing(data));
-    if (data.action === "cancel" && typeof data.id === "string") return Response.json(await decideMailing(data.id, user.id, "cancel"));
+
+    if (data.action === "cancel" && typeof data.id === "string") return Response.json(await decideMailing(data.id, user.id));
     if (["start", "step", "retry", "skip"].includes(data.action)) return Response.json({ error: "Toplu gönderim güvenlik kontrolü için kapalı." }, { status: 423 });
     return Response.json({ error: "Geçersiz işlem." }, { status: 400 });
   } catch (e) {

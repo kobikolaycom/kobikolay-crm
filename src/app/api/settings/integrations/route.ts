@@ -48,7 +48,7 @@ export async function POST(request: Request) {
     }
     if (!["save", "test"].includes(body.action) || !body.values || typeof body.values !== "object" || Array.isArray(body.values)) return invalid();
     if (tab.id === "smtp" && (typeof body.active !== "boolean" || (body.id != null && typeof body.id !== "string"))) return invalid();
-    const result = tab.id === "smtp" ? await editAccount(body, body.action === "test")
+    const result = tab.id === "smtp" ? await editAccount(body, body.action === "test", user.id)
       : await editIntegration(tab.id, body.values, body.version, body.action === "test");
     return Response.json(result, { status: "errors" in result ? 422 : "error" in result ? 409 : 200 });
   } catch {

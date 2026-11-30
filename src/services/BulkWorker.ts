@@ -1,0 +1,432 @@
+import prisma from "@/lib/prisma";
+import { Prisma } from "@prisma/client";
+import { BulkError, lockPolicy, productionReleased } from "./BulkMailing";
+import {
+  accountLimit,
+  categoryLimit,
+  badRate,
+  interval,
+  dayStart,
+  windowStart,
+  recipientProblem,
+} from "@/lib/bulk/policy";
+import { checkDomain } from "@/lib/bulk/dns";
+import { EmailTemplateService } from "./EmailTemplateService";
+import { MailService, MailDeliveryError } from "./MailService";
+import { getBaseUrl, escapeHtml } from "@/lib/utils";
+
+type Tx = Prisma.TransactionClient;
+async function pause(tx: Tx, actor: string, reason: string) {
+  await tx.bulkPolicy.update({
+    where: { id: 1 },
+    data: { paused: true, reason },
+  });
+  await tx.bulkAudit.create({
+    data: { actor, action: "PAUSED", detail: { reason } },
+  });
+}
+export async function changePause(actor: string, paused: boolean) {
+  await prisma.$transaction(async (tx) => {
+    await lockPolicy(tx);
+    if (paused) return pause(tx, actor, "Kullanıcı durdurdu");
+    if (!productionReleased())
+      throw new BulkError("Güvenlik kabulü tamamlanmadı.");
+    if (await tx.bulkJob.count({ where: { state: "DISPATCHING" } }))
+      throw new BulkError(
+        "Teslimi belirsiz alıcıyı sağlayıcı kaydıyla doğrulayın.",
+      );
+    await tx.bulkPolicy.update({
+      where: { id: 1 },
+      data: { paused: false, reason: "" },
+    });
+    await tx.bulkAudit.create({
+      data: { actor, action: "RESUMED", detail: {} },
+    });
+  });
+}
+async function rateGuard(tx: Tx) {
+  const recent = await tx.bulkJob.findMany({
+    where: {
+      attemptedAt: { not: null },
+      state: { notIn: ["DISPATCHING", "SKIPPED"] },
+    },
+    orderBy: [{ attemptedAt: "desc" }, { id: "desc" }],
+    take: 50,
+    select: { state: true },
+  });
+  if (badRate(recent))
+    await pause(
+      tx,
+      "system",
+      "Son 50 denemede ret ve geri dönüş oranı %5 üzerinde.",
+    );
+}
+export async function recordFeedback(
+  actor: string,
+  email: string,
+  kind: string,
+  jobId?: string,
+) {
+  email = email.trim().toLowerCase();
+  if (
+    !["REJECTED", "BOUNCED", "COMPLAINT"].includes(kind) ||
+    !email.includes("@")
+  )
+    throw new BulkError("Bildirim geçersiz.");
+  await prisma.$transaction(async (tx) => {
+    await lockPolicy(tx);
+    if (jobId) {
+      const job = await tx.bulkJob.findFirst({
+        where: { id: jobId, email, attemptedAt: { not: null } },
+      });
+      if (!job) throw new BulkError("Adres ve gönderim kaydı eşleşmedi.");
+      await tx.bulkJob.update({
+        where: { id: job.id },
+        data: { state: kind, detail: "Sağlayıcı bildirimi" },
+      });
+    }
+    await tx.bulkSuppression.upsert({
+      where: { email },
+      create: { email, reason: kind },
+      update: { reason: kind },
+    });
+    await tx.bulkAudit.create({
+      data: { actor, action: kind, detail: { email, jobId: jobId || null } },
+    });
+    if (kind === "COMPLAINT") await pause(tx, actor, "Spam şikâyeti");
+    else await rateGuard(tx);
+  });
+}
+
+async function reserve(now: Date) {
+  return prisma.$transaction(
+    async (tx) => {
+      await lockPolicy(tx);
+      const p = await tx.bulkPolicy.findUniqueOrThrow({ where: { id: 1 } });
+      if (p.paused) return { delay: null };
+      const running = await tx.bulkJob.findFirst({
+        where: { state: "DISPATCHING" },
+      });
+      if (running) {
+        if (now.getTime() - running.attemptedAt!.getTime() > 120000) {
+          await pause(
+            tx,
+            "system",
+            "SMTP teslimi belirsiz. Sağlayıcı kaydı gerekli.",
+          );
+          return { delay: null };
+        }
+        return { delay: 60 };
+      }
+      if (!(await tx.bulkJob.count({ where: { state: "QUEUED" } })))
+        return { delay: null };
+      const attemptedAt = { gte: dayStart(now) };
+      const [global, cat, byAccount] = await Promise.all([
+        tx.bulkJob.count({ where: { attemptedAt } }),
+        tx.bulkJob.groupBy({
+          by: ["categoryId"],
+          where: { attemptedAt },
+          _count: true,
+        }),
+        tx.bulkJob.groupBy({
+          by: ["accountId"],
+          where: { attemptedAt },
+          _count: true,
+        }),
+      ]);
+      const tomorrow = windowStart(new Date(+dayStart(now) + 86400000), p);
+      const next = windowStart(
+        new Date(
+          Math.max(
+            +now,
+            +(p.nextAt || now),
+            global >= p.dailyLimit ? +tomorrow : 0,
+          ),
+        ),
+        p,
+      );
+      if (next > now) return { delay: Math.ceil((+next - +now) / 1000) };
+      const accounts = await tx.smtpAccount.findMany({
+        where: { active: true },
+        select: {
+          id: true,
+          name: true,
+          fromEmail: true,
+          dailyLimit: true,
+          lastBulkAt: true,
+          warmStarted: true,
+        },
+        orderBy: [
+          { lastBulkAt: { sort: "asc", nulls: "first" } },
+          { id: "asc" },
+        ],
+      });
+      const available = accounts.filter(
+        (a) =>
+          (byAccount.find((g) => g.accountId === a.id)?._count || 0) <
+          accountLimit(a, now),
+      );
+      const job = await tx.bulkJob.findFirst({
+        where: {
+          state: "QUEUED",
+          categoryId: {
+            notIn: cat
+              .filter((g) => g._count >= categoryLimit)
+              .map((g) => g.categoryId),
+          },
+          run: { accountIds: { hasSome: available.map((a) => a.id) } },
+        },
+        include: { run: true },
+        orderBy: [{ run: { createdAt: "asc" } }, { id: "asc" }],
+      });
+      if (!job) return { delay: Math.ceil((+tomorrow - +now) / 1000) };
+      const account = available.find((a) => job.run.accountIds.includes(a.id))!;
+      await tx.bulkJob.update({
+        where: { id: job.id },
+        data: {
+          state: "DISPATCHING",
+          attemptedAt: now,
+          accountId: account.id,
+          sender: account.name + " <" + account.fromEmail + ">",
+        },
+      });
+      await tx.smtpAccount.update({
+        where: { id: account.id },
+        data: {
+          lastBulkAt: now,
+          warmStarted:
+            !account.warmStarted ||
+            !account.lastBulkAt ||
+            +now - +account.lastBulkAt >= 30 * 86400000
+              ? now
+              : account.warmStarted,
+        },
+      });
+      await tx.bulkPolicy.update({
+        where: { id: 1 },
+        data: {
+          nextAt: new Date(+now + interval(p.minSeconds, p.maxSeconds) * 1000),
+        },
+      });
+      return { job, accountId: account.id };
+    },
+    { timeout: 20000 },
+  );
+}
+
+export async function workOne(
+  clock = () => new Date(),
+  verify = checkDomain,
+): Promise<number | null> {
+  if (!productionReleased()) return null;
+  const claim = await reserve(clock());
+  if (!claim.job) return claim.delay ?? null;
+  const { job, accountId } = claim;
+  // Keep the claim committed even if the function dies after SMTP acceptance.
+  // A duplicate callback must never transmit an indeterminate delivery again.
+  const sender = await prisma.smtpAccount.findUnique({
+    where: { id: accountId },
+    select: { fromEmail: true, dkimSelector: true },
+  });
+  const validDns =
+    sender && (await verify(sender.fromEmail, sender.dkimSelector));
+  const preflight = await prisma.$transaction(
+    async (tx) => {
+      await lockPolicy(tx);
+      const p = await tx.bulkPolicy.findUniqueOrThrow({ where: { id: 1 } });
+      if (p.paused || +windowStart(clock(), p) > +clock()) {
+        await tx.bulkJob.update({
+          where: { id: job.id },
+          data: {
+            state: "QUEUED",
+            attemptedAt: null,
+            accountId: null,
+            sender: null,
+          },
+        });
+        return p.paused ? null : 60;
+      }
+      const [account, business, blocked, owner, template] = await Promise.all([
+        tx.smtpAccount.findFirst({ where: { id: accountId, active: true } }),
+        tx.agency.findFirst({
+          where: {
+            id: job.agencyId,
+            categoryId: job.categoryId,
+            isUnsubscribed: false,
+            status: { not: "DELETED" },
+          },
+          include: { contacts: { select: { email: true } } },
+        }),
+        tx.bulkSuppression.findUnique({ where: { email: job.email } }),
+        tx.user.findUnique({
+          where: { id: job.run.ownerId },
+          include: { role: true },
+        }),
+        tx.emailTemplate.findFirst({
+          where: { id: job.templateId, categoryId: job.categoryId },
+        }),
+      ]);
+      let detail = "";
+      let state = "SENT";
+      if (
+        !owner?.isActive ||
+        !(
+          owner.role.name === "Super Admin" ||
+          owner.role.permissions.includes("*") ||
+          (owner.role.permissions.includes("campaigns:manage") &&
+            (owner.role.reportAllCategories ||
+              owner.role.reportCategoryIds.includes(job.categoryId)))
+        )
+      )
+        detail = "Başlatma yetkisi kaldırıldı.";
+      else if (
+        !business ||
+        !template ||
+        blocked ||
+        !business.contacts.some(
+          (c) => c.email?.trim().toLowerCase() === job.email,
+        )
+      )
+        detail = "Alıcı, şablon veya ret kaydı değişti.";
+      else
+        detail =
+          recipientProblem(
+            job.run.subject + " " + job.run.content,
+            business,
+            job.email,
+          ) || "";
+      if (detail) state = "SKIPPED";
+      else if (
+        !account ||
+        !validDns ||
+        account.fromEmail !== sender?.fromEmail ||
+        account.dkimSelector !== sender?.dkimSelector
+      ) {
+        await pause(
+          tx,
+          "system",
+          "Gönderici etkin değil veya SPF, DKIM, DMARC kayıtları doğrulanamadı.",
+        );
+        await tx.bulkJob.update({
+          where: { id: job.id },
+          data: {
+            state: "QUEUED",
+            attemptedAt: null,
+            accountId: null,
+            sender: null,
+          },
+        });
+        return null;
+      }
+      if (state === "SKIPPED") {
+        await tx.bulkJob.update({
+          where: { id: job.id },
+          data: { state, detail, finishedAt: clock(), attemptedAt: null },
+        });
+        return 1;
+      }
+      return { account: account!, business: business! };
+    },
+    { timeout: 18000, maxWait: 10000 },
+  );
+  if (preflight === null || typeof preflight === "number") return preflight;
+  const { account, business } = preflight;
+  const subject = EmailTemplateService.parseTemplate(
+    job.run.subject || job.run.templateName,
+    business,
+  );
+  const body = EmailTemplateService.parseTemplate(job.run.content, business);
+  const url =
+    getBaseUrl() +
+    "/unsubscribe?token=" +
+    encodeURIComponent(business.unsubscribeToken!);
+  const html =
+    body +
+    "<hr><p>" +
+    escapeHtml(account.fromName) +
+    " · " +
+    escapeHtml(account.fromEmail) +
+    '<br>KOBİ KOLAY YAZILIM LİMİTED ŞİRKETİ<br>Barbaros Mah. Şebboy Sokak No:4/1 İç Kapı No:1 Ataşehir/İstanbul</p><a href="' +
+    url +
+    '">Abonelikten çık</a>';
+  const log = await prisma.mailLog.create({
+    data: {
+      agencyId: job.agencyId,
+      sentById: job.run.ownerId,
+      subject,
+      content: body,
+      status: "PENDING",
+    },
+  });
+  let failure: MailDeliveryError | null = null;
+  try {
+    await MailService.sendEmail({
+      to: job.email,
+      accountId,
+      mailLogId: log.id,
+      subject,
+      html:
+        html +
+        '<img alt="" width="1" height="1" src="' +
+        getBaseUrl() +
+        "/api/track?type=open&amp;tid=" +
+        encodeURIComponent(log.trackingId || "") +
+        '">',
+    });
+  } catch (e) {
+    failure =
+      e instanceof MailDeliveryError
+        ? e
+        : new MailDeliveryError("Teslim doğrulanamadı.");
+  }
+  return prisma.$transaction(
+    async (tx) => {
+      await lockPolicy(tx);
+      const p = await tx.bulkPolicy.findUniqueOrThrow({ where: { id: 1 } });
+      const state = failure
+        ? failure.rejected
+          ? "REJECTED"
+          : "ERROR"
+        : "SENT";
+      const detail = failure?.message || "";
+      if (failure?.spam || state === "ERROR")
+        await pause(tx, "system", failure?.spam ? "SMTP spam reddi" : detail);
+      if (state === "REJECTED")
+        await tx.bulkSuppression.upsert({
+          where: { email: job.email },
+          create: { email: job.email, reason: state },
+          update: { reason: state },
+        });
+      await tx.mailLog.update({
+        where: { id: log.id },
+        data: {
+          status: state === "SENT" ? "SENT" : "FAILED",
+          sentAt: state === "SENT" ? clock() : null,
+          errorMessage: detail || null,
+        },
+      });
+      await tx.bulkJob.update({
+        where: { id: job.id },
+        data: { state, detail, finishedAt: clock() },
+      });
+      if (state === "SENT") {
+        await tx.agency.updateMany({
+          where: { id: job.agencyId },
+          data: { lastInteractionAt: clock() },
+        });
+        await tx.agency.updateMany({
+          where: { id: job.agencyId, representativeId: null },
+          data: { representativeId: job.run.ownerId },
+        });
+      }
+      await rateGuard(tx);
+      const delay = interval(p.minSeconds, p.maxSeconds);
+      await tx.bulkPolicy.update({
+        where: { id: 1 },
+        data: { nextAt: new Date(+clock() + delay * 1000) },
+      });
+      return delay;
+    },
+    { timeout: 55000, maxWait: 10000 },
+  );
+}

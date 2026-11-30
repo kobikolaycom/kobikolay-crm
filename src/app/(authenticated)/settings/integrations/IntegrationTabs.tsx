@@ -14,7 +14,7 @@ type Account = TestState & {
 };
 type Editor = { id?: string; version: string; values: Fields; secrets: string[]; test: TestState };
 type Target = { tab: Integration } | { editor: Editor };
-const newAccount = (): Editor => ({ version: "", values: { port: "587", security: "STARTTLS", active: "true" }, secrets: [], test: untested });
+const newAccount = (): Editor => ({ version: "", values: {dailyLimit:"150", dkimSelector:"", port: "587", security: "STARTTLS", active: "true" }, secrets: [], test: untested });
 function fromAccount(account: Account): Editor {
   const values: Fields = { active: String(account.active) };
   for (const { key } of fields.smtp) values[key] = String(account[key as keyof Account] ?? "");

@@ -23,6 +23,7 @@
     "@radix-ui/react-tabs": "^1.1.13",
     "@react-pdf/renderer": "^4.5.1",
     "@vercel/blob": "^2.3.3",
+    "@vercel/queue": "^0.11.0",
     "bcryptjs": "^3.0.3",
     "clsx": "^2.1.1",
     "currency.js": "^2.0.4",
@@ -57,7 +58,9 @@
     "eslint": "^9",
     "eslint-config-next": "16.2.4",
     "prisma": "^6.19.3",
+    "smtp-server": "^3.21.8",
     "tailwindcss": "^4",
+    "tsx": "^4.23.15",
     "typescript": "^5"
   },
   "prisma": {

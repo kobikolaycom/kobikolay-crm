@@ -1,0 +1,257 @@
+// Run with tsx after applying the Prisma schema to a disposable local bulk_test database.
+const assert = require("node:assert/strict");
+const { randomUUID, randomBytes } = require("node:crypto");
+const url = new URL(process.env.DATABASE_URL || "http://invalid");
+if (
+  url.hostname !== "127.0.0.1" ||
+  url.pathname !== "/bulk_test" ||
+  process.env.CRM_YENI_DATABASE_URL ||
+  process.env.VERCEL_ENV
+)
+  throw Error("Local bulk_test database required");
+process.env.CRM_BULK_RELEASE = "approved-v1";
+process.env.AUTH_SECRET = randomUUID();
+process.env.INTEGRATIONS_ENCRYPTION_KEY = randomBytes(32).toString("base64");
+const { SMTPServer } = require("smtp-server");
+const prisma = require("../src/lib/prisma").default;
+const { encryptSecret } = require("../src/lib/integrations/crypto.cjs");
+const { inspectSelection, confirmRun } = require("../src/services/BulkMailing");
+const {
+  changePause,
+  workOne,
+  recordFeedback,
+} = require("../src/services/BulkWorker");
+const { dayStart, accountLimit } = require("../src/lib/bulk/policy");
+let received = 0,
+  spam = false;
+const smtp = new SMTPServer({
+  disabledCommands: ["STARTTLS"],
+  onAuth: (a, s, cb) => cb(null, { user: "local" }),
+  onRcptTo: (a, s, cb) => {
+    if (!a.address.endsWith("@example.invalid"))
+      return cb(Error("Unexpected address"));
+    if (spam)
+      return cb(Object.assign(Error("5.7.1 spam"), { responseCode: 550 }));
+    cb();
+  },
+  onData: (stream, s, cb) => {
+    stream.on("data", () => {});
+    stream.on("end", () => {
+      received++;
+      cb();
+    });
+  },
+});
+const uuid = randomUUID;
+let now = new Date("2026-11-30T10:00:00+03:00");
+const tick = () =>
+  workOne(
+    () => new Date(now),
+    async () => true,
+  );
+const next = async () => {
+  const p = await prisma.bulkPolicy.findUniqueOrThrow({ where: { id: 1 } });
+  now = new Date(p.nextAt || now);
+};
+async function main() {
+  await new Promise((r) => smtp.listen(0, "127.0.0.1", r));
+  if (await prisma.user.count()) throw Error("Use an empty test database");
+  const actor = await prisma.user.create({
+    data: {
+      email: "admin@example.invalid",
+      password: "unused",
+      role: { create: { name: "Super Admin", permissions: ["*"] } },
+    },
+  });
+  await prisma.bulkPolicy.create({
+    data: {
+      id: 1,
+      paused: false,
+      dailyLimit: 500,
+      minSeconds: 60,
+      maxSeconds: 180,
+    },
+  });
+  const category = await prisma.businessCategory.create({
+    data: { name: "Test", slug: "test", formType: "SHORT" },
+  });
+  const template = await prisma.emailTemplate.create({
+    data: {
+      categoryId: category.id,
+      name: "Test",
+      content: "Merhaba {{authorizedPerson}}",
+      subject: "{{companyName}}",
+    },
+  });
+  const accounts = [];
+  for (const name of ["A", "B"]) {
+    const id = uuid();
+    await prisma.smtpAccount.create({
+      data: {
+        id,
+        name,
+        fromName: name,
+        fromEmail: name + "@example.invalid",
+        username: "local",
+        password: encryptSecret("local", "smtp." + id),
+        host: "127.0.0.1",
+        port: smtp.server.address().port,
+        security: "NONE",
+        dailyLimit: name === "A" ? 1 : 150,
+      },
+    });
+    accounts.push(id);
+  }
+  const ids = [];
+  for (let i = 0; i < 8; i++) {
+    const a = await prisma.agency.create({
+      data: {
+        categoryId: category.id,
+        companyName: "Firma " + i,
+        authorizedPerson: i === 6 ? null : "Ada",
+        documentNo: String(i),
+        contacts: {
+          create: { email: i === 7 ? "invalid" : "f" + i + "@example.invalid" },
+        },
+      },
+    });
+    ids.push(a.id);
+  }
+  const input = {
+    categoryId: category.id,
+    templateId: template.id,
+    ids,
+    accountIds: accounts,
+  };
+  let preview = await inspectSelection(prisma, input, actor.id);
+  assert.equal(preview.warnings.length, 2);
+  assert.equal(preview.recipients.length, 6);
+  console.log("T-9 PASS");
+  await assert.rejects(confirmRun(input, actor.id, uuid(), "f".repeat(64)));
+  assert.equal(await prisma.bulkJob.count(), 0);
+  console.log("T-10 PASS");
+  const id = uuid();
+  await confirmRun(input, actor.id, id, preview.signature);
+  assert.equal(
+    (await inspectSelection(prisma, input, actor.id)).recipients.length,
+    0,
+  );
+  assert.equal(await prisma.bulkJob.count(), 6);
+  console.log("T-8 PASS");
+  const seed = (n, state, date, cat = category.id) =>
+    prisma.bulkJob.createMany({
+      data: Array.from({ length: n }, () => ({
+        runId: id,
+        agencyId: uuid(),
+        categoryId: cat,
+        templateId: template.id,
+        companyName: "Fixture",
+        email: "past@example.invalid",
+        state,
+        attemptedAt: date,
+        finishedAt: date,
+      })),
+    });
+  await seed(149, "SENT", new Date(+now - 1000));
+  await tick();
+  assert.equal(received, 1);
+  await next();
+  await tick();
+  assert.equal(received, 1);
+  assert.equal(await prisma.bulkJob.count({ where: { state: "QUEUED" } }), 5);
+  console.log("T-1 PASS");
+  const tomorrow = new Date("2026-12-01T00:00:00+03:00");
+  assert.equal(
+    await prisma.bulkJob.count({
+      where: { attemptedAt: { gte: dayStart(tomorrow) } },
+    }),
+    0,
+  );
+  now = tomorrow;
+  await tick();
+  assert.equal(received, 1);
+  now = new Date("2026-12-01T09:00:00+03:00");
+  await tick();
+  assert.equal(received, 2);
+  console.log("T-2 PASS");
+  const before = now;
+  await tick();
+  assert.equal(received, 2);
+  await next();
+  assert.ok(+now - +before >= 60000 && +now - +before <= 180000);
+  await Promise.all([tick(), tick()]);
+  assert.equal(received, 3);
+  console.log("T-3 PASS");
+  const today = await prisma.bulkJob.findMany({
+    where: { attemptedAt: { gte: dayStart(now) }, state: "SENT" },
+  });
+  assert.equal(today.length, 2);
+  assert.equal(new Set(today.map((j) => j.accountId)).size, 2);
+  assert.equal(
+    accountLimit({ dailyLimit: 150, warmStarted: null, lastBulkAt: null }, now),
+    20,
+  );
+  console.log("T-4 PASS");
+  const saved = now;
+  for (const d of ["2026-12-01T18:00:00+03:00", "2026-12-05T12:00:00+03:00"]) {
+    now = new Date(d);
+    await tick();
+    assert.equal(received, 3);
+  }
+  now = saved;
+  console.log("T-5 PASS");
+  await changePause(actor.id, true);
+  await next();
+  await tick();
+  assert.equal(received, 3);
+  await changePause(actor.id, false);
+  await tick();
+  assert.equal(received, 4);
+  console.log("T-6 PASS");
+  await next();
+  await seed(47, "SENT", new Date(+now - 2000), "history");
+  await seed(3, "REJECTED", new Date(+now - 1000), "history");
+  await tick();
+  assert.ok((await prisma.bulkPolicy.findUnique({ where: { id: 1 } })).paused);
+  await changePause(actor.id, false);
+  await next();
+  spam = true;
+  await tick();
+  const rejected = await prisma.bulkJob.findFirstOrThrow({
+    where: { categoryId: category.id, state: "REJECTED" },
+  });
+  assert.ok(
+    await prisma.bulkSuppression.findUnique({
+      where: { email: rejected.email },
+    }),
+  );
+  assert.ok((await prisma.bulkPolicy.findUnique({ where: { id: 1 } })).paused);
+  console.log("T-7 PASS");
+  const job = await prisma.bulkJob.findFirstOrThrow({
+    where: { accountId: { not: null }, state: "SENT" },
+    include: { run: true },
+  });
+  assert.equal(job.run.ownerId, actor.id);
+  assert.ok(job.attemptedAt && job.finishedAt && job.sender && job.email);
+  assert.equal(job.run.templateId, template.id);
+  await recordFeedback(actor.id, job.email, "BOUNCED", job.id);
+  assert.ok(
+    await prisma.bulkSuppression.count({ where: { email: job.email } }),
+  );
+  console.log("T-11 PASS");
+  assert.equal(received, 5);
+  assert.equal(
+    await prisma.smtpDelivery.count({ where: { status: "SENT" } }),
+    5,
+  );
+  console.log("T-12 PASS: loopback SMTP, .invalid recipients");
+}
+main()
+  .catch((e) => {
+    console.error(e);
+    process.exitCode = 1;
+  })
+  .finally(async () => {
+    await prisma.$disconnect();
+    smtp.close();
+  });

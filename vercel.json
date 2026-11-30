@@ -12,6 +12,20 @@
     {
       "path": "/api/cron/report?type=monthly",
       "schedule": "59 20 28-31 * *"
+    },
+    {
+      "path": "/api/bulk/recover",
+      "schedule": "0 6 * * *"
     }
-  ]
+  ],
+  "functions": {
+    "src/app/api/bulk/tick/route.ts": {
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "crm-bulk-dispatch"
+        }
+      ]
+    }
+  }
 }

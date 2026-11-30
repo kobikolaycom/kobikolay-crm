@@ -50,10 +50,11 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Acente bulunamadı" }, { status: 404 });
     }
 
-    // Acenteyi güncelle
-    await prisma.agency.update({
-      where: { id: agency.id },
-      data: { isUnsubscribed: true },
+    await prisma.$transaction(async tx=>{
+      await tx.$queryRaw`SELECT id FROM bulk_policy WHERE id=1 FOR UPDATE`;
+      await tx.agency.update({where:{id:agency.id},data:{isUnsubscribed:true}});
+      const contacts=await tx.contact.findMany({where:{agencyId:agency.id,email:{not:null}},select:{email:true}});
+      await tx.bulkSuppression.createMany({data:contacts.filter(c=>c.email?.trim()).map(c=>({email:c.email!.trim().toLowerCase(),reason:"UNSUBSCRIBED"})),skipDuplicates:true});
     });
 
     // Omnichannel sohbete sistem mesajı ekleyelim (Röntgen / Takip için)

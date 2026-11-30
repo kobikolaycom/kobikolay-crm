@@ -15,6 +15,8 @@ export interface Field {
 }
 export const fields: Record<Integration, Field[]> = {
   smtp: [
+    { key: "dailyLimit", label: "Günlük toplu mail limiti", type: "number", help: "Bu hesaptan bir Türkiye gününde en fazla kaç toplu mail gönderilebilir." },
+    { key: "dkimSelector", label: "DKIM seçicisi", optional: true, help: "Gönderici sağlayıcınızın imzalama seçicisi. Toplu gönderim için gereklidir." },
     { key: "name", label: "Hesap adı", help: "Mailing sırasında göreceğiniz ad. Örneğin Satış." },
     { key: "fromName", label: "Gönderen adı", help: "Alıcının gelen kutusunda görünecek ad." },
     { key: "fromEmail", label: "Gönderici e-posta adresi", type: "email", help: "Bu sunucunun gönderime izin verdiği adres." },
@@ -61,6 +63,10 @@ export function validate(integration: Integration, values: Fields, savedSecrets:
       errors[field.key] = "Geçerli bir e-posta adresi girin.";
     } else if (field.key === "host" && !/^(?:[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?\.)*[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/i.test(value)) {
       errors[field.key] = "Protokol veya yol içermeyen sunucu adını girin.";
+    } else if (field.key === "dailyLimit" && (!/^\d+$/.test(value) || Number(value)<1 || Number(value)>100000)) {
+      errors.dailyLimit = "1 ile 100000 arasında tam sayı girin.";
+    } else if (field.key === "dkimSelector" && value && !/^[a-z0-9_-]+(?:\.[a-z0-9_-]+)*$/i.test(value)) {
+      errors.dkimSelector = "Geçerli bir DKIM seçicisi girin.";
     } else if (field.key === "port" && (!/^\d+$/.test(value) || Number(value) < 1 || Number(value) > 65535)) {
       errors[field.key] = "Port 1 ile 65535 arasında tam sayı olmalıdır.";
     } else if (field.key === "security" && !Object.hasOwn(securityOptions, value)) {
