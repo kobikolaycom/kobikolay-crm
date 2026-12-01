@@ -1,30 +1,18 @@
+import { timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { ReportService } from "@/services/ReportService";
 import { crmResetPaused } from "@/lib/crm-reset-maintenance";
 import { removeExpiredReportExports } from "@/services/report-export";
 
-// Vercel Cron Job security
-const CRON_SECRET = process.env.CRON_SECRET;
-
 export async function GET(request: NextRequest) {
-  // Security: Verify cron caller
-  // 1. If CRON_SECRET is configured, require Bearer token match
-  // 2. Otherwise, accept Vercel's built-in cron invocation header
-  const authHeader = request.headers.get("authorization");
-  const isVercelCron = request.headers.get("x-vercel-cron") === "1" 
-    || request.headers.get("user-agent")?.includes("vercel-cron");
-
-  if (CRON_SECRET) {
-    // CRON_SECRET tanımlı — Bearer token zorunlu
-    if (authHeader !== `Bearer ${CRON_SECRET}`) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-  } else {
-    // CRON_SECRET tanımlı değil — sadece Vercel cron çağrılarına izin ver
-    if (!isVercelCron) {
-      console.warn("[Cron] CRON_SECRET not set and request is not from Vercel cron");
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+  const secret = process.env.CRON_SECRET;
+  if (!secret?.trim()) {
+    return NextResponse.json({ error: "Rapor görevi için yetkilendirme yapılandırılmamış." }, { status: 503 });
+  }
+  const expected = Buffer.from(`Bearer ${secret}`);
+  const token = Buffer.from(request.headers.get("authorization") ?? "");
+  if (expected.length !== token.length || !timingSafeEqual(expected, token)) {
+    return NextResponse.json({ error: "Yetkisiz istek." }, { status: 401 });
   }
 
   const isTest = request.nextUrl.searchParams.get("test") === "true";
