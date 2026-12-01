@@ -57,6 +57,15 @@ export function contactsFromValues(values: BusinessFormValues): SharedContact[] 
   })).filter(contact => Object.values(contact).some(Boolean));
 }
 
+function validateContacts(contacts: SharedContact[]) {
+  for (const contact of contacts) {
+    if (contact.email && (!emailValue(contact.email) || contact.email.length > 320))
+      throw new BusinessInputError("Geçerli bir e-posta adresi girin.");
+    if (contact.phone && phoneValue(contact.phone) !== contact.phone)
+      throw new BusinessInputError("Geçerli bir telefon numarası girin.");
+  }
+}
+
 export function prepareBusiness(formType: BusinessFormType, input: BusinessFormValues): SharedBusiness {
   const values = formValues(formType, input);
   const missing = missingRequiredFields(formType, values);
@@ -65,6 +74,7 @@ export function prepareBusiness(formType: BusinessFormType, input: BusinessFormV
   const documentNo = realDocument(values.documentNo);
   if (formType === "TRAVEL_AGENCY" && !documentNo) throw new BusinessInputError("Geçerli belge numarası gerekli.");
   const contacts = contactsFromValues(values);
+  validateContacts(contacts);
   const matchKey = identityKey(companyName, contacts[0]);
   if (!documentNo && !matchKey) throw new BusinessInputError("Eşleştirme için geçerli e-posta ve telefon gerekli.");
   return {
@@ -192,6 +202,7 @@ export async function changeBusinessForm(tx: Tx, business: SharedBusiness, formT
   for (const field of ["sector", "website", "btkZone"] as const) if (keys.has(field)) next[field] = nullable(values[field]);
   const contact = { ...current };
   for (const field of ["phone", "email", "address", "province", "district"] as const) if (keys.has(field)) contact[field] = nullable(values[field]);
+  validateContacts([contact]);
   next.contacts = [contact, ...business.contacts.slice(1)];
   await writeSharedBusiness(tx, next);
   return next;

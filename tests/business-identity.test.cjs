@@ -1,0 +1,15 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+require("tsx/cjs");
+const { prepareBusiness } = require("../src/services/BusinessIdentityService.ts");
+const input = { companyName: "Işık", documentNo: "00012", email: "ofis@example.test", phone: "+90 212 555 00 00" };
+
+test("both form types validate every supplied phone and email, including rows with a real document", () => {
+  for (const type of ["SHORT", "TRAVEL_AGENCY"]) {
+    assert.throws(() => prepareBusiness(type, { ...input, email: "bozuk" }), /e-posta/);
+    assert.throws(() => prepareBusiness(type, { ...input, email: input.email + "\nbozuk" }), /e-posta/);
+    assert.throws(() => prepareBusiness(type, { ...input, phone: "yanlış 123456789" }), /telefon/);
+    assert.throws(() => prepareBusiness(type, { ...input, phone: input.phone + "\nhatalı" }), /telefon/);
+    assert.equal(prepareBusiness(type, input).contacts[0].phone, input.phone);
+  }
+});
