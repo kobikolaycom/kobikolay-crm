@@ -58,7 +58,7 @@ type ImportResult={
   total:number;createdBusinesses:number;linkedBusinesses:number;existingBusinesses:number;errors:number;examplesSkipped:number;created:number;skipped:number;
   mapping:{field:string;source:string|null;required:boolean}[];
   sample:{rowNumber:number;name:string;result:"new"|"linked"|"existing"|"error"|"example";reason?:string}[];
-  issues:{rowNumber:number;reason:string}[];categoryName:string;signature:string;
+  examples:{rowNumber:number;name:string}[];issues:{rowNumber:number;reason:string}[];categoryName:string;signature:string;
 };
 const importLabels={new:"Yeni işletme",linked:"Kategoriye eklenecek",existing:"Zaten kayıtlı",error:"Hatalı",example:"Örnek"};
 function ImportCounts({result,finished=false}:{result:ImportResult;finished?:boolean}){
@@ -69,6 +69,21 @@ function ImportCounts({result,finished=false}:{result:ImportResult;finished?:boo
   ];
   return <dl className="grid grid-cols-2 sm:grid-cols-3 gap-2">{data.map(([label,value])=><div key={label} className="rounded-md bg-slate-50 border p-2"><dt className="text-xs text-slate-600">{label}</dt><dd className="font-semibold text-slate-900 tabular-nums">{fmt(value)}</dd></div>)}</dl>;
 }
+function SkippedExamples({rows}:{rows:ImportResult["examples"]}) {
+  const [page,setPage]=useState(0);
+  const pageSize=50;
+  if (!rows.length) return null;
+  const pages=Math.ceil(rows.length/pageSize);
+  return <details className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+    <summary className="cursor-pointer font-medium">Örnek olarak atlanan satırlar ({fmt(rows.length)})</summary>
+    <p className="mt-2">İlk hücresi ÖRNEK ile başlayan bu satırlar aktarılmaz. Gerçek bir işletme varsa onaylamadan önce dosyayı kontrol edin.</p>
+    <ul className="my-2 max-h-40 overflow-y-auto space-y-1">{rows.slice(page*pageSize,(page+1)*pageSize).map(row=>
+      <li key={row.rowNumber} className="break-words">Satır {row.rowNumber} · {row.name}</li>)}</ul>
+    {pages>1&&<div className="flex items-center gap-2"><Button size="sm" variant="outline" disabled={!page} onClick={()=>setPage(page-1)}>Önceki</Button>
+      <span>{page+1} / {pages}</span><Button size="sm" variant="outline" disabled={page+1>=pages} onClick={()=>setPage(page+1)}>Sonraki</Button></div>}
+  </details>;
+}
+
 export function ImportDialog({categories,initialCategoryId,onClose,onDone,limit}:{limit:number;categories:WorkspaceCategory[];initialCategoryId:string;onClose:()=>void;onDone:(id:string)=>void}){
   const [categoryId,setCategory]=useState(initialCategoryId==="all"?"":initialCategoryId);
   const [file,setFile]=useState<File|null>(null);
@@ -112,6 +127,7 @@ export function ImportDialog({categories,initialCategoryId,onClose,onDone,limit}
           return <div className="space-y-3">
             <h3 className="font-semibold text-sm">{result?"Aktarım tamamlandı":"Önizleme"} · {summary.categoryName} · {fmt(summary.total)} satır</h3>
             <ImportCounts result={summary} finished={!!result}/>
+            <SkippedExamples rows={summary.examples}/>
             <details open={!result} className="border rounded-md p-3 text-sm">
               <summary className="font-medium cursor-pointer">Alan eşlemesi</summary>
               <div className="grid grid-cols-2 gap-2 mt-3 text-xs">{summary.mapping.map(field=><div key={field.field} className="contents"><span className="text-slate-600">{field.field}{field.required?" *":""}</span><span>{field.source||"Opsiyonel sütun yok"}</span></div>)}</div>

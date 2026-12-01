@@ -28,3 +28,12 @@ test("short forms accept an optional Instagram profile and reject post or unrela
   assert.throws(() => prepareBusiness("SHORT", { ...input, instagramUrl: "https://instagram.com/p/abc/" }), /Instagram/);
   assert.equal(prepareBusiness("TRAVEL_AGENCY", { ...input, instagramUrl: "@ornek" }).instagramUrl, null);
 });
+
+test("preview reports the name and row number of every skipped example, even after row 25", () => {
+  const { importSummary } = require("../src/services/BusinessImportService.ts");
+  const plans = Array.from({length: 27}, (_,i) => ({rowNumber:i+2, name:"Firma "+i, result:"new"}));
+  plans[26] = {rowNumber:28, name:"ÖRNEK Lojistik", result:"example"};
+  const summary = importSummary({plans, mapping:[], counts:{new:26,linked:0,existing:0,error:0,example:1}});
+  assert.equal(summary.sample.length,25);
+  assert.deepEqual(summary.examples,[{rowNumber:28, name:"ÖRNEK Lojistik"}]);
+});

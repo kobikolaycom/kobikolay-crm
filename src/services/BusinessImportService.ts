@@ -128,6 +128,7 @@ export function importSummary(plan: Plan) {
     created: plan.counts.new + plan.counts.linked,
     skipped: plan.counts.existing + plan.counts.error + plan.counts.example,
     mapping: plan.mapping,
+    examples: plan.plans.filter(row => row.result === "example").map(({ rowNumber, name }) => ({rowNumber, name})),
     sample: plan.plans.slice(0, 25).map(({ rowNumber, name, result, reason }) => ({ rowNumber, name, result, reason })),
     issues: plan.plans.filter(row => row.result === "error").map(({ rowNumber, reason }) => ({ rowNumber, reason })),
   };
