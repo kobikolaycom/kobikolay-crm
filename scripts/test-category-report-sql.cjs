@@ -27,7 +27,28 @@ const reports = load("src/services/category-report.ts", {
   "@/lib/report-params": params,
 });
 
+async function verifyIstanbulReportDays() {
+  const now = new Date();
+  for (const period of ["today", "week", "month"]) {
+    const from = params.reportPeriodStart(period, now).toISOString();
+    const until = new Date(params.istanbulToday(now).getTime() + 86400000).toISOString();
+    const [expected] = await db.$queryRaw`SELECT count(*)::int AS n FROM public.activities v
+      JOIN public.agencies a ON a.id=v.agency_id WHERE a.category_id='report-a' AND a.status<>'DELETED'
+      AND v.type='TASK_ASSIGNMENT' AND v.created_at>=${from}::timestamp AND v.created_at<${until}::timestamp`;
+    assert.ok(expected.n > 0);
+    for (const zone of ["UTC", "Europe/Istanbul"]) {
+      const page = await db.$transaction(async tx => {
+        await tx.$queryRaw`SELECT set_config('TimeZone',${zone},true)`;
+        return reports.getOperationPage("report-a", { ...params.emptyReportFilters, period, type:"TASK_ASSIGNMENT", page:1 }, tx, 50, now);
+      });
+      assert.equal(page.total, expected.n, `${period} in database session ${zone}`);
+    }
+  }
+  console.log("PASS Istanbul day, week, and month agree with independent UTC bounds in both database time zones.");
+}
+
 async function run() {
+  await verifyIstanbulReportDays();
   await db.$queryRaw`SELECT 1`;
   durations = [];
   const observations = [];
