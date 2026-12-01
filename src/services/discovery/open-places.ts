@@ -4,7 +4,7 @@ import {
   type OpenDiscoveryRecord, turkeyProvinces,
 } from "@/lib/discovery-data";
 import { DiscoveryProviderError } from "./google-places";
-import { turkeyBoundaryIds,turkeyDistrictChoices } from "./tr-boundaries";
+import { turkeyBoundaryIds,turkeyDistrictBounds,turkeyDistrictChoices } from "./tr-boundaries";
 
 // Turkey is part of the Geofabrik Europe extract. The regional service
 // explicitly permits low-volume commercial use, without an API key.
@@ -89,14 +89,19 @@ function boundaryRelation(parent:string,output:string,level:string,name:string,s
   return `(${keys.flatMap(key=>names.map(value=>`${base}[${quoted(key)}=${quoted(value)}];`)).join("\n")});\nmap_to_area->.${output};`;
 }
 
-function searchBody(search:DiscoverySearch,target:string) {
-  const base=`nwr(area.${target})["name"][!disused][!abandoned]`;
+function searchBody(search:DiscoverySearch,target:string,box?:[number,number,number,number]|null) {
+  const namedFilters='["name"][!disused][!abandoned]';
+  const base=`nwr(${box?box.join(","):`area.${target}`})${namedFilters}`;
+  // With a pinned district rectangle, use indexed tag/name + spatial lookups
+  // first and apply the exact (live) administrative area to the small union
+  // once. Never return candidates merely because they fall in the rectangle.
+  const result=(parts:string[])=>`(${parts.join("\n")})${box?`->.candidates;\nnwr.candidates(area.${target});`:";"}`;
   const normalized=foldDiscovery(search.query);
   const exact=[...new Set(aliases.filter(alias=>alias.words.includes(normalized)).flatMap(alias=>
     alias.value.split("|").map(value=>`${base}[${quoted(alias.tag)}=${quoted(value)}];`)))];
   // A known sector uses only indexed tag equality filters. In particular the
   // hospital query no longer scans all named/tagged objects in the district.
-  if(exact.length)return `(${exact.join("\n")});`;
+  if(exact.length)return result(exact);
 
   // Other terms remain free-text. First identify the named objects in the
   // chosen area, then keep business POIs using fixed-key filters on that set.
@@ -106,7 +111,7 @@ function searchBody(search:DiscoverySearch,target:string) {
   const names=["name","name:tr","name:en","brand","operator"].map(key=>`${base}[${quoted(key)}~${term},i];`);
   const value=normalized.replace(/[ -]+/g,"_");
   const byValue=/^[a-z0-9_]{2,80}$/.test(value)?businessTags.map(key=>`${base}[${quoted(key)}=${quoted(value)}];`):[];
-  return `(${names.join("\n")})->.named;\n(${businessTags.map(key=>`nwr.named[${quoted(key)}];`).concat(byValue).join("\n")});`;
+  return `(${names.join("\n")})->.named;\n${result(businessTags.map(key=>`nwr.named[${quoted(key)}];`).concat(byValue))}`;
 }
 
 export function openPlacesQuery(search:DiscoverySearch) {
@@ -117,6 +122,7 @@ export function openPlacesQuery(search:DiscoverySearch) {
   if(tr&&!province)throw new DiscoveryProviderError(422,"Türkiye için listeden geçerli bir il seçin.");
   const target=search.neighborhood?"neighborhood":"district";
   const indexed=province?turkeyBoundaryIds(province.id,search.district):null;
+  const box=indexed?.district?turkeyDistrictBounds(indexed.district):null;
   // Turkey's 81 provinces and 973 districts are already matched to stable
   // OSM relation IDs in a pinned, licensed administrative dataset. No global
   // name or geometry lookup is necessary for these ordinary searches.
@@ -134,7 +140,7 @@ ${provinceQuery}
 ${districtQuery}
 .district out count;
 ${search.neighborhood?`${boundaryRelation("district","neighborhood",level("8","7|8|9|10|11"),search.neighborhood,tr?"Mahallesi":undefined)}\n.neighborhood out count;`:""}
-${searchBody(search,target)}
+${searchBody(search,target,box)}
 out tags ${search.limit} qt;`;
 }
 

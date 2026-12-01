@@ -57,6 +57,7 @@ test("arbitrary free text with a bounded country, city, district and optional ne
   assert.match(query,/\.neighborhood out count;/);
   assert.match(query,/\["amenity"="dentist"\]/);
   assert.doesNotMatch(query,/\[~/);
+  assert.match(query,/nwr\.candidates\(area\.neighborhood\);/);
   assert.match(query,/out tags 50 qt;/);
   assert.match(osm.openPlacesQuery({...search,neighborhood:"",query:"oto galeriler"}),/\["shop"="car"\]/);
   const hospital=osm.openPlacesQuery({...search,province:"Ankara",district:"Çankaya",neighborhood:"",query:"hastane",limit:5});
@@ -65,12 +66,15 @@ test("arbitrary free text with a bounded country, city, district and optional ne
   assert.doesNotMatch(hospital,/rel\(area\.province\)/);
   assert.match(hospital,/\["amenity"="hospital"\]/);
   assert.match(hospital,/\["healthcare"="hospital"\]/);
+  assert.match(hospital,/nwr\(39\.5[\d]+,32\.5[\d]+,40\.0[\d]+,33\.2[\d]+\)/);
+  assert.match(hospital,/\)->\.candidates;\s*nwr\.candidates\(area\.district\);/);
   assert.doesNotMatch(hospital,/~|\.named/);
   assert.match(hospital,/out tags 5 qt;/);
   const free=osm.openPlacesQuery({...search,neighborhood:"",query:"Zeytin Atölyesi"});
   assert.match(free,/\.district out count;/);
   assert.match(free,/\(i\|I\|ı\|İ/);
   assert.match(free,/nwr\.named\["shop"\]/);
+  assert.match(free,/nwr\.candidates\(area\.district\);/);
   assert.doesNotMatch(free,/\[~/);
   assert.match(osm.openPlacesQuery({...search,neighborhood:"",query:"auto parts"}),/\["shop"="auto_parts"\]/);
   assert.throws(()=>osm.openPlacesQuery({...search,province:"Nonexistent fixture province"}),/geçerli bir il/);
@@ -80,6 +84,7 @@ test("arbitrary free text with a bounded country, city, district and optional ne
   const manualBoundary=osm.openPlacesQuery({...search,province:"Ankara",district:"Yeni İdari Alan",neighborhood:"",query:"hastane"});
   assert.match(manualBoundary,/rel\(area\.province\)/);
   assert.match(manualBoundary,/\["name"="Yeni İdari Alan"\]/);
+  assert.doesNotMatch(manualBoundary,/\.candidates/);
   assert.equal(data.foldDiscovery("ŞEKER IŞIL ÇIĞ"),"seker isil cig");
 });
 
@@ -91,10 +96,15 @@ test("licensed pinned Turkish geography provides 973 districts without an extern
     for(const district of districts){
       const result=trBoundaries.turkeyBoundaryIds(province.id,district.name);
       assert.ok(result?.province>0&&result?.district>0);ids.add(district.id);relations.add(result.district);total++;
+      const box=trBoundaries.turkeyDistrictBounds(result.district);
+      assert.ok(box?.length===4&&box[0]<box[2]&&box[1]<box[3]&&box.every(Number.isFinite));
     }
   }
   assert.equal(total,973);assert.equal(ids.size,973);assert.equal(relations.size,973);
   assert.deepEqual(trBoundaries.turkeyBoundaryIds(6,"cankaya"),{province:223422,district:1812321});
+  const cankayaBox=trBoundaries.turkeyDistrictBounds(1812321);
+  assert.ok(cankayaBox[0]<39.65827&&cankayaBox[1]<32.62651&&cankayaBox[2]>39.93763&&cankayaBox[3]>33.14354);
+  assert.equal(trBoundaries.turkeyDistrictBounds(0),null);
   assert.equal(trBoundaries.turkeyBoundaryIds(34,"Çankaya").district,null);
   assert.equal(trBoundaries.turkeyBoundaryIds(4,"Patnos").district,1780615);
   assert.equal(trBoundaries.turkeyBoundaryIds(45,"Yunusemre").district,3668268);
