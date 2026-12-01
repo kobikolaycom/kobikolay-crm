@@ -1,6 +1,7 @@
 import type { MailingProgress } from "@/services/MailingService";
 
 export type MailingContext={
+  releaseReason:string|null;
   category:{id:string;name:string;firmCount:number};
   accounts:{id:string;name:string;fromEmail:string;updatedAt:string}[];
   templates:{id:string;name:string;content:string;subject:string|null;isDefault:boolean;updatedAt:string}[];
@@ -34,6 +35,7 @@ export type MailingConfiguration={
 export function configurationRevision(context:MailingContext){
   return JSON.stringify([
     context.category,
+    context.releaseReason,
     context.templates.map(t=>[t.id,t.name,t.updatedAt,t.isDefault]),
     context.accounts.map(a=>[a.id,a.name,a.fromEmail,a.updatedAt]),
   ]);

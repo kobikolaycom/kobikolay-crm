@@ -12,10 +12,11 @@ export function ReportExportButton({ categoryId, kind, filters, expectedRows }: 
   const [error, setError] = useState<string | null>(null);
   const query = new URLSearchParams({ category_id: categoryId });
   const active = job?.status === "QUEUED" || job?.status === "RUNNING";
+  const activeJobId = active ? job.id : null;
   useEffect(() => {
-    if (!active || !job) return;
+    if (!activeJobId) return;
     const controller = new AbortController();
-    const id = job.id;
+    const id = activeJobId;
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
       try {
@@ -23,6 +24,7 @@ export function ReportExportButton({ categoryId, kind, filters, expectedRows }: 
         const next = await response.json();
         if (!response.ok) throw new Error(next.error || "Excel durumu alınamadı.");
         if (next.categoryId !== categoryId) throw new Error("Kategori değişti; yeniden deneyin.");
+        if (controller.signal.aborted) return;
         setJob(next);
         if (next.status === "QUEUED" || next.status === "RUNNING") timer = setTimeout(poll, 1000);
       } catch (e) {
@@ -31,7 +33,7 @@ export function ReportExportButton({ categoryId, kind, filters, expectedRows }: 
     }
     timer = setTimeout(poll, 600);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [active, job?.id, categoryId]);
+  }, [activeJobId, categoryId]);
 
   async function prepare() {
     setCreating(true); setError(null); setJob(null);

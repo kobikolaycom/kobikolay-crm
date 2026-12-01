@@ -6,7 +6,7 @@ export type AgencyWithRelations = Prisma.AgencyGetPayload<{
     contacts: true;
     taxInfo: true;
     offers: true;
-    mailLogs: true;
+    mailLogs: { include: { delivery: { select: { accountName: true; fromEmail: true } } } };
     activities: {
       include: {
         creator: { select: { id: true; name: true; role: { select: { name: true } } } };

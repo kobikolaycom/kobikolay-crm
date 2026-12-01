@@ -1,6 +1,7 @@
 "use server";
 
 import { requireMessagingEnabled } from "@/lib/messaging";
+import { errorMessage } from "@/lib/utils";
 import { auth } from "@/auth";
 import { ConversationService } from "@/services/ConversationService";
 import { businessCategoryOrder } from "@/services/BusinessCategoryService";
@@ -54,9 +55,9 @@ export async function addMessageAction(
         try {
           const { InstagramService } = await import("@/services/InstagramService");
           await InstagramService.sendMessage(conversation.contactPhone, content);
-        } catch (error: any) {
+        } catch (error) {
           console.error("[Inbox] Instagram send failed:", error);
-          return { success: false, error: `Instagram mesaj gönderilemedi: ${error.message}` };
+          return { success: false, error: `Instagram mesaj gönderilemedi: ${errorMessage(error, "Gönderim başarısız")}` };
         }
       }
     }
@@ -70,9 +71,9 @@ export async function addMessageAction(
 
     revalidatePath("/inbox");
     return { success: true, message };
-  } catch (err: any) {
+  } catch (err) {
     console.error("[Inbox] addMessageAction general error:", err);
-    return { success: false, error: err.message || "Bilinmeyen bir hata oluştu" };
+    return { success: false, error: errorMessage(err, "Bilinmeyen bir hata oluştu") };
   }
 }
 

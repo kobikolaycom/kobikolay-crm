@@ -27,22 +27,23 @@ import {
   ArrowLeft, Phone, Mail, Globe, MapPin, Building2, FileText,
   Clock, CheckCircle2, Plus, Send, AlertTriangle, StickyNote,
   CalendarPlus, PhoneCall, UserPlus, RefreshCw, ExternalLink,
-  Briefcase, MoreHorizontal, MessageCircle, MessageSquare,
-  RotateCcw, Info, Save, X, Hash, ChevronRight, Search,
-  User, Tag, Calendar, Inbox, Archive, Eye, Star, MailX
+  Briefcase, MessageCircle, MessageSquare,
+  RotateCcw, Info, Save, X,
+  User, Tag, Calendar, Eye, MailX
 } from "lucide-react";
 import { format } from "date-fns";
 import { tr } from "date-fns/locale";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { cn } from "@/lib/utils";
+import type { AgencyWithRelations } from "@/types";
+import type { CallStatus } from "@prisma/client";
+import { cn, errorMessage } from "@/lib/utils";
 import {
   createActivityAction,
   completeTaskAction,
   addNoteAction,
   updateAgencyStatusAction,
   updateAgencyAuthorizedPersonAction,
-  updateAgencyCategoryAction,
   getActiveUsersForAssignAction,
   createAgencyConversationAction,
   addAgencyMessageAction,
@@ -63,6 +64,14 @@ const channelConfig: Record<ChannelType, { label: string; icon: string; color: s
 };
 
 // ─── Status Badge ───
+const callStatusOptions: ReadonlyArray<{ value: CallStatus; label: string }> = [
+  { value: "REACHED", label: "✅ Ulaşıldı" },
+  { value: "NO_ANSWER", label: "📵 Cevap Yok" },
+  { value: "BUSY", label: "⏳ Meşgul" },
+  { value: "WRONG_NUMBER", label: "❌ Yanlış Numara" },
+  { value: "NORMAL", label: "🔄 Tekrar aranacak" },
+];
+
 function statusBadge(status: string) {
   const map: Record<string, { label: string; cls: string }> = {
     ACTIVE: { label: "Aktif", cls: "bg-emerald-100 text-emerald-700 border-emerald-200" },
@@ -132,9 +141,8 @@ interface Conversation {
 }
 
 interface AgencyDetailClientProps {
-  agency: any;
-  categories: any[];
-  notes: any[];
+  agency: AgencyWithRelations;
+  notes: Conversation[];
   conversations: Conversation[];
   activeIntegrations?: {
     whatsapp: boolean;
@@ -146,7 +154,7 @@ interface AgencyDetailClientProps {
 // ══════════════════════════════════════════════════════════
 // ─── MAIN COMPONENT ───
 // ══════════════════════════════════════════════════════════
-export function AgencyDetailClient({ agency, categories = [], notes, conversations: initialConversations, activeIntegrations = { whatsapp: true, instagram: true, messenger: true } }: AgencyDetailClientProps) {
+export function AgencyDetailClient({ agency, notes, conversations: initialConversations, activeIntegrations = { whatsapp: true, instagram: true, messenger: true } }: AgencyDetailClientProps) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [users, setUsers] = useState<{ id: string; name: string | null }[]>([]);
@@ -154,9 +162,6 @@ export function AgencyDetailClient({ agency, categories = [], notes, conversatio
   const [isEditingAuthPerson, setIsEditingAuthPerson] = useState(false);
   const [authPersonValue, setAuthPersonValue] = useState(agency.authorizedPerson || "");
 
-  useEffect(() => {
-    setAuthPersonValue(agency.authorizedPerson || "");
-  }, [agency.authorizedPerson]);
 
   // Tab State - 3 tabs: notes, communication, mails
   const [activeTab, setActiveTab] = useState<"notes" | "communication" | "mails">("notes");
@@ -171,7 +176,7 @@ export function AgencyDetailClient({ agency, categories = [], notes, conversatio
   // Form fields
   const [noteContent, setNoteContent] = useState("");
   const [callContent, setCallContent] = useState("");
-  const [callStatus, setCallStatus] = useState("REACHED");
+  const [callStatus, setCallStatus] = useState<CallStatus>("REACHED");
   const [taskContent, setTaskContent] = useState("");
   const [taskAssignee, setTaskAssignee] = useState("");
   const [taskDueDate, setTaskDueDate] = useState("");
@@ -180,17 +185,15 @@ export function AgencyDetailClient({ agency, categories = [], notes, conversatio
 
   // Completion dialog
   const [showCompleteDialog, setShowCompleteDialog] = useState(false);
-  const [completingTask, setCompletingTask] = useState<any>(null);
+  const [completingTask, setCompletingTask] = useState<AgencyWithRelations["activities"][number] | null>(null);
   const [completionNote, setCompletionNote] = useState("");
 
   // ─── Omnichannel Hub State ───
   const [conversations, setConversations] = useState<Conversation[]>(initialConversations);
   const [hubChannel, setHubChannel] = useState<ChannelType | "ALL">("ALL");
-  const [hubSearch, setHubSearch] = useState("");
   const [selectedConvoId, setSelectedConvoId] = useState<string | null>(null);
   const [hubMessageText, setHubMessageText] = useState("");
   const [hubSending, setHubSending] = useState(false);
-  const hubIsNote = false;
 
   // New Conversation Dialog State
   const [newConvoChannel, setNewConvoChannel] = useState<ChannelType>("WHATSAPP");
@@ -239,13 +242,7 @@ export function AgencyDetailClient({ agency, categories = [], notes, conversatio
     if (c.channelType === "INSTAGRAM" && !activeIntegrations.instagram) return false;
     if (c.channelType === "MESSENGER" && !activeIntegrations.messenger) return false;
     if (hubChannel !== "ALL" && c.channelType !== hubChannel) return false;
-    if (hubSearch) {
-      const term = hubSearch.toLowerCase();
-      const matchName = c.contactName?.toLowerCase().includes(term);
-      const matchPhone = c.contactPhone?.includes(term);
-      const matchChannel = channelConfig[c.channelType]?.label.toLowerCase().includes(term);
-      if (!matchName && !matchPhone && !matchChannel) return false;
-    }
+
     return true;
   });
 
@@ -265,8 +262,8 @@ export function AgencyDetailClient({ agency, categories = [], notes, conversatio
         toast.success("Yetkili kişi güncellendi");
         setIsEditingAuthPerson(false);
         router.refresh();
-      } catch (e: any) {
-        toast.error(e?.message || "Yetkili kişi güncellenemedi");
+      } catch (error) {
+        toast.error(errorMessage(error, "Yetkili kişi güncellenemedi"));
       }
     });
   };
@@ -280,7 +277,7 @@ export function AgencyDetailClient({ agency, categories = [], notes, conversatio
         setShowNoteDialog(false);
         setNoteContent("");
         router.refresh();
-      } catch (e: any) { toast.error(e?.message || "Not eklenemedi"); }
+      } catch (error) { toast.error(errorMessage(error, "Not eklenemedi")); }
     });
   };
 
@@ -292,13 +289,13 @@ export function AgencyDetailClient({ agency, categories = [], notes, conversatio
           agencyId: agency.id,
           type: "CALL_LOG",
           content: callContent.trim(),
-          callStatus: callStatus as any,
+          callStatus,
         });
         toast.success("Çağrı notu eklendi");
         setShowCallDialog(false);
         setCallContent("");
         router.refresh();
-      } catch (e: any) { toast.error(e?.message || "Çağrı notu eklenemedi"); }
+      } catch (error) { toast.error(errorMessage(error, "Çağrı notu eklenemedi")); }
     });
   };
 
@@ -319,7 +316,7 @@ export function AgencyDetailClient({ agency, categories = [], notes, conversatio
         setTaskAssignee("");
         setTaskDueDate("");
         router.refresh();
-      } catch (e: any) { toast.error(e?.message || "Görev atanamadı"); }
+      } catch (error) { toast.error(errorMessage(error, "Görev atanamadı")); }
     });
   };
 
@@ -338,7 +335,7 @@ export function AgencyDetailClient({ agency, categories = [], notes, conversatio
         setReminderContent("");
         setReminderDate("");
         router.refresh();
-      } catch (e: any) { toast.error(e?.message || "Hatırlatıcı oluşturulamadı"); }
+      } catch (error) { toast.error(errorMessage(error, "Hatırlatıcı oluşturulamadı")); }
     });
   };
 
@@ -352,7 +349,7 @@ export function AgencyDetailClient({ agency, categories = [], notes, conversatio
         setCompletingTask(null);
         setCompletionNote("");
         router.refresh();
-      } catch (e: any) { toast.error(e?.message || "Görev tamamlanamadı"); }
+      } catch (error) { toast.error(errorMessage(error, "Görev tamamlanamadı")); }
     });
   };
 
@@ -362,7 +359,7 @@ export function AgencyDetailClient({ agency, categories = [], notes, conversatio
         await updateAgencyStatusAction(agency.id, newStatus);
         toast.success("Durum güncellendi");
         router.refresh();
-      } catch (e: any) { toast.error(e?.message || "Durum güncellenemedi"); }
+      } catch (error) { toast.error(errorMessage(error, "Durum güncellenemedi")); }
     });
   };
 
@@ -391,8 +388,8 @@ export function AgencyDetailClient({ agency, categories = [], notes, conversatio
       setHubMessageText("");
       toast.success("Mesaj gönderildi");
       await refreshConversations();
-    } catch (e: any) {
-      toast.error(e?.message || "Gönderilemedi");
+    } catch (error) {
+      toast.error(errorMessage(error, "Gönderilemedi"));
     } finally {
       setHubSending(false);
     }
@@ -441,16 +438,16 @@ export function AgencyDetailClient({ agency, categories = [], notes, conversatio
         setSelectedConvoId(res.conversation.id);
         setActiveTab("communication");
       }
-    } catch (e: any) {
-      toast.error(e?.message || "Konuşma oluşturulamadı");
+    } catch (error) {
+      toast.error(errorMessage(error, "Konuşma oluşturulamadı"));
     } finally {
       setNewConvoLoading(false);
     }
   };
 
   // Pending tasks
-  const pendingTasks = (agency.activities || []).filter((a: any) => a.status === "PENDING");
-  const completedActivities = (agency.activities || []).filter((a: any) => a.status !== "PENDING");
+  const pendingTasks = (agency.activities || []).filter(a => a.status === "PENDING");
+  const completedActivities = (agency.activities || []).filter(a => a.status !== "PENDING");
 
   // Open conversation count for badge (excluding manual notes)
   const openConvoCount = conversations.filter(c => c.status === "OPEN" && c.channelType !== "MANUAL_NOTE").length;
@@ -674,7 +671,7 @@ export function AgencyDetailClient({ agency, categories = [], notes, conversatio
                       "h-7 w-7 rounded-lg text-rose-600 hover:bg-rose-200 shrink-0 transition-opacity",
                       agency.authorizedPerson ? "opacity-0 group-hover:opacity-100" : "opacity-100"
                     )}
-                    onClick={() => setIsEditingAuthPerson(true)}
+                    onClick={() => { setAuthPersonValue(agency.authorizedPerson || ""); setIsEditingAuthPerson(true); }}
                   >
                     <Plus size={14} />
                   </Button>
@@ -718,7 +715,7 @@ export function AgencyDetailClient({ agency, categories = [], notes, conversatio
                 <Clock size={12} /> Bekleyen Görevler ({pendingTasks.length})
               </h3>
               <div className="space-y-2">
-                {pendingTasks.map((task: any) => (
+                {pendingTasks.map(task => (
                   <div key={task.id} className="bg-white rounded-xl border border-amber-200 p-3 flex items-start justify-between gap-3 shadow-sm">
                     <div className="flex-1">
                       <div className="flex items-center gap-2 mb-1">
@@ -822,15 +819,17 @@ export function AgencyDetailClient({ agency, categories = [], notes, conversatio
                 </div>
 
                 {(() => {
-                  const allItems: any[] = [];
-                  completedActivities.forEach((a: any) => {
+                  const allItems: Array<{
+                    id: string; content: string; date: Date; user: string; callStatus?: CallStatus | null; completionNote?: string | null;
+                  } & ({ type: "activity"; subType: string } | { type: "note"; subType?: never })> = [];
+                  completedActivities.forEach(a => {
                     allItems.push({
                       id: a.id, type: "activity", subType: a.type, content: a.content,
                       date: new Date(a.createdAt), user: a.creator?.name || "Sistem",
                       callStatus: a.callStatus, completionNote: a.completionNote,
                     });
                   });
-                  notes.forEach((n: any) => {
+                  notes.forEach(n => {
                     const lastMsg = n.messages?.[n.messages.length - 1];
                     allItems.push({
                       id: n.id, type: "note", content: lastMsg?.content || "—",
@@ -1237,7 +1236,7 @@ export function AgencyDetailClient({ agency, categories = [], notes, conversatio
 
               {agency.mailLogs?.length > 0 ? (
                 <div className="divide-y divide-slate-100 max-h-[600px] overflow-y-auto">
-                  {agency.mailLogs.map((log: any) => (
+                  {agency.mailLogs.map(log => (
                     <div key={log.id} className="px-6 py-4 hover:bg-slate-50/80 transition-colors group">
                       <div className="flex items-start gap-4">
                         {/* Mail Status Icon */}
@@ -1356,18 +1355,14 @@ export function AgencyDetailClient({ agency, categories = [], notes, conversatio
                     </Badge>
                   </div>
                   <div className="divide-y divide-slate-100 max-h-[300px] overflow-y-auto">
-                    {agency.offers.map((offer: any) => (
+                    {agency.offers.map(offer => (
                       <div key={offer.id} className="px-6 py-3 hover:bg-slate-50 transition-colors flex items-center gap-4">
                         <div className="w-9 h-9 rounded-full bg-indigo-100 flex items-center justify-center shrink-0">
                           <FileText size={16} className="text-indigo-600" />
                         </div>
                         <div className="flex-1 min-w-0">
-                          <p className="text-sm font-bold text-slate-900 truncate">{offer.name || offer.title || `Teklif #${offer.id.slice(0, 6)}`}</p>
-                          {offer.sentAt && (
-                            <p className="text-xs text-slate-400 mt-0.5">
-                              {format(new Date(offer.sentAt), "d MMM yyyy HH:mm", { locale: tr })}
-                            </p>
-                          )}
+                          <p className="text-sm font-bold text-slate-900 truncate">{offer.subject || `Teklif #${offer.id.slice(0, 6)}`}</p>
+
                         </div>
                         <Badge variant="outline" className="text-[10px] font-bold">
                           {offer.status || "Gönderildi"}
@@ -1416,14 +1411,13 @@ export function AgencyDetailClient({ agency, categories = [], notes, conversatio
           <div className="space-y-4 py-2">
             <div className="space-y-2">
               <Label>Çağrı Durumu</Label>
-              <Select value={callStatus} onValueChange={setCallStatus}>
+              <Select value={callStatus} onValueChange={value => {
+                const option = callStatusOptions.find(option => option.value === value);
+                if (option) setCallStatus(option.value);
+              }}>
                 <SelectTrigger className="rounded-xl"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="REACHED">✅ Ulaşıldı</SelectItem>
-                  <SelectItem value="NO_ANSWER">📵 Cevap Yok</SelectItem>
-                  <SelectItem value="BUSY">⏳ Meşgul</SelectItem>
-                  <SelectItem value="WRONG_NUMBER">❌ Yanlış Numara</SelectItem>
-                  <SelectItem value="NORMAL">🔄 Tekrar aranacak</SelectItem>
+                  {callStatusOptions.map(option => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
                 </SelectContent>
               </Select>
             </div>
@@ -1674,7 +1668,7 @@ export function AgencyDetailClient({ agency, categories = [], notes, conversatio
         </DialogContent>
       </Dialog>}
 
-      {showPitchDialog && <MailingComposer categoryId={agency.categoryId} ids={[agency.id]}
+      {showPitchDialog && agency.categoryId && <MailingComposer categoryId={agency.categoryId} ids={[agency.id]}
         onClose={() => { setShowPitchDialog(false); router.refresh(); }} />}
     </div>
   );

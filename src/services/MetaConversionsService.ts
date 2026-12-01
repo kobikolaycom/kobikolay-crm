@@ -43,7 +43,7 @@ export class MetaConversionsService {
     email?: string | null;
     phone?: string | null;
     leadId?: string | null;
-    customData?: Record<string, any>;
+    customData?: Record<string, unknown>;
   }): Promise<{ success: boolean; message: string }> {
     if (await crmResetPaused()) return { success: false, message: crmResetMessage };
     // Meta CAPI ayarlarını DB'den al
@@ -57,7 +57,7 @@ export class MetaConversionsService {
     }
 
     // User data oluştur (hash'lenmiş)
-    const userData: Record<string, any> = {};
+    const userData: { em?: string[]; ph?: string[]; lead_id?: string } = {};
     if (params.email) {
       userData.em = [this.sha256(params.email)];
     }
@@ -69,7 +69,9 @@ export class MetaConversionsService {
     }
 
     // Event payload
+    const testEventCode = metaCapi.testEventCode?.trim();
     const eventPayload = {
+      ...(testEventCode ? {test_event_code: testEventCode} : {}),
       data: [
         {
           event_name: params.eventName,
@@ -84,12 +86,6 @@ export class MetaConversionsService {
         },
       ],
     };
-
-    // Test event code varsa ekle
-    const testEventCode = metaCapi.testEventCode?.trim();
-    if (testEventCode) {
-      (eventPayload as any).test_event_code = testEventCode;
-    }
 
     const url = `https://graph.facebook.com/${this.API_VERSION}/${encodeURIComponent(datasetId)}/events`;
 
@@ -116,7 +112,7 @@ export class MetaConversionsService {
         success: true,
         message: `Olay başarıyla gönderildi. Events received: ${result.events_received || 0}`,
       };
-    } catch (error: any) {
+    } catch {
       console.error("[MetaCAPI] Bağlantı tamamlanamadı.");
       return { success: false, message: "Conversions API bağlantısı tamamlanamadı." };
     }

@@ -1,6 +1,6 @@
 import prisma from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
-import { BulkError, lockPolicy, productionReleased } from "./BulkMailing";
+import { BulkError, lockPolicy, productionReleased, releaseBlockReason, repeatedAddressReason, usedTemplateAddresses, earliestAfterLastAttempt } from "./BulkMailing";
 import {
   accountLimit,
   categoryLimit,
@@ -11,10 +11,12 @@ import {
   recipientProblem,
 } from "@/lib/bulk/policy";
 import { checkDomain } from "@/lib/bulk/dns";
-import { EmailTemplateService } from "./EmailTemplateService";
+import { EmailTemplateService, mailingTemplateTypes } from "./EmailTemplateService";
 import { MailService, MailDeliveryError } from "./MailService";
 import { getBaseUrl } from "@/lib/utils";
 import { renderBulkEmail } from "@/lib/bulk/email";
+import { bulkMessageId, parseBulkMessageId } from "@/lib/bulk/message-id";
+import { mayDispatchToCategory } from "@/lib/agency-role";
 
 type Tx = Prisma.TransactionClient;
 async function pause(tx: Tx, actor: string, reason: string) {
@@ -38,8 +40,8 @@ export async function changePause(actor: string, paused: boolean) {
   await prisma.$transaction(async (tx) => {
     await lockPolicy(tx);
     if (paused) return pause(tx, actor, "Kullanıcı durdurdu");
-    if (!productionReleased())
-      throw new BulkError("Güvenlik kabulü tamamlanmadı.");
+    const blocked = releaseBlockReason();
+    if (blocked) throw new BulkError(blocked);
     await finishExpiredAttempt(tx, new Date());
     if (await tx.bulkJob.count({ where: { state: "DISPATCHING" } }))
       throw new BulkError(
@@ -76,6 +78,7 @@ export async function recordFeedback(
   email: string,
   kind: string,
   jobId?: string,
+  messageId?: string,
 ) {
   email = email.trim().toLowerCase();
   if (
@@ -83,16 +86,22 @@ export async function recordFeedback(
     !email.includes("@")
   )
     throw new BulkError("Bildirim geçersiz.");
+  const reference = messageId === undefined ? null : parseBulkMessageId(messageId);
+  if (messageId !== undefined && (!reference || (jobId && jobId !== reference.jobId)))
+    throw new BulkError("E-posta ileti kimliği gönderim kaydıyla eşleşmedi.");
+  const targetId = reference?.jobId || jobId;
   await prisma.$transaction(async (tx) => {
     await lockPolicy(tx);
     const matches = await tx.bulkJob.findMany({
-      where: { email, ...(jobId ? { id: jobId } : {}), attemptedAt: { not: null } },
-      select: { id: true, state: true },
+      where: { ...(targetId ? { id: targetId } : { email }), attemptedAt: { not: null } },
+      select: { id: true, state: true, email: true, sender: true },
       take: 2,
     });
-    if (jobId && !matches.length)
-      throw new BulkError("Adres ve gönderim kaydı eşleşmedi.");
     const job = matches.length === 1 ? matches[0] : null;
+    if (targetId && (!job || job.email.trim().toLowerCase() !== email))
+      throw new BulkError("Adres ve gönderim kaydı eşleşmedi.");
+    if (reference && (!job?.sender || bulkMessageId(job.id, job.sender) !== reference.canonical))
+      throw new BulkError("E-posta ileti kimliği gönderim kaydıyla eşleşmedi.");
     if (job && job.state !== kind && job.state !== "COMPLAINT") {
       await tx.bulkJob.update({
         where: { id: job.id },
@@ -138,7 +147,8 @@ async function reserve(now: Date) {
       if (!(await tx.bulkJob.count({ where: { state: "QUEUED" } })))
         return { delay: null };
       const attemptedAt = { gte: dayStart(now) };
-      const [global, cat, byAccount] = await Promise.all([
+      const [earliestAttempt, global, cat, byAccount] = await Promise.all([
+        earliestAfterLastAttempt(tx),
         tx.bulkJob.count({ where: { attemptedAt } }),
         tx.bulkJob.groupBy({
           by: ["categoryId"],
@@ -156,6 +166,7 @@ async function reserve(now: Date) {
         new Date(
           Math.max(
             +now,
+            earliestAttempt,
             +(p.nextAt || now),
             global >= p.dailyLimit ? +tomorrow : 0,
           ),
@@ -225,7 +236,7 @@ async function reserve(now: Date) {
           nextAt: new Date(+now + interval(p.minSeconds, p.maxSeconds) * 1000),
         },
       });
-      return { job, accountId: account.id };
+      return { job, accountId: account.id, messageSender: account.fromEmail };
     },
     { timeout: 20000 },
   );
@@ -238,7 +249,8 @@ export async function workOne(
   if (!productionReleased()) return null;
   const claim = await reserve(clock());
   if (!claim.job) return claim.delay ?? null;
-  const { job, accountId } = claim;
+  const { accountId } = claim;
+  const job = { ...claim.job, email: claim.job.email.trim().toLowerCase() };
   // Keep the claim committed even if the function dies after SMTP acceptance.
   // A duplicate callback must never transmit an indeterminate delivery again.
   const sender = await prisma.smtpAccount.findUnique({
@@ -263,7 +275,8 @@ export async function workOne(
         });
         return p.paused ? null : 60;
       }
-      const [account, business, blocked, owner, template] = await Promise.all([
+      const [usedAddresses, account, business, blocked, owner, template] = await Promise.all([
+        usedTemplateAddresses(tx, job.templateId, [job.email], job.id),
         tx.smtpAccount.findFirst({ where: { id: accountId, active: true } }),
         tx.agency.findFirst({
           where: {
@@ -280,21 +293,12 @@ export async function workOne(
           include: { role: true },
         }),
         tx.emailTemplate.findFirst({
-          where: { id: job.templateId, categoryId: job.categoryId },
+          where: { id: job.templateId, categoryId: job.categoryId, category: { in: mailingTemplateTypes } },
         }),
       ]);
       let detail = "";
       let state = "SENT";
-      if (
-        !owner?.isActive ||
-        !(
-          owner.role.name === "Super Admin" ||
-          owner.role.permissions.includes("*") ||
-          (owner.role.permissions.includes("campaigns:manage") &&
-            (owner.role.reportAllCategories ||
-              owner.role.reportCategoryIds.includes(job.categoryId)))
-        )
-      )
+      if (!owner?.isActive || !mayDispatchToCategory(owner.role, job.categoryId))
         detail = "Başlatma yetkisi kaldırıldı.";
       else if (
         !business ||
@@ -305,6 +309,8 @@ export async function workOne(
         )
       )
         detail = "Alıcı, şablon veya ret kaydı değişti.";
+      else if (usedAddresses.has(job.email))
+        detail = repeatedAddressReason;
       else
         detail =
           recipientProblem(
@@ -372,6 +378,7 @@ export async function workOne(
     await MailService.sendEmail({
       to: job.email,
       accountId,
+      messageId: bulkMessageId(job.id, claim.messageSender),
       mailLogId: log.id,
       subject,
       html:

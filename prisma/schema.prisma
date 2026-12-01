@@ -84,6 +84,7 @@ model Agency {
 // The existing Agency IDs remain the category memberships. Common information
 // lives here; legacy readers receive synchronized Agency/Contact projections.
 model Business {
+  instagramUrl     String?  @map("instagram_url")
   id               String   @id @default(cuid())
   companyName      String   @map("company_name")
   documentNo       String?  @map("document_no")

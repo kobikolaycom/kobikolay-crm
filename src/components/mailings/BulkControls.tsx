@@ -16,6 +16,7 @@ type Usage = { name: string; limit: number; used: number };
 type Summary = {
   policy: Policy;
   released: boolean;
+  releaseReason: string | null;
   admin: boolean;
   sent: number;
   used: number;
@@ -74,7 +75,7 @@ export function BulkControls() {
         {!data
           ? "Durum yükleniyor"
           : !data.released
-            ? "Toplu gönderim güvenlik kilidi etkin"
+            ? data.releaseReason
             : data.policy.paused
               ? "Duraklatıldı · " + data.policy.reason
               : "Gönderim açık"}
@@ -136,6 +137,7 @@ export function BulkControls() {
                   required
                   className="block border p-1 w-24"
                   type="number"
+                  min={key === "minSeconds" || key === "maxSeconds" ? 60 : undefined}
                   name={key}
                   defaultValue={data.policy[key as keyof typeof labels]}
                 />

@@ -29,7 +29,7 @@ export async function POST(req: NextRequest) {
     const result = await InstagramService.sendMessage(recipientId, message);
 
     return NextResponse.json({ success: true, data: result });
-  } catch (error: any) {
+  } catch (error) {
     console.error("[Instagram Send] Error:", error);
     return NextResponse.json(
       { error: "Mesaj gönderilemedi" },

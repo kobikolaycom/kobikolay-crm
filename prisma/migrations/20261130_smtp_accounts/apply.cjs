@@ -15,8 +15,8 @@ const header = Buffer.from("KKPG01");
 function backupKey() {
   return hkdfSync("sha256", encryptionKey(), Buffer.from("KobiKolay CRM"), Buffer.from("pg_dump backup v1"), 32);
 }
-function pgEnv() {
-  const uri = new URL(dbUrl);
+function pgEnv(target = dbUrl) {
+  const uri = new URL(target);
   if (!["postgres:", "postgresql:"].includes(uri.protocol)) throw new Error("Direct PostgreSQL connection required for pg_dump");
   const env = { ...process.env, PGDATABASE: decodeURIComponent(uri.pathname.slice(1)),
     PGHOST: uri.hostname, PGPORT: uri.port || "5432", PGUSER: decodeURIComponent(uri.username), PGPASSWORD: decodeURIComponent(uri.password) };
@@ -51,20 +51,20 @@ async function readBackup(path, args, env) {
   child.stdout.resume();
   await Promise.all([done, pipeline(fs.createReadStream(path, { start: prefix.length, end: size - 17 }), decipher, child.stdin)]);
 }
-async function backup(path) {
+async function backup(path, target = dbUrl) {
   // The caller holds a private handle created with O_EXCL. Never overwrite a backup on retry.
   const fh = await fs.promises.open(path, "wx", 0o600);
   try {
     const iv = randomBytes(12);
     const cipher = createCipheriv("aes-256-gcm", backupKey(), iv);
     await fh.write(Buffer.concat([header, iv]));
-    const { child, done } = pg("pg_dump", ["--format=custom"]);
+    const { child, done } = pg("pg_dump", ["--format=custom"], pgEnv(target));
     child.stdin.end();
     const output = fs.createWriteStream(path, { flags: "r+", start: header.length + iv.length });
     await Promise.all([done, pipeline(child.stdout, cipher, output)]);
     await fs.promises.appendFile(path, cipher.getAuthTag());
     await fh.sync();
-    await readBackup(path, ["--file=/dev/null"]);
+    await readBackup(path, ["--file=/dev/null"], pgEnv(target));
   } catch (error) {
     await fs.promises.unlink(path).catch(() => {});
     throw error;

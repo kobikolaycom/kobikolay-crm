@@ -1,9 +1,8 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import {
   Tabs,
-  TabsContent,
   TabsList,
   TabsTrigger
 } from "@/components/ui/tabs";
@@ -20,16 +19,13 @@ import {
   Search,
   Users,
   Eye,
-  ExternalLink,
-  Info,
-  Calendar,
-  CheckCircle2,
-  XCircle
+  Calendar
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { format } from "date-fns";
+import type { Prisma } from "@prisma/client";
 import { tr } from "date-fns/locale";
 
 interface HubEntry {
@@ -44,7 +40,7 @@ interface HubEntry {
   status: string;
   totalSoftwarePrice?: number | null;
   coverLetter?: string | null;
-  metadata?: any;
+  metadata?: Prisma.JsonValue;
 }
 
 function statusBadge(status: string) {
@@ -224,7 +220,7 @@ export default function CommunicationHub({ initialEntries }: { initialEntries: H
                   </div>
                 </div>
 
-                {selectedEntry.metadata && (
+                {Boolean(selectedEntry.metadata) && (
                   <div>
                     <h4 className="text-xs font-bold text-muted-foreground uppercase tracking-widest mb-2">Meta Veriler & Sistem İzleri</h4>
                     <pre className="text-[10px] bg-slate-950 text-slate-300 p-3 rounded-xl overflow-x-auto">

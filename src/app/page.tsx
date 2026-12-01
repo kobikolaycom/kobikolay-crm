@@ -1,5 +1,7 @@
 "use client";
 
+import { loginReturnPath } from "@/lib/login-return";
+import { errorMessage } from "@/lib/utils";
 import { useState, Suspense } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,11 +16,11 @@ function LoginFormContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { status } = useSession();
-  const callbackUrl = searchParams.get("callbackUrl") || "/dashboard";
+  const callbackUrl = searchParams.get("callbackUrl");
 
   useEffect(() => {
     if (status === "authenticated") {
-      router.replace(callbackUrl);
+      router.replace(loginReturnPath(callbackUrl, window.location.origin));
     }
   }, [status, router, callbackUrl]);
 
@@ -45,11 +47,11 @@ function LoginFormContent() {
         toast.success("Giriş başarılı", {
           description: "Dashboard'a yönlendiriliyorsunuz...",
         });
-        router.push(callbackUrl);
+        router.push(loginReturnPath(callbackUrl, window.location.origin));
       }
-    } catch (err: any) {
+    } catch (err) {
       toast.error("Sistemsel Hata", {
-        description: err.message || "Bilinmeyen bir hata oluştu.",
+        description: errorMessage(err, "Bilinmeyen bir hata oluştu."),
       });
     } finally {
       setIsLoading(false);

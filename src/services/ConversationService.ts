@@ -1,5 +1,5 @@
 import prisma from "@/lib/prisma";
-import type { ChannelType, ConversationStatus } from "@prisma/client";
+import type { ChannelType, ConversationStatus, Prisma } from "@prisma/client";
 import { AgencyService } from "@/services/AgencyService";
 
 export interface ConversationFilter {
@@ -15,7 +15,7 @@ export class ConversationService {
    */
   static async getConversations(filter: ConversationFilter = {}) {
     try {
-      const where: Record<string, any> = {};
+      const where: Prisma.ConversationWhereInput = {};
 
       if (filter.channelType) {
         where.channelType = filter.channelType;
@@ -49,7 +49,7 @@ export class ConversationService {
         },
         orderBy: { updatedAt: "desc" },
       });
-    } catch (error) {
+    } catch {
       console.warn("Database connection failed in ConversationService.getConversations");
       return [];
     }
@@ -72,7 +72,7 @@ export class ConversationService {
           },
         },
       });
-    } catch (error) {
+    } catch {
       console.warn("Database connection failed in ConversationService.getConversationDetails");
       return null;
     }

@@ -38,13 +38,14 @@ export async function POST(req: NextRequest) {
           const value = change.value;
           if (!value || !value.messages) continue;
 
-          const contacts = value.contacts || [];
+          const contacts: { wa_id?: string; profile?: { name?: string } }[] =
+            Array.isArray(value.contacts) ? value.contacts : [];
           const messages = value.messages || [];
 
           for (const message of messages) {
             const senderPhone = message.from;
             const messageText = message.text?.body || (message.type ? `[${message.type.toUpperCase()}] Medya/Diğer` : "Mesaj");
-            const contactName = contacts.find((c: any) => c.wa_id === senderPhone)?.profile?.name || "WhatsApp Kullanıcı";
+            const contactName = contacts.find(c => c?.wa_id === senderPhone)?.profile?.name || "WhatsApp Kullanıcı";
 
             if (!senderPhone) continue;
 

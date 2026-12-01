@@ -31,9 +31,9 @@ export function ReportCategorySettings({ categories, selectedId }: {
 
   return (
     <section className="glass-card rounded-2xl p-6 border shadow-sm space-y-4" aria-labelledby="report-settings-title">
-      <h2 id="report-settings-title" className="font-semibold">Rapor Ayarları</h2>
+      <h2 id="report-settings-title" className="font-semibold">Haftalık ve aylık raporlar</h2>
       <form onSubmit={event => { event.preventDefault(); saveCategory(); }} className="space-y-3">
-        <Label htmlFor="report-business-category">Rapor işletme kategorisi</Label>
+        <Label htmlFor="report-business-category">Haftalık ve aylık rapor kategorisi</Label>
         <select
           id="report-business-category"
           className="block w-full sm:max-w-sm rounded-lg border bg-background px-3 py-2 text-sm"
@@ -47,8 +47,8 @@ export function ReportCategorySettings({ categories, selectedId }: {
         </select>
         <p id="report-category-help" className="text-sm text-muted-foreground">
           {categoryId
-            ? `Raporda yalnızca bu kategorinin sıcak fırsatları${messagingEnabled ? ", geciken görevleri ve yanıtsız mesajları" : " ve geciken görevleri"} listelenir.`
-            : `Kategori seçilmediğinde rapora sıcak fırsatlar${messagingEnabled ? ", geciken görevler ve yanıtsız mesajlar" : " ve geciken görevler"} eklenmez.`}
+            ? `Haftalık ve aylık raporlarda yalnızca bu kategorinin sıcak fırsatları${messagingEnabled ? ", geciken görevleri ve yanıtsız mesajları" : " ve geciken görevleri"} listelenir.`
+            : `Kategori seçilmediğinde haftalık ve aylık raporlara sıcak fırsatlar${messagingEnabled ? ", geciken görevler ve yanıtsız mesajlar" : " ve geciken görevler"} eklenmez.`}
         </p>
         <Button type="submit" disabled={pending || categoryId === selectedId}>Rapor ayarını kaydet</Button>
       </form>

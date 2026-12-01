@@ -3,6 +3,8 @@ import Link from "next/link";
 import { Building2, MessageSquare, Send, Calendar, Phone, ClipboardList, ArrowUpRight, Clock } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { PageHeader } from "@/components/layout/PageHeader";
+import { CategoryMailingIndicator } from "@/components/reports/CategoryMailingIndicator";
+import { categoryMailingStatus } from "@/services/category-mailing-status";
 import { CategorySelector } from "@/components/reports/CategorySelector";
 import { ReportExportButton } from "@/components/reports/ReportExportButton";
 import { OperationTable } from "@/components/reports/OperationTable";
@@ -19,7 +21,8 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   const title = <PageHeader title="Dashboard" description="Seçili işletme kategorisinin özeti ve son işlemleri." />;
   const picker = <CategorySelector categories={categories} selectedId={selected?.id} path="/dashboard" notice={notice} />;
   if (!selected) return <div className="space-y-6 p-6 lg:p-8">{title}{picker}<div role="status" className="rounded-2xl border bg-white p-12 text-center text-muted-foreground">Devam etmek için bir kategori seçin</div></div>;
-  const { stats, totalOperations, recentOperations, conversations, tasks } = await getDashboardReport(selected.id);
+  const [report, mailing] = await Promise.all([getDashboardReport(selected.id), categoryMailingStatus(selected.id)]);
+  const { stats, totalOperations, recentOperations, conversations, tasks } = report;
   const statCards = [
     { key: "totalAgencies", label: "Toplam İşletme", value: stats.totalAgencies, icon: Building2, href: `/agents?categoryId=${encodeURIComponent(selected.id)}`, color: "text-primary bg-primary/10" },
     ...(stats.activeConversations !== undefined ? [{ key: "activeConversations", label: "Aktif Sohbetler", value: stats.activeConversations, icon: MessageSquare, color: "text-green-600 bg-green-50" }] : []),
@@ -29,7 +32,8 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   ];
   return <div className="space-y-6 p-6 lg:p-8" data-testid="dashboard-category" data-category-id={selected.id}>
     {title}{picker}
-    <div className="flex flex-wrap gap-3 items-center justify-between"><h2 className="text-lg font-semibold">{selected.name}</h2>
+    <div className="flex flex-wrap gap-3 items-center justify-between"><div className="space-y-1"><h2 className="text-lg font-semibold">{selected.name}</h2>
+      <CategoryMailingIndicator key={selected.id} categoryId={selected.id} initial={mailing} /></div>
       {access?.canExport && <ReportExportButton key={`${selected.id}:${totalOperations}`} categoryId={selected.id} kind="dashboard" filters={emptyReportFilters} expectedRows={totalOperations} />}</div>
     <div className={`grid grid-cols-1 sm:grid-cols-2 gap-4 ${messagingEnabled ? "lg:grid-cols-5" : "lg:grid-cols-4"}`} data-testid="dashboard-stats">
       {statCards.map(card => {

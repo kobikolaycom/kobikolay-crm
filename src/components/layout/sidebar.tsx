@@ -2,6 +2,7 @@
 
 import { messagingEnabled } from "@/lib/messaging";
 import { useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { 
@@ -65,7 +66,7 @@ export function Sidebar({ logoUrl: defaultLogo, categories = [], canDiscover = f
             {isMobileOpen ? <X size={20} /> : <Menu size={20} />}
           </Button>
           {logoUrl ? (
-            <img src={logoUrl} alt="Logo" className="h-6 max-w-[120px] object-contain" />
+            <Image unoptimized width={120} height={24} src={logoUrl} alt="Logo" className="h-6 w-auto max-w-[120px] object-contain" />
           ) : (
             <span className="text-base font-bold bg-gradient-to-r from-primary to-primary/60 bg-clip-text text-transparent">KobiKolay</span>
           )}
@@ -101,7 +102,7 @@ export function Sidebar({ logoUrl: defaultLogo, categories = [], canDiscover = f
         <div className="flex items-center justify-between p-6 border-b">
           {!isCollapsed && (
             logoUrl ? (
-              <img src={logoUrl} alt="Logo" className="h-8 max-w-[160px] object-contain" />
+              <Image unoptimized width={160} height={32} src={logoUrl} alt="Logo" className="h-8 w-auto max-w-[160px] object-contain" />
             ) : (
               <span className="text-xl font-bold bg-gradient-to-r from-primary to-primary/60 bg-clip-text text-transparent">
                 KobiKolay
@@ -109,7 +110,7 @@ export function Sidebar({ logoUrl: defaultLogo, categories = [], canDiscover = f
             )
           )}
           {isCollapsed && logoUrl && (
-            <img src={logoUrl} alt="Logo" className="h-6 w-auto object-contain mx-auto" />
+            <Image unoptimized width={24} height={24} src={logoUrl} alt="Logo" className="h-6 w-auto object-contain mx-auto" />
           )}
           <Button
             variant="ghost"
@@ -145,7 +146,7 @@ export function Sidebar({ logoUrl: defaultLogo, categories = [], canDiscover = f
                   </div>
                   {!isCollapsed && isIsletmelerOpen && (
                     <div className="flex flex-col ml-6 space-y-1 mt-1 border-l pl-2">
-                      {[{id:"all",name:"Tüm işletmeler"},...categories].map(cat => (
+                      {categories.map(cat => (
                         <Link key={cat.id} href={`/agents?categoryId=${cat.id}`}>
                           <div className={cn("px-3 py-2 rounded-lg text-sm transition-all hover:bg-accent hover:text-accent-foreground", pathname === "/agents" && categoryId === cat.id ? "bg-accent/50 text-accent-foreground font-medium" : "text-muted-foreground")}>
                             {cat.name}
@@ -189,7 +190,7 @@ export function Sidebar({ logoUrl: defaultLogo, categories = [], canDiscover = f
           <aside className="fixed inset-y-0 left-0 z-50 w-[280px] overflow-y-auto bg-background border-r p-6 shadow-xl md:hidden animate-in slide-in-from-left duration-300">
             <div className="flex items-center justify-between mb-8">
               {logoUrl ? (
-                <img src={logoUrl} alt="Logo" className="h-8 max-w-[160px] object-contain" />
+                <Image unoptimized width={160} height={32} src={logoUrl} alt="Logo" className="h-8 w-auto max-w-[160px] object-contain" />
               ) : (
                 <span className="text-2xl font-bold text-primary">KobiKolay</span>
               )}
@@ -218,7 +219,7 @@ export function Sidebar({ logoUrl: defaultLogo, categories = [], canDiscover = f
                       </div>
                       {isIsletmelerOpen && (
                         <div className="flex flex-col ml-8 space-y-2 border-l-2 pl-4">
-                          {[{id:"all",name:"Tüm işletmeler"},...categories].map(cat => (
+                          {categories.map(cat => (
                             <Link key={cat.id} href={`/agents?categoryId=${cat.id}`} onClick={toggleMobile}>
                               <div className="py-2 text-base text-muted-foreground hover:text-primary">{cat.name}</div>
                             </Link>

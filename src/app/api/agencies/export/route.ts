@@ -1,3 +1,4 @@
+import { excelDownloadStream } from "@/lib/excel-transfer";
 import * as XLSX from "xlsx";
 import prisma from "@/lib/prisma";
 import { requireAgencyActor,agencyCategory,AgencyAccessError } from "@/lib/agency-access";
@@ -16,7 +17,7 @@ function stage(value:string|null) { return value ? stageLabels[value as keyof ty
 
 async function exportList(categoryId:string,params:URLSearchParams,selection?:unknown) {
   const actor=await requireAgencyActor("canExport");
-  const category=categoryId==="all"?null:await agencyCategory(actor,categoryId);
+  const category=await agencyCategory(actor,categoryId);
   const filters=parseAgencyListParams(params,categoryId);
   const error=validateAgencyScope(filters);
   if (error) throw new AgencyAccessError(400,error);
@@ -25,33 +26,20 @@ async function exportList(categoryId:string,params:URLSearchParams,selection?:un
     const rows=await exportCategoryAgencies({...filters,allowedCategoryIds:actor.allowedCategoryIds},tx,selected?.ids);
     return {rows,sources:await discoverySourcesForBusinesses(tx,rows.map(row=>row.businessId))};
   },{isolationLevel:"RepeatableRead",timeout:180000});
-  let workbook:XLSX.WorkBook;
-  if (category) {
-    workbook=XLSX.read(exportBusinessWorkbook(category.formType,rows.map(row=>businessExportValues(category.formType,row))),{type:"buffer"});
-    const process=XLSX.utils.aoa_to_sheet([
-      ["İşletme adı","Kategori","Temsilci","Satış aşaması","Mail durumu","Etkileşim","Son gönderim","Son kampanya","Arama durumu","Son arama","Sonraki takip","Sonraki işlem"],
-      ...rows.map(row=>[row.companyName,category.name,row.representativeName||"Atanmamış",stage(row.salesStage),
-        mailStateLabels[row.mailStatus||"none"]||row.mailStatus||"—",engagementLabels[row.mailInteraction||"no_mail"]||"—",
-        turkeyDate(row.mailDate),row.campaignName||"",callLabels[row.callStatus||"none"]||"—",turkeyDate(row.callDate),
-        turkeyDate(row.followUp),row.nextAction||""]),
-    ]);
-    XLSX.utils.book_append_sheet(workbook,process,"Kategori süreci");
-  } else {
-    workbook=XLSX.utils.book_new();
-    const sheet=XLSX.utils.aoa_to_sheet([
-      ["İşletme adı","Belge no","Sektör","Yetkili kişi","İl","İlçe","Adres","Telefon","E-posta","Kategoriler"],
-      ...rows.map(row=>[row.companyName,row.documentNo||"",row.sector||"",row.authorizedPerson||"",
-        row.contacts.map(c=>c.province||"").join("\n"),row.contacts.map(c=>c.district||"").join("\n"),
-        row.contacts.map(c=>c.address||"").join("\n"),row.contacts.map(c=>c.phone||"").join("\n"),
-        row.contacts.map(c=>c.email||"").join("\n"),row.memberships.map(c=>c.name).join(", ")]),
-    ]);
-    sheet["!cols"]=[42,20,24,28,20,20,45,24,36,48].map(wch=>({wch}));
-    XLSX.utils.book_append_sheet(workbook,sheet,"Veri");
-  }
+  const workbook=XLSX.read(exportBusinessWorkbook(category.formType,rows.map(row=>businessExportValues(category.formType,row))),{type:"buffer"});
+  const process=XLSX.utils.aoa_to_sheet([
+    ["İşletme adı","Kategori","Temsilci","Satış aşaması","Mail durumu","Etkileşim","Son gönderim","Son kampanya","Arama durumu","Son arama","Sonraki takip","Sonraki işlem"],
+    ...rows.map(row=>[row.companyName,category.name,row.representativeName||"Atanmamış",stage(row.salesStage),
+      mailStateLabels[row.mailStatus||"none"]||row.mailStatus||"—",engagementLabels[row.mailInteraction||"no_mail"]||"—",
+      turkeyDate(row.mailDate),row.campaignName||"",callLabels[row.callStatus||"none"]||"—",turkeyDate(row.callDate),
+      turkeyDate(row.followUp),row.nextAction||""]),
+  ]);
+  XLSX.utils.book_append_sheet(workbook,process,"Kategori süreci");
+
   appendDiscoverySources(workbook,sources);
   const bytes=XLSX.write(workbook,{type:"buffer",bookType:"xlsx",compression:true}) as Buffer;
-  const slug=(category?.slug||"tum-isletmeler").replace(/[^a-z0-9_-]/gi,"-");
-  return new Response(new Uint8Array(bytes),{headers:{"Content-Type":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  const slug=category.slug.replace(/[^a-z0-9_-]/gi,"-");
+  return new Response(excelDownloadStream(bytes),{headers:{"Content-Type":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     "Content-Disposition":'attachment; filename="isletmeler-'+slug+'.xlsx"',"Cache-Control":"private, no-store","X-Export-Row-Count":String(rows.length)}});
 }
 
@@ -59,7 +47,7 @@ export async function GET(request:Request) {
   try {
     const params=new URL(request.url).searchParams;
     const categoryId=params.get("categoryId")?.trim();
-    if (!categoryId) throw new AgencyAccessError(400,"Excel için bir kategori veya Tüm işletmeler seçin.");
+    if (!categoryId) throw new AgencyAccessError(400,"Excel için bir kategori seçin.");
     return await exportList(categoryId,params);
   } catch(error) { return agencyApiError(error); }
 }

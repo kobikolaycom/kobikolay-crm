@@ -1,15 +1,15 @@
-import { auth } from "@/auth";
 import prisma from "@/lib/prisma";
 import {
   inspectSelection,
   confirmRun,
   productionReleased,
+  releaseBlockReason,
   BulkError,
   lockPolicy,
 } from "@/services/BulkMailing";
 import { changePause, recordFeedback } from "@/services/BulkWorker";
 import { wakeWorker } from "@/lib/bulk/wake";
-import { accountLimit, dayStart } from "@/lib/bulk/policy";
+import { accountLimit, dayStart, minimumIntervalSeconds, safeInterval } from "@/lib/bulk/policy";
 import { checkDomain } from "@/lib/bulk/dns";
 import { z } from "zod";
 import { agencyActor,agencyCategory,AgencyAccessError } from "@/lib/agency-access";
@@ -18,24 +18,6 @@ import type { Prisma } from "@prisma/client";
 import { requireCrmWrites } from "@/lib/crm-reset-maintenance";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
-async function identity() {
-  const id = (await auth())?.user?.id;
-  if (!id) return null;
-  const user = await prisma.user.findFirst({
-    where: { id, isActive: true },
-    include: { role: true },
-  });
-  if (!user) return null;
-  const admin =
-    user.role.name === "Super Admin" || user.role.permissions.includes("*");
-  return {
-    id,
-    admin,
-    manage: admin || user.role.permissions.includes("campaigns:manage"),
-    all: admin || user.role.reportAllCategories,
-    ids: user.role.reportCategoryIds,
-  };
-}
 const policySchema = z
   .object({
     dailyLimit: z.number().int().min(1).max(100000),
@@ -47,15 +29,16 @@ const policySchema = z
   })
   .refine((v) => v.minSeconds <= v.maxSeconds && v.startHour < v.endHour);
 export async function GET(req: Request) {
-  const u = await identity();
+  const u = await agencyActor();
   if (!u) return new Response(null, { status: 401 });
   const p = await prisma.bulkPolicy.findUniqueOrThrow({ where: { id: 1 } });
-  if (!u.admin)
+  if (!u.canManageBulkSettings)
     return Response.json({
       policy: { paused: p.paused, reason: p.reason },
       released: productionReleased(),
+      releaseReason: releaseBlockReason(),
       admin: false,
-    });
+    }, { headers: { "Cache-Control": "private, no-store" } });
   const now = new Date(),
     attemptedAt = { gte: dayStart(now) };
   const params = new URL(req.url).searchParams;
@@ -164,7 +147,8 @@ export async function GET(req: Request) {
     {
       admin: true,
       released: productionReleased(),
-      policy: p,
+      releaseReason: releaseBlockReason(),
+      policy: { ...p, ...safeInterval(p.minSeconds, p.maxSeconds) },
       sent,
       queued,
       used,
@@ -186,7 +170,7 @@ export async function GET(req: Request) {
   );
 }
 export async function POST(req: Request) {
-  const u = await identity();
+  const u = await agencyActor();
   if (!u) return new Response(null, { status: 401 });
   try {
     const data = await req.json();
@@ -194,22 +178,15 @@ export async function POST(req: Request) {
       await changePause(u.id, true);
       return Response.json({ ok: true });
     }
-    if (!u.manage)
+    if (!u.canView || !u.canMail)
       return Response.json(
         { error: "Gönderim yetkisi gerekli." },
         { status: 403 },
       );
     if (["preview", "confirm"].includes(data.action)) {
-      if (!u.all && !u.ids.includes(data.categoryId))
-        return new Response(null, { status: 403 });
-      if (typeof data.categoryId !== "string" || !data.categoryId || data.categoryId === "all")
-        throw new BulkError("Gönderim yapılacak kategoriyi seçin.");
-      const actor = data.workspaceSelection ? await agencyActor(u.id) : null;
-      if (data.workspaceSelection && (!actor?.canView || !actor.canMail))
-        throw new AgencyAccessError(403,"Gönderim yetkisi gerekli.");
-      if (actor) await agencyCategory(actor,data.categoryId);
-      const resolveIds = actor ? async (tx: Prisma.TransactionClient) =>
-        (await resolveSelection(actor,data.categoryId,data.workspaceSelection,tx)).ids : undefined;
+      await agencyCategory(u, data.categoryId);
+      const resolveIds = data.workspaceSelection ? async (tx: Prisma.TransactionClient) =>
+        (await resolveSelection(u,data.categoryId,data.workspaceSelection,tx)).ids : undefined;
       if (data.action === "preview") {
         const approved=resolveIds ? {...data,ids:await resolveIds(prisma)} : data;
         if (Array.isArray(approved.ids) && approved.ids.length === 0)
@@ -236,8 +213,10 @@ export async function POST(req: Request) {
       await wakeWorker();
       return Response.json({ id });
     }
-    if (!u.admin) return new Response(null, { status: 403 });
+    if (!u.canManageBulkSettings) return new Response(null, { status: 403 });
     if (data.action === "resume") {
+      const blocked = releaseBlockReason();
+      if (blocked) throw new BulkError(blocked);
       const accounts = await prisma.smtpAccount.findMany({
         where: { active: true },
         select: { fromEmail: true, dkimSelector: true },
@@ -256,6 +235,8 @@ export async function POST(req: Request) {
       await wakeWorker();
     } else if (data.action === "policy") {
       const settings = policySchema.parse(data.settings);
+      if (settings.minSeconds < minimumIntervalSeconds)
+        throw new BulkError(`Gönderimler arasında en az ${minimumIntervalSeconds} saniye olmalı.`);
       await prisma.$transaction(async (tx) => {
         await lockPolicy(tx);
         const before = await tx.bulkPolicy.findUniqueOrThrow({

@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
+import { mailingTemplateTypes } from "./EmailTemplateService";
 import {
   accountLimit,
   categoryLimit,
@@ -8,13 +9,18 @@ import {
   windowStart,
   recipientProblem,
   isValidRecipientEmail,
+  minimumIntervalSeconds,
+  safeInterval,
 } from "@/lib/bulk/policy";
 
 export class BulkError extends Error {}
-export const productionReleased = () =>
-  process.env.VERCEL_ENV === "production"
-    ? process.env.CRM_BULK_RELEASE !== "disabled"
-    : !process.env.VERCEL_ENV && process.env.CRM_BULK_RELEASE === "approved-v1";
+export function releaseBlockReason() {
+  if (process.env.VERCEL_ENV && process.env.VERCEL_ENV !== "production")
+    return "Bu önizleme ortamında toplu e-posta gönderimi kapalı.";
+  return process.env.CRM_BULK_RELEASE === "approved-v1"
+    ? null : "Toplu gönderim için yayın onayı verilmedi. Bekleyen e-postalar gönderilmeyecek.";
+}
+export const productionReleased = () => releaseBlockReason() === null;
 export const lockPolicy = (tx: Prisma.TransactionClient) =>
   tx.$queryRaw`SELECT id FROM bulk_policy WHERE id=1 FOR UPDATE`;
 export type BulkSelection = {
@@ -23,6 +29,44 @@ export type BulkSelection = {
   accountIds: string[];
   ids: string[];
 };
+// Legacy campaigns stored the actual address in their recipient snapshot.
+// A company's current contact address may have changed since that delivery.
+export async function usedTemplateAddresses(
+  db: Prisma.TransactionClient, templateId: string, emails: string[], currentJobId?: string,
+) {
+  const addresses = [...new Set(emails.filter(Boolean))];
+  if (!addresses.length) return new Set<string>();
+  const history = await db.$queryRaw<{ email: string }[]>`
+    SELECT lower(btrim(j.email)) AS email FROM bulk_jobs j
+    WHERE j."templateId" = ${templateId} AND lower(btrim(j.email)) = ANY(${addresses}::text[])
+      AND j.state NOT IN ('SKIPPED', 'CANCELLED')
+      ${currentJobId ? Prisma.sql`AND j.id <> ${currentJobId} AND j.state <> 'QUEUED'` : Prisma.empty}
+    UNION
+    SELECT lower(btrim(recipient->>'email')) FROM campaigns c
+    CROSS JOIN LATERAL jsonb_array_elements(
+      CASE WHEN jsonb_typeof(c.recipients) = 'array' THEN c.recipients ELSE '[]'::jsonb END
+    ) recipient
+    WHERE c.template_id = ${templateId} AND lower(btrim(recipient->>'email')) = ANY(${addresses}::text[])
+      AND EXISTS (SELECT 1 FROM campaign_logs l WHERE l.campaign_id = c.id
+        AND l.agency_id = recipient->>'id' AND l.status = 'SENT')
+  `;
+  return new Set(history.map(row => row.email));
+}
+
+export const repeatedAddressReason = "Bu şablon aynı e-posta adresi için seçildi, kuyruğa alındı veya gönderildi.";
+
+// Apply the minimum even to a queue whose old settings scheduled the next
+// callback too early. The worker may be invoked several times in one minute.
+export async function earliestAfterLastAttempt(db: Prisma.TransactionClient) {
+  const last = await db.bulkJob.findFirst({
+    where: { attemptedAt: { not: null } }, orderBy: { attemptedAt: "desc" },
+    select: { attemptedAt: true, finishedAt: true },
+  });
+  return last?.attemptedAt
+    ? Math.max(+last.attemptedAt, +(last.finishedAt || last.attemptedAt)) + minimumIntervalSeconds * 1000
+    : 0;
+}
+
 export async function inspectSelection(
   db: Prisma.TransactionClient,
   input: BulkSelection,
@@ -40,8 +84,8 @@ export async function inspectSelection(
   )
     throw new BulkError("Kategori, şablon, hesap ve alıcı seçin.");
   const [template, accounts, rows, policy] = await Promise.all([
-    db.emailTemplate.findFirstOrThrow({
-      where: { id: templateId, categoryId },
+    db.emailTemplate.findFirst({
+      where: { id: templateId, categoryId, category: { in: mailingTemplateTypes } },
       include: { businessCategory: { select: { name: true } } },
     }),
     db.smtpAccount.findMany({
@@ -62,6 +106,7 @@ export async function inspectSelection(
       select: {
         id: true,
         companyName: true,
+        status: true,
         isUnsubscribed: true,
         unsubscribeToken: true,
         authorizedPerson: true,
@@ -74,13 +119,15 @@ export async function inspectSelection(
     }),
     db.bulkPolicy.findUniqueOrThrow({ where: { id: 1 } }),
   ]);
+  if (!template) throw new BulkError("Bu kategoride gönderime uygun şablon bulunamadı.");
   if (accounts.length !== new Set(accountIds).size)
     throw new BulkError("Seçilen SMTP hesaplarını kontrol edin.");
   const text = (template.subject || "") + " " + template.content;
   const emails = rows.flatMap((a) =>
     a.contacts.map((c) => c.email?.trim().toLowerCase() || ""),
   );
-  const [blocks, prior, earlier] = await Promise.all([
+  const [addresses, blocks, prior, earlier] = await Promise.all([
+    usedTemplateAddresses(db, templateId, emails),
     db.bulkSuppression.findMany({
       where: { email: { in: emails } },
       select: { email: true },
@@ -116,12 +163,16 @@ export async function inspectSelection(
         ? "Abonelikten çıktı"
         : excluded.has(email)
           ? "Adres engel listesinde"
-          : recipientProblem(text, a, email);
+          : recipientProblem(text, a, email) || (addresses.has(email) ? repeatedAddressReason : null);
     if (reason) warnings.push({ name: a.companyName, reason });
-    else recipients.push({ id: a.id, email, companyName: a.companyName });
+    else {
+      addresses.add(email);
+      recipients.push({ id: a.id, email, companyName: a.companyName });
+    }
   }
   const attemptedAt = { gte: dayStart(now) };
-  const [all, categoryCounts, groups, pending, senders] = await Promise.all([
+  const [earliestAttempt, all, categoryCounts, groups, pending, senders] = await Promise.all([
+    earliestAfterLastAttempt(db),
     db.bulkJob.count({ where: { attemptedAt } }),
     db.bulkJob.groupBy({
       by: ["categoryId"],
@@ -170,7 +221,8 @@ export async function inspectSelection(
     remaining: recipients.length,
   };
   const schedule: { date: string; count: number }[] = [];
-  let day = new Date(Math.max(+now, +(policy.nextAt || now)));
+  const { maxSeconds } = safeInterval(policy.minSeconds, policy.maxSeconds);
+  let day = new Date(Math.max(+now, earliestAttempt, +(policy.nextAt || now)));
   while (own.remaining) {
     const start = windowStart(day, policy),
       midnight = dayStart(start),
@@ -194,7 +246,7 @@ export async function inspectSelection(
       policy.dailyLimit - (sameDay ? all : 0),
       Math.ceil(
         (+midnight + policy.endHour * 3600000 - +start) /
-          (1000 * policy.maxSeconds),
+          (1000 * maxSeconds),
       ),
     );
     for (const g of [...ahead, own]) {
@@ -290,8 +342,8 @@ export async function confirmRun(
   signature: string,
   resolveIds?: (tx: Prisma.TransactionClient) => Promise<string[]>,
 ) {
-  if (!productionReleased())
-    throw new BulkError("Toplu gönderim güvenlik kilidi etkin.");
+  const blocked = releaseBlockReason();
+  if (blocked) throw new BulkError(blocked);
   if (
     !/^[0-9a-f-]{36}$/i.test(id) ||
     typeof signature !== "string" ||

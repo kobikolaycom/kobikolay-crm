@@ -19,7 +19,7 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 const id = z.string().min(1).max(200);
 const values = z.record(z.string(),z.string().max(8000));
-const detail = z.object({businessId:id,agencyId:id.optional(),categoryId:id.optional()});
+const detail = z.object({businessId:id,agencyId:id.optional(),categoryId:id});
 const process = z.object({agencyId:id,categoryId:id});
 const bulk = z.object({categoryId:id,kind:z.enum(["assign","stage","remove","delete"]),
   value:z.string().max(200).nullable().optional(),selection:agencySelectionSchema,signature:z.string().optional()});
@@ -69,8 +69,7 @@ export async function POST(request:Request) {
     if (data.action==="bulkPreview" || data.action==="bulkApply") {
       const destructive=data.kind==="remove" || data.kind==="delete";
       const actor=await requireAgencyActor(destructive?"canDelete":"canEdit");
-      if (data.categoryId==="all" && data.kind!=="delete") throw new AgencyAccessError(400,"İşlem yapılacak kategoriyi seçin.");
-      if (data.categoryId!=="all") await agencyCategory(actor,data.categoryId);
+      await agencyCategory(actor,data.categoryId);
       const value=data.value??null;
       if (data.kind==="stage") validStage(value);
       const applying=data.action==="bulkApply";

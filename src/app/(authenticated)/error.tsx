@@ -6,10 +6,10 @@ import { AlertTriangle } from 'lucide-react';
 
 export default function Error({
   error,
-  reset,
+  retry,
 }: {
   error: Error & { digest?: string };
-  reset: () => void;
+  retry: () => void;
 }) {
   useEffect(() => {
     console.error('Application error:', error);
@@ -22,7 +22,7 @@ export default function Error({
       <p className="text-sm text-slate-500 max-w-md text-center">
         Sayfa yüklenirken beklenmeyen bir hata oluştu. Lütfen tekrar deneyin.
       </p>
-      <Button onClick={reset} variant="outline">
+      <Button onClick={retry} variant="outline">
         Tekrar Dene
       </Button>
     </div>

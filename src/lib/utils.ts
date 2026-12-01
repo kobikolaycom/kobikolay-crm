@@ -23,23 +23,18 @@ export function escapeHtml(str: string): string {
  * Standardized across all services — single source of truth.
  */
 export function getBaseUrl(): string {
-  // Try to get host from request headers dynamically (Server side only)
-  if (typeof window === "undefined") {
+  const configured = process.env.NEXT_PUBLIC_APP_URL || process.env.NEXTAUTH_URL;
+  if (configured) {
     try {
-      const { headers } = require("next/headers");
-      const host = headers().get("host");
-      if (host) {
-        if (host.includes("localhost") || host.includes("127.0.0.1")) {
-          return `http://${host}`;
-        }
-      }
-    } catch {}
+      const url = new URL(configured);
+      if (["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) return url.origin;
+    } catch {
+      // Use the deployed origin when no valid development URL is configured.
+    }
   }
-
-  const envUrl = process.env.NEXT_PUBLIC_APP_URL || process.env.NEXTAUTH_URL;
-  if (envUrl && (envUrl.includes("localhost") || envUrl.includes("127.0.0.1"))) {
-    return envUrl;
-  }
-
   return "https://kobikolay-crm.vercel.app";
+}
+
+export function errorMessage(error: unknown, fallback: string): string {
+  return error instanceof Error && error.message ? error.message : fallback;
 }

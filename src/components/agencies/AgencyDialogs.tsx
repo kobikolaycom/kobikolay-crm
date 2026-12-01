@@ -1,4 +1,5 @@
 "use client";
+import { importSizeMessage } from "@/lib/excel-transfer";
 import { useRef,useState } from "react";
 import { Download,Upload,AlertCircle,CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -28,7 +29,7 @@ function Notice({message,ok=false}:{message:string;ok?:boolean}){
   return <div role={ok?"status":"alert"} className={"flex gap-2 items-start rounded-md p-3 text-sm whitespace-pre-line break-words "+(ok?"bg-emerald-50 text-emerald-800":"bg-red-50 text-red-800")}>{ok?<CheckCircle2 className="size-4 shrink-0 mt-0.5"/>:<AlertCircle className="size-4 shrink-0 mt-0.5"/>}<div className="min-w-0">{message}</div></div>;
 }
 export function NewBusinessDialog({categories,initialCategoryId,onClose,onDone}:{categories:WorkspaceCategory[];initialCategoryId:string;onClose:()=>void;onDone:(categoryId:string,message:string)=>void}){
-  const [categoryId,setCategory]=useState(initialCategoryId==="all"?"":initialCategoryId);
+  const [categoryId,setCategory]=useState(initialCategoryId);
   const [values,setValues]=useState<BusinessFormValues>({});
   const [busy,setBusy]=useState(false);
   const lock=useRef(false);
@@ -57,7 +58,7 @@ type ImportResult={
   total:number;createdBusinesses:number;linkedBusinesses:number;existingBusinesses:number;errors:number;examplesSkipped:number;created:number;skipped:number;
   mapping:{field:string;source:string|null;required:boolean}[];
   sample:{rowNumber:number;name:string;result:"new"|"linked"|"existing"|"error"|"example";reason?:string}[];
-  issues:{rowNumber:number;reason:string}[];categoryName:string;signature:string;
+  examples:{rowNumber:number;name:string}[];issues:{rowNumber:number;reason:string}[];categoryName:string;signature:string;
 };
 const importLabels={new:"Yeni işletme",linked:"Kategoriye eklenecek",existing:"Zaten kayıtlı",error:"Hatalı",example:"Örnek"};
 function ImportCounts({result,finished=false}:{result:ImportResult;finished?:boolean}){
@@ -68,8 +69,23 @@ function ImportCounts({result,finished=false}:{result:ImportResult;finished?:boo
   ];
   return <dl className="grid grid-cols-2 sm:grid-cols-3 gap-2">{data.map(([label,value])=><div key={label} className="rounded-md bg-slate-50 border p-2"><dt className="text-xs text-slate-600">{label}</dt><dd className="font-semibold text-slate-900 tabular-nums">{fmt(value)}</dd></div>)}</dl>;
 }
-export function ImportDialog({categories,initialCategoryId,onClose,onDone}:{categories:WorkspaceCategory[];initialCategoryId:string;onClose:()=>void;onDone:(id:string)=>void}){
-  const [categoryId,setCategory]=useState(initialCategoryId==="all"?"":initialCategoryId);
+function SkippedExamples({rows}:{rows:ImportResult["examples"]}) {
+  const [page,setPage]=useState(0);
+  const pageSize=50;
+  if (!rows.length) return null;
+  const pages=Math.ceil(rows.length/pageSize);
+  return <details className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+    <summary className="cursor-pointer font-medium">Örnek olarak atlanan satırlar ({fmt(rows.length)})</summary>
+    <p className="mt-2">İlk hücresi ÖRNEK ile başlayan bu satırlar aktarılmaz. Gerçek bir işletme varsa onaylamadan önce dosyayı kontrol edin.</p>
+    <ul className="my-2 max-h-40 overflow-y-auto space-y-1">{rows.slice(page*pageSize,(page+1)*pageSize).map(row=>
+      <li key={row.rowNumber} className="break-words">Satır {row.rowNumber} · {row.name}</li>)}</ul>
+    {pages>1&&<div className="flex items-center gap-2"><Button size="sm" variant="outline" disabled={!page} onClick={()=>setPage(page-1)}>Önceki</Button>
+      <span>{page+1} / {pages}</span><Button size="sm" variant="outline" disabled={page+1>=pages} onClick={()=>setPage(page+1)}>Sonraki</Button></div>}
+  </details>;
+}
+
+export function ImportDialog({categories,initialCategoryId,onClose,onDone,limit}:{limit:number;categories:WorkspaceCategory[];initialCategoryId:string;onClose:()=>void;onDone:(id:string)=>void}){
+  const [categoryId,setCategory]=useState(initialCategoryId);
   const [file,setFile]=useState<File|null>(null);
   const [preview,setPreview]=useState<ImportResult|null>(null);
   const [result,setResult]=useState<ImportResult|null>(null);
@@ -96,7 +112,12 @@ export function ImportDialog({categories,initialCategoryId,onClose,onDone}:{cate
       <div className="space-y-4">
         <div className="grid gap-3 sm:grid-cols-2">
           <CategoryField categories={categories} value={categoryId} disabled={busy||!!result} onChange={id=>{setCategory(id);reset();setFile(null);if(fileInput.current)fileInput.current.value="";}}/>
-          <label className="grid gap-1.5 text-sm font-medium text-slate-700">Excel dosyası<Input ref={fileInput} type="file" accept=".xlsx,.xls" disabled={!categoryId||busy||!!result} onChange={e=>{setFile(e.target.files?.[0]||null);reset();}}/></label>
+          <label className="grid gap-1.5 text-sm font-medium text-slate-700">Excel dosyası<Input ref={fileInput} type="file" accept=".xlsx,.xls" disabled={!categoryId||busy||!!result} onChange={e=>{
+            reset();
+            const picked=e.currentTarget.files?.[0] || null;
+            if(picked && picked.size>limit){setFile(null);e.currentTarget.value="";setError(importSizeMessage(limit));}
+            else setFile(picked);
+          }}/></label>
         </div>
         {categoryId&&<a className="inline-flex items-center gap-2 text-sm text-blue-700 underline underline-offset-4" href={"/api/agencies/import/template?categoryId="+encodeURIComponent(categoryId)}><Download className="size-4"/>Seçili formun örnek Excel dosyasını indir</a>}
         <Notice message={error}/>
@@ -106,6 +127,7 @@ export function ImportDialog({categories,initialCategoryId,onClose,onDone}:{cate
           return <div className="space-y-3">
             <h3 className="font-semibold text-sm">{result?"Aktarım tamamlandı":"Önizleme"} · {summary.categoryName} · {fmt(summary.total)} satır</h3>
             <ImportCounts result={summary} finished={!!result}/>
+            <SkippedExamples rows={summary.examples}/>
             <details open={!result} className="border rounded-md p-3 text-sm">
               <summary className="font-medium cursor-pointer">Alan eşlemesi</summary>
               <div className="grid grid-cols-2 gap-2 mt-3 text-xs">{summary.mapping.map(field=><div key={field.field} className="contents"><span className="text-slate-600">{field.field}{field.required?" *":""}</span><span>{field.source||"Opsiyonel sütun yok"}</span></div>)}</div>
@@ -127,7 +149,7 @@ export function ImportDialog({categories,initialCategoryId,onClose,onDone}:{cate
 }
 
 export function TemplateDialog({categories,initialCategoryId,onClose}:{categories:WorkspaceCategory[];initialCategoryId:string;onClose:()=>void}){
-  const [categoryId,setCategory]=useState(initialCategoryId==="all"?"":initialCategoryId);
+  const [categoryId,setCategory]=useState(initialCategoryId);
   return <Dialog open onOpenChange={open=>{if(!open)onClose();}}><DialogContent>
     <DialogHeader><DialogTitle>Örnek Excel şablonu</DialogTitle><DialogDescription>Dosya, seçili kategorinin form tipine göre hazırlanır.</DialogDescription></DialogHeader>
     <CategoryField categories={categories} value={categoryId} onChange={setCategory}/>

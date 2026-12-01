@@ -3,7 +3,7 @@ import { AgencyService } from "@/services/AgencyService";
 import { notFound } from "next/navigation";
 import { AgencyDetailClient } from "./AgencyDetailClient";
 import prisma from "@/lib/prisma";
-import { agencyActor,requireAgencyMembership,allowedAgencyCategories } from "@/lib/agency-access";
+import { agencyActor, requireAgencyMembership, AgencyAccessError } from "@/lib/agency-access";
 
 export const dynamic = "force-dynamic";
 
@@ -15,7 +15,12 @@ export default async function AgencyDetailPage({ params }: PageProps) {
   const { id } = await params;
   const actor=await agencyActor();
   if (!actor?.canView) notFound();
-  try { await requireAgencyMembership(actor,id); } catch { notFound(); }
+  try {
+    await requireAgencyMembership(actor, id);
+  } catch (error) {
+    if (error instanceof AgencyAccessError) notFound();
+    throw error;
+  }
   const agency = await AgencyService.getById(id);
 
   if (!agency) notFound();
@@ -35,7 +40,6 @@ export default async function AgencyDetailPage({ params }: PageProps) {
   const notes = conversations.filter((c) => c.channelType === "MANUAL_NOTE");
 
   // Fetch active system settings for integrations
-  const categories = await allowedAgencyCategories(actor);
   const settings = messagingEnabled ? await prisma.systemSetting.findMany({
     where: {
       category: { in: ["whatsapp", "meta"] }
@@ -48,10 +52,9 @@ export default async function AgencyDetailPage({ params }: PageProps) {
 
   return (
     <AgencyDetailClient
-      agency={JSON.parse(JSON.stringify(agency))}
-      categories={categories}
-      notes={JSON.parse(JSON.stringify(notes))}
-      conversations={messagingEnabled ? JSON.parse(JSON.stringify(conversations)) : []}
+      agency={agency}
+      notes={notes}
+      conversations={messagingEnabled ? conversations : []}
       activeIntegrations={{
         whatsapp: isWhatsAppActive,
         instagram: isMetaActive,

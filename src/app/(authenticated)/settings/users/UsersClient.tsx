@@ -1,5 +1,8 @@
 "use client";
 
+import { errorMessage } from "@/lib/utils";
+import { staffPasswordSchema, passwordLengthMessage } from "@/lib/validations";
+
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
@@ -35,9 +38,14 @@ import {
   toggleReportRecipientAction,
 } from "./actions";
 
+type StaffRole = Pick<import("@prisma/client").Role, "id" | "name" | "description">;
+type StaffUser = Pick<import("@prisma/client").User,
+  "id" | "name" | "email" | "isActive" | "receivesReports" | "roleId"
+> & { createdAt: string; role: StaffRole | null };
+
 interface UsersClientProps {
-  users: any[];
-  roles: any[];
+  users: StaffUser[];
+  roles: StaffRole[];
 }
 
 export function UsersClient({ users, roles }: UsersClientProps) {
@@ -75,7 +83,7 @@ export function UsersClient({ users, roles }: UsersClientProps) {
     setShowNewDialog(true);
   };
 
-  const handleOpenEdit = (user: any) => {
+  const handleOpenEdit = (user: StaffUser) => {
     setIsEditing(true);
     setEditingUserId(user.id);
     setNewName(user.name || "");
@@ -90,8 +98,8 @@ export function UsersClient({ users, roles }: UsersClientProps) {
       toast.error("Ad, e-posta ve rol zorunludur");
       return;
     }
-    if (!isEditing && !newPassword.trim()) {
-      toast.error("Yeni personel için şifre zorunludur");
+    if (!isEditing && (!newPassword.trim() || !staffPasswordSchema.safeParse(newPassword).success)) {
+      toast.error(passwordLengthMessage);
       return;
     }
     
@@ -116,8 +124,8 @@ export function UsersClient({ users, roles }: UsersClientProps) {
         }
         setShowNewDialog(false);
         router.refresh();
-      } catch (error: any) {
-        toast.error(error.message || "İşlem başarısız");
+      } catch (error) {
+        toast.error(errorMessage(error, "İşlem başarısız"));
       }
     });
   };
@@ -128,8 +136,8 @@ export function UsersClient({ users, roles }: UsersClientProps) {
         await toggleUserStatusAction(userId);
         toast.success("Durum güncellendi");
         router.refresh();
-      } catch (error: any) {
-        toast.error(error.message || "Durum güncellenemedi");
+      } catch (error) {
+        toast.error(errorMessage(error, "Durum güncellenemedi"));
       }
     });
   };
@@ -141,15 +149,15 @@ export function UsersClient({ users, roles }: UsersClientProps) {
         toast.success("Personel silindi");
         setShowDeleteDialog(false);
         router.refresh();
-      } catch (error: any) {
-        toast.error(error.message || "Personel silinemedi");
+      } catch (error) {
+        toast.error(errorMessage(error, "Personel silinemedi"));
       }
     });
   };
 
   const handlePasswordReset = () => {
-    if (!resetPassword.trim() || resetPassword.length < 6) {
-      toast.error("Şifre en az 6 karakter olmalıdır");
+    if (!resetPassword.trim() || !staffPasswordSchema.safeParse(resetPassword).success) {
+      toast.error(passwordLengthMessage);
       return;
     }
     startTransition(async () => {
@@ -158,8 +166,8 @@ export function UsersClient({ users, roles }: UsersClientProps) {
         toast.success("Şifre güncellendi");
         setShowPasswordDialog(false);
         setResetPassword("");
-      } catch (error: any) {
-        toast.error(error.message || "Şifre güncellenemedi");
+      } catch (error) {
+        toast.error(errorMessage(error, "Şifre güncellenemedi"));
       }
     });
   };
@@ -189,7 +197,7 @@ export function UsersClient({ users, roles }: UsersClientProps) {
             <p className="text-muted-foreground">Personel bulunamadı</p>
           </div>
         ) : (
-          users.map((user: any) => (
+          users.map((user) => (
             <div key={user.id} className="bg-white rounded-2xl border shadow-sm p-4">
               <div className="flex items-start justify-between gap-3 mb-3">
                 <div className="flex items-center gap-3 min-w-0">
@@ -220,9 +228,9 @@ export function UsersClient({ users, roles }: UsersClientProps) {
                     startTransition(async () => {
                       try {
                         await toggleReportRecipientAction(user.id);
-                        toast.success(user.receivesReports ? "Rapor gönderimi kapatıldı" : "Rapor gönderimi açıldı");
+                        toast.success(user.receivesReports ? "Haftalık ve aylık rapor gönderimi kapatıldı" : "Haftalık ve aylık rapor gönderimi açıldı");
                         router.refresh();
-                      } catch (e: any) { toast.error(e?.message || "İşlem başarısız"); }
+                      } catch (e) { toast.error(errorMessage(e, "İşlem başarısız")); }
                     });
                   }}
                   disabled={isPending}
@@ -233,7 +241,7 @@ export function UsersClient({ users, roles }: UsersClientProps) {
                   }`}
                 >
                   <BarChart3 size={12} />
-                  {user.receivesReports ? "Rapor Aktif" : "Rapor Kapalı"}
+                  {user.receivesReports ? "Haftalık / aylık rapor açık" : "Haftalık / aylık rapor kapalı"}
                 </button>
               </div>
               <div className="flex items-center justify-end gap-1 border-t pt-3">
@@ -248,7 +256,7 @@ export function UsersClient({ users, roles }: UsersClientProps) {
                   onClick={() => {
                     startTransition(async () => {
                       try { await deleteUserAction(user.id); toast.success("Personel silindi"); router.refresh(); }
-                      catch (e: any) { toast.error(e?.message || "Silme başarısız"); }
+                      catch (e) { toast.error(errorMessage(e, "Silme başarısız")); }
                     });
                   }}>
                   <Trash2 size={15} />
@@ -270,7 +278,7 @@ export function UsersClient({ users, roles }: UsersClientProps) {
                 <th className="text-left px-6 py-3 font-semibold text-slate-600">Rol</th>
                 <th className="text-left px-6 py-3 font-semibold text-slate-600">Durum</th>
                 <th className="text-left px-6 py-3 font-semibold text-slate-600">Kayıt Tarihi</th>
-                <th className="text-left px-6 py-3 font-semibold text-slate-600">📊 Rapor</th>
+                <th className="text-left px-6 py-3 font-semibold text-slate-600">Haftalık / aylık rapor</th>
                 <th className="text-right px-6 py-3 font-semibold text-slate-600">İşlemler</th>
               </tr>
             </thead>
@@ -283,7 +291,7 @@ export function UsersClient({ users, roles }: UsersClientProps) {
                   </td>
                 </tr>
               ) : (
-                users.map((user: any) => (
+                users.map((user) => (
                   <tr key={user.id} className="hover:bg-slate-50/50 transition-colors">
                     <td className="px-6 py-4">
                       <div className="flex items-center gap-3">
@@ -328,9 +336,9 @@ export function UsersClient({ users, roles }: UsersClientProps) {
                           startTransition(async () => {
                             try {
                               await toggleReportRecipientAction(user.id);
-                              toast.success(user.receivesReports ? "Rapor gönderimi kapatıldı" : "Rapor gönderimi açıldı");
+                              toast.success(user.receivesReports ? "Haftalık ve aylık rapor gönderimi kapatıldı" : "Haftalık ve aylık rapor gönderimi açıldı");
                               router.refresh();
-                            } catch (e: any) { toast.error(e?.message || "İşlem başarısız"); }
+                            } catch (e) { toast.error(errorMessage(e, "İşlem başarısız")); }
                           });
                         }}
                         disabled={isPending}
@@ -339,7 +347,7 @@ export function UsersClient({ users, roles }: UsersClientProps) {
                             ? "bg-emerald-100 text-emerald-700 hover:bg-emerald-200"
                             : "bg-slate-100 text-slate-400 hover:bg-slate-200"
                         }`}
-                        title={user.receivesReports ? "Rapor alıyor — kapatmak için tıklayın" : "Rapor almıyor — açmak için tıklayın"}
+                        title={user.receivesReports ? "Haftalık ve aylık rapor alıyor. Kapatmak için tıklayın." : "Haftalık ve aylık rapor almıyor. Açmak için tıklayın."}
                       >
                         <BarChart3 size={12} />
                         {user.receivesReports ? "Aktif" : "Kapalı"}
@@ -468,7 +476,7 @@ export function UsersClient({ users, roles }: UsersClientProps) {
                   <SelectValue placeholder="Rol seçin" />
                 </SelectTrigger>
                 <SelectContent>
-                  {roles.map((role: any) => (
+                  {roles.map((role) => (
                     <SelectItem key={role.id} value={role.id}>
                       {role.name}
                       {role.description && (

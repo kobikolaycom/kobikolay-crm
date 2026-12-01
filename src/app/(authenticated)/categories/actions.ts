@@ -3,11 +3,22 @@
 import { BusinessCategoryService } from "@/services/BusinessCategoryService";
 import { revalidatePath } from "next/cache";
 import { isBusinessFormType } from "@/lib/business-forms";
-import { auth } from "@/auth";
+import { AgencyAccessError, agencyCategory, categoryManagementPermissions, requireAgencyActor } from "@/lib/agency-access";
+import { requireCrmWrites } from "@/lib/crm-reset-maintenance";
+import prisma from "@/lib/prisma";
 import { randomUUID } from "node:crypto";
 
+async function authorize(operation: keyof ReturnType<typeof categoryManagementPermissions>, categoryId?: string) {
+  const actor = await requireAgencyActor();
+  if (!categoryManagementPermissions(actor)[operation]) {
+    throw new AgencyAccessError(403, "Bu kategori işlemi için yetkiniz yok.");
+  }
+  if (operation !== "create") await agencyCategory(actor, categoryId);
+  await requireCrmWrites();
+}
+
 export async function createCategoryAction(name: string, formType: string, description?: string) {
-  if (!(await auth())?.user) throw new Error("Yetkisiz erişim");
+  await authorize("create");
   if (!name || name.trim().length === 0) {
     throw new Error("Kategori adı boş olamaz.");
   }
@@ -22,7 +33,7 @@ export async function createCategoryAction(name: string, formType: string, descr
 }
 
 export async function updateCategoryAction(id: string, name: string, description?: string) {
-  if (!(await auth())?.user) throw new Error("Yetkisiz erişim");
+  await authorize("edit", id);
   if (!name || name.trim().length === 0) {
     throw new Error("Kategori adı boş olamaz.");
   }
@@ -32,15 +43,15 @@ export async function updateCategoryAction(id: string, name: string, description
 }
 
 export async function deleteCategoryAction(id: string) {
+  await authorize("remove", id);
   await BusinessCategoryService.delete(id);
   revalidatePath("/categories");
   revalidatePath("/agents");
 }
 
 
-import prisma from "@/lib/prisma";
 export async function migrateAgenciesAction(targetCategoryId: string) {
-  if (!targetCategoryId) throw new Error("Kategori seçilmedi");
+  await authorize("migrate", targetCategoryId);
   const result = await prisma.agency.updateMany({
     where: { categoryId: null },
     data: { categoryId: targetCategoryId }

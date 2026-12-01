@@ -7,6 +7,7 @@ export type WorkspaceCategory={id:string;name:string;formType:BusinessFormType};
 export type WorkspaceUser={id:string;name:string};
 export type WorkspacePermissions={canEdit:boolean;canDelete:boolean;canImport:boolean;canExport:boolean;canMail:boolean};
 export type WorkspaceProps={
+  importLimit:number;
   list:{data:AgencyListRow[];total:number;currentPage:number};
   categories:WorkspaceCategory[];
   filters:AgencyListParams;

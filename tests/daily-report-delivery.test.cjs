@@ -1,0 +1,171 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const load = require("./helpers/load-module.cjs");
+
+function fixture(db) {
+  const messages = [], queue = [], periods = [], journal = new Map();
+  const state = { email: "yonetici@example.invalid", time: "00:00", revision:null, failures: [], maintenance: false };
+  class MailDeliveryError extends Error { constructor(message, retrySafe) { super(message); this.retrySafe = retrySafe; }}
+  let previous = Promise.resolve();
+  const tx = { $queryRaw: async()=>[], systemSetting: {
+    findUnique: async ({where}) => journal.get(where.category_key.key) ?? null,
+    upsert: async ({create, update}) => { const row = { ...create, ...update }; journal.set(create.key, row); return row; },
+  }};
+  const mailer = {
+    async sendEmail(args) { messages.push(args); const error = state.failures.shift(); if (error) throw error; return true; },
+  };
+  const service = load("services/daily-report-delivery.ts", {
+    "@/lib/prisma": { default: db || { $transaction(fn) { const task = previous.then(()=>fn(tx)); previous=task.catch(()=>{}); return task; }}},
+    "@vercel/queue": { send: async (topic, data, options) => { queue.push({topic,...data,...options}); }},
+    "@/lib/crm-reset-maintenance": { crmResetPaused: async()=>state.maintenance },
+    "@/lib/daily-report": {
+      renderDailyReport: data=>({subject:data.dateLabel,html:"<p>Rapor</p>",text:"Rapor"}),
+      exampleDailyReport: dateLabel=>({dateLabel,categories:[]}),
+    },
+    "./daily-report-data": { collectDailyCategories: async (start,end)=> { periods.push([start,end]); if (state.whilePreparing) await state.whilePreparing(); return []; } },
+    "./daily-report-settings": { getDailyReportPlan: async()=>({email:state.email,time:state.time,revision:state.revision}) },
+    "./MailService": { MailDeliveryError, MailService:mailer },
+  });
+  return { ...service, state, periods, queue, journal, messages, MailDeliveryError };
+}
+
+const day = "2026-12-02";
+const midnight = new Date("2026-12-01T21:00:00.000Z");
+const clock = (seconds=0) => ()=>new Date(+midnight + seconds*1000);
+
+test("daily scheduling follows the local calendar and updated time, including two concurrent due callbacks", async t=>{
+  const old = process.env.VERCEL_ENV;
+  t.after(()=>{ if(old === undefined) delete process.env.VERCEL_ENV; else process.env.VERCEL_ENV=old; });
+  process.env.VERCEL_ENV="production";
+  const f=fixture();
+  f.state.time="06:25";
+  await f.scheduleDailyReports(midnight);
+  assert.deepEqual(f.queue.map(w=>[w.day,w.delaySeconds]), [[day,23100],["2026-12-03",109500]]);
+  assert.equal((await f.processDailyReport(day,clock())).state,"scheduled");
+  assert.equal(f.messages.length,0);
+  f.state.time="00:00";
+  await Promise.all([f.processDailyReport(day,clock()),f.processDailyReport(day,clock())]);
+  assert.equal(f.messages.length,1);
+  assert.deepEqual(f.periods[0].map(d=>d.toISOString()),["2026-11-30T21:00:00.000Z","2026-12-01T21:00:00.000Z"]);
+  assert.equal(f.messages[0].to,f.state.email);
+  assert.equal((await f.processDailyReport(day,clock(300))).state,"sent");
+  assert.equal(f.messages.length,1);
+
+  const changed=fixture();
+  changed.state.whilePreparing=()=>{ changed.state.email="new@example.invalid"; changed.state.time="07:00"; };
+  assert.equal((await changed.processDailyReport(day,clock())).state,"scheduled");
+  assert.equal(changed.messages.length,0);
+  assert.equal((await changed.processDailyReport(day,clock(7*3600))).state,"sent");
+  assert.equal(changed.messages[0].to,"new@example.invalid");
+});
+
+test("a known SMTP failure gets one retry; ambiguous delivery and lost claims never double-send", async t=>{
+  const old = process.env.VERCEL_ENV; t.after(()=>{ if(old === undefined) delete process.env.VERCEL_ENV; else process.env.VERCEL_ENV=old; });
+  process.env.VERCEL_ENV="production";
+  const f=fixture();
+  const reject = () => new f.MailDeliveryError("SMTP isteği reddedildi.",true);
+  f.state.failures=[reject(),reject()];
+  assert.equal((await f.processDailyReport(day,clock())).state,"retry");
+  assert.ok(f.queue.some(m=>m.delaySeconds===60));
+  assert.equal((await f.processDailyReport(day,clock(59))).state,"retry");
+  assert.equal(f.messages.length,1);
+  assert.equal((await f.processDailyReport(day,clock(60))).state,"failed");
+  assert.equal((await f.processDailyReport(day,clock(400))).state,"failed");
+  assert.equal(f.messages.length,2);
+  assert.equal(JSON.parse(f.journal.get(day).value).errors.length,2);
+
+  const g=fixture();
+  g.state.failures=[new g.MailDeliveryError("SMTP sonucu bilinmiyor.",false)];
+  assert.equal((await g.processDailyReport(day,clock())).state,"uncertain");
+  assert.equal((await g.processDailyReport(day,clock(400))).state,"uncertain");
+  assert.equal(g.messages.length,1);
+  for (const [status, expected, count] of [["preparing","sent",1],["sending","uncertain",0]]) {
+    const h=fixture();
+    h.journal.set(day,{value:JSON.stringify({status,token:"old",attempts:1,timestamp:+midnight,recipient:h.state.email,errors:[]})});
+    assert.equal((await h.processDailyReport(day,clock(30))).state,"in-progress");
+    assert.equal((await h.processDailyReport(day,clock(200))).state,expected);
+    assert.equal(h.messages.length,count);
+  }
+  const retry=fixture();
+  retry.state.failures=[new retry.MailDeliveryError("SMTP reddi",true)];
+  await retry.processDailyReport(day,clock());
+  assert.equal((await retry.processDailyReport(day,clock(60))).state,"sent");
+  assert.equal(retry.messages.length,2);
+});
+
+test("preview only permits an explicit test to the configured recipient, and never uses live report data", async t=>{
+  const old = process.env.VERCEL_ENV; t.after(()=>{ if(old === undefined) delete process.env.VERCEL_ENV; else process.env.VERCEL_ENV=old; });
+  process.env.VERCEL_ENV="preview";
+  const f=fixture();
+  await f.scheduleDailyReports(midnight);
+  assert.equal((await f.processDailyReport(day,clock())).state,"non-production");
+  assert.equal(f.queue.length,0);assert.equal(f.messages.length,0);
+  assert.equal((await f.sendDailyReportTest("other@example.invalid")).success,false);
+  await Promise.all([f.sendDailyReportTest(),f.sendDailyReportTest()]);
+  assert.equal(f.periods.length,0);
+  assert.equal(f.messages.length,1);
+  assert.equal(f.messages[0].to,"yonetici@example.invalid");
+  assert.match(f.messages[0].subject,/^\[TEST\]/);
+  f.state.maintenance=true;
+  assert.equal((await f.sendDailyReportTest()).success,false);
+});
+
+test("mail transport distinguishes preparation and known rejection from ambiguous acceptance", async () => {
+  const delivery={id:"local-delivery"};
+  const account={id:"local-account",name:"Test",fromName:"Test",fromEmail:"from@example.invalid"};
+  for (const [failAt, retrySafe, failedLog] of [
+    ["account-read",true,false],["decrypt",true,true],["transport",true,true],
+    ["negative-data",true,true],["uncertain-data",false,true],
+  ]) {
+    const updates=[];
+    let smtpCalls=0;
+    const { MailService, MailDeliveryError }=load("services/MailService.ts",{
+      "@/lib/prisma": {default:{
+        smtpAccount:{findFirst:async()=>{if(failAt==="account-read")throw Error("DB");return account;}},
+        smtpDelivery:{create:async()=>delivery,update:async args=>{updates.push(args.data.status);}},
+      }},
+      "@/lib/crm-reset-maintenance":{crmResetPaused:async()=>false},
+      "./SmtpService":{
+        accountPassword:()=>{if(failAt==="decrypt")throw Error("fixture decrypt"); return "fixture";},
+        createMailTransport:()=>{
+          if(failAt==="transport")throw Error("fixture create");
+          return {close(){},sendMail:async()=>{
+            smtpCalls++;
+            if(failAt==="negative-data")throw Object.assign(Error("negative"),{responseCode:451,command:"DATA"});
+            throw Object.assign(Error("interrupted"),{code:"ECONNRESET",command:"CONN"});
+          }};
+        }, smtpFailure:()=>"SMTP denemesi başarısız.",
+      },
+    });
+    await assert.rejects(MailService.sendEmail({to:"admin@example.invalid",subject:"fixture",text:"fixture"}),
+      error=>error instanceof MailDeliveryError && error.retrySafe===retrySafe);
+    assert.equal(smtpCalls,["negative-data","uncertain-data"].includes(failAt)?1:0);
+    assert.deepEqual(updates,failedLog?["FAILED"]:[]);
+  }
+});
+
+test("a noon settings save skips the missed midnight, and superseded queue events cannot dispatch", async t => {
+  const old=process.env.VERCEL_ENV;
+  t.after(()=>{if(old===undefined) delete process.env.VERCEL_ENV; else process.env.VERCEL_ENV=old;});
+  process.env.VERCEL_ENV="production";
+  const f=fixture();
+  f.state.time="14:00";
+  await f.scheduleDailyReports(midnight);
+  const oldEvent=f.queue.find(w=>w.day===day);
+  f.queue.length=0;
+  const noon=clock(12*3600)();
+  f.state.time="00:00";f.state.revision=noon.toISOString();
+  await f.scheduleDailyReports(noon);
+  assert.deepEqual(f.queue.map(w=>[w.day,w.delaySeconds]),[["2026-12-03",43200]]);
+  assert.equal((await f.processDailyReport(day,clock(14*3600),oldEvent.plan)).state,"superseded");
+  assert.equal(f.messages.length,0);
+  await f.scheduleDailyReports(noon,"cron");
+  assert.ok(f.queue.every(w=>w.day!=="2026-12-02"));
+  const next=f.queue[0];
+  assert.equal((await f.processDailyReport(next.day,clock(24*3600+120),next.plan)).state,"sent");
+  const stable=fixture();
+  await stable.scheduleDailyReports(clock(42*60)(),"cron");
+  assert.equal(stable.queue[0].day,day);
+  assert.equal(stable.queue[0].delaySeconds,0);
+  assert.equal((await stable.processDailyReport(day,clock(42*60),stable.queue[0].plan)).state,"sent");
+});

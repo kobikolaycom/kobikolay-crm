@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -13,7 +13,7 @@ type Account = TestState & {
   fromName: string; host: string; port: number; username: string; security: string; replyTo: string | null;
 };
 type Editor = { id?: string; version: string; values: Fields; secrets: string[]; test: TestState };
-type Target = { tab: Integration } | { editor: Editor };
+type Target = { tab: Integration } | { editor: Editor } | { href: string };
 const newAccount = (): Editor => ({ version: "", values: {dailyLimit:"150", dkimSelector:"", port: "587", security: "STARTTLS", active: "true" }, secrets: [], test: untested });
 function fromAccount(account: Account): Editor {
   const values: Fields = { active: String(account.active) };
@@ -21,7 +21,9 @@ function fromAccount(account: Account): Editor {
   return { id: account.id, version: account.updatedAt, values, secrets: account.hasPassword ? ["password"] : [], test: account };
 }
 function statusText(state: TestState) {
-  return state.testStatus === "connected" ? "Bağlı" : state.testStatus === "error" ? "Hata" : "Bağlı değil";
+  if (state.testStatus === "connected") return "Bağlı";
+  if (state.testStatus === "error" || state.testError) return "Bağlı değil · Hata";
+  return "Bağlı değil";
 }
 function Status({ state }: { state: TestState }) {
   return <div className="text-sm"><strong>{statusText(state)}</strong>
@@ -36,6 +38,7 @@ export function IntegrationTabs() {
   const router = useRouter();
   const routeTab = tabs.find(t => url(t.id) === pathname)?.id ?? "smtp";
   const [tab, setTab] = useState<Integration>(routeTab);
+  const [lastRouteTab, setLastRouteTab] = useState(routeTab);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [baseline, setBaseline] = useState("");
@@ -50,45 +53,68 @@ export function IntegrationTabs() {
   function openEditor(next: Editor | null) {
     setEditor(next); setBaseline(JSON.stringify(next?.values || {})); setErrors({});
   }
-  async function load(section: Integration, id?: string) {
+  const load = useCallback((section: Integration, id?: string, signal?: AbortSignal) => {
     const ticket = ++sequence.current;
-    try {
-      const res = await fetch("/api/settings/integrations?tab=" + section, { cache: "no-store" });
+    return fetch("/api/settings/integrations?tab=" + section, { cache: "no-store", signal }).then(async res => {
       const data = await res.json();
-      if (ticket !== sequence.current) return;
+      if (signal?.aborted || ticket !== sequence.current) return;
       if (!res.ok) throw new Error(data.error);
       if (section === "smtp") {
         setAccounts(data.accounts);
         const account = data.accounts.find((a: Account) => a.id === id);
         openEditor(account ? fromAccount(account) : data.accounts.length ? null : newAccount());
       } else openEditor({ version: data.version, values: data.values, secrets: data.savedSecrets, test: data.test });
-    } catch {
-      if (ticket === sequence.current) setNotice("Entegrasyon ayarları yüklenemedi.");
-    }
-  }
+    }).catch(() => {
+      if (!signal?.aborted && ticket === sequence.current) setNotice("Entegrasyon ayarları yüklenemedi.");
+    });
+  }, []);
   useEffect(() => {
-    setNotice(""); setAccounts([]); openEditor(null);
-    void load(tab);
-    return () => { sequence.current++; };
-  }, [tab]);
+    const controller = new AbortController();
+    void load(tab, undefined, controller.signal);
+    return () => controller.abort();
+  }, [tab, load]);
   useEffect(() => {
     if (!dirty) return;
     const beforeUnload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
     window.addEventListener("beforeunload", beforeUnload);
     return () => window.removeEventListener("beforeunload", beforeUnload);
   }, [dirty]);
-  // The shared layout survives tab and browser history navigation.
   useEffect(() => {
-    if (routeTab === tab) return;
-    if (dirty || pending) {
-      if (!pending) setTarget({ tab: routeTab });
-      window.history.replaceState(window.history.state, "", url(tab));
-    } else setTab(routeTab);
+    if (!dirty && !pending) return;
+    const onLink = (event: MouseEvent) => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
+      if (!link || link.hasAttribute("download") || (link.target && link.target !== "_self")) return;
+      const next = new URL(link.href, window.location.href);
+      if (next.origin !== window.location.origin || next.pathname === pathname || tabs.some(t => url(t.id) === next.pathname)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!pending) setTarget({ href: next.pathname + next.search + next.hash });
+    };
+    document.addEventListener("click", onLink, true);
+    return () => document.removeEventListener("click", onLink, true);
+  }, [dirty, pending, pathname]);
+  // Keep the current draft visible while confirming a browser-history change.
+  if (routeTab !== lastRouteTab) {
+    setLastRouteTab(routeTab);
+    if (routeTab !== tab) {
+      if (dirty || pending) {
+        if (!pending) setTarget({ tab: routeTab });
+      } else {
+        setTab(routeTab);
+        setNotice(""); setAccounts([]); openEditor(null);
+      }
+    }
+  }
+  useEffect(() => {
+    if (routeTab !== tab && (dirty || pending)) window.history.replaceState(null, "", url(tab));
   }, [routeTab, tab, dirty, pending]);
   function navigate(dest: Target) {
     setTarget(null); setNotice("");
     if ("editor" in dest) { openEditor(dest.editor); return; }
+    if ("href" in dest) { openEditor(null); router.push(dest.href); return; }
     openEditor(null);
+    setAccounts([]);
     window.history.pushState(null, "", url(dest.tab));
     setTab(dest.tab);
   }
@@ -116,7 +142,7 @@ export function IntegrationTabs() {
         setErrors(result.errors || {}); setNotice(result.error || "İşaretli alanları kontrol edin."); setTarget(null); return false;
       }
       if (action === "save" || !dirty) await load(tab, result.id || editor.id);
-      else setEditor({ ...editor, test: result.test });
+      else setEditor({ ...editor, version: result.version ?? editor.version, test: result.test });
       setNotice(action === "save" ? "Kaydedildi." : "Bağlantı testi tamamlandı.");
       if (action === "save") router.refresh();
       return true;

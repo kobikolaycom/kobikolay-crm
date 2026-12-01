@@ -69,9 +69,8 @@ export function readBusinessWorkbook(buffer: Buffer, formType: BusinessFormType)
   const fields = businessForms[formType].fields;
   const expected = businessHeaders(formType);
   const actual = Array.from({ length: columnCount }, (_, index) => grid.get(0)?.get(index) || "");
-  // Accept the exact previous short-form template without the newly added
-  // optional city column. All other missing, extra or reordered headers fail.
-  const legacyShort = formType === "SHORT" && actual.length === expected.length - 1 &&
+  // The previous six- and seven-column short templates omit optional trailing fields.
+  const legacyShort = formType === "SHORT" && [6,7].includes(actual.length) &&
     actual.every((header, index) => header === expected[index]);
   if (!legacyShort && (actual.length !== expected.length || expected.some((header, index) => actual[index] !== header))) {
     const missing = expected.filter(header => !actual.includes(header));
@@ -107,13 +106,14 @@ export function businessExportValues(formType: BusinessFormType, agency: {
   website: string | null;
   btkZone: string | null;
   sector: string | null;
+  instagramUrl?: string | null;
   contacts: ExportContact[];
 }): BusinessFormValues {
   const joined = (key: keyof ExportContact) => agency.contacts.map(contact => contact[key] ?? "").join("\n");
   return {
     companyName: agency.companyName, documentNo: agency.documentNo || "",
     authorizedPerson: agency.authorizedPerson || "", website: agency.website || "", btkZone: agency.btkZone || "",
-    sector: agency.sector || "",
+    sector: agency.sector || "", instagramUrl: agency.instagramUrl || "",
     phone: joined("phone"), email: joined("email"),
     address: formType === "SHORT"
       ? agency.contacts.map(c => [c.address, c.district].filter(Boolean).join(", ")).join("\n")

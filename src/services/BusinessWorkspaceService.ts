@@ -1,4 +1,4 @@
-import type { BusinessFormType, Prisma, SalesStage } from "@prisma/client";
+import type { Prisma, SalesStage } from "@prisma/client";
 import prisma from "@/lib/prisma";
 import { AgencyAccessError, agencyCategory, requireAgencyMembership, type AgencyActor } from "@/lib/agency-access";
 import type { BusinessFormValues } from "@/lib/business-forms";
@@ -38,7 +38,7 @@ async function loadIdentity(actor: AgencyActor, identityId: string, agencyId?: s
   }] : []);
   const contacts = legacy?.contacts.map(({phone,email,address,province,district}) => ({phone,email,address,province,district})) || [];
   const shared: SharedBusiness = master ? toSharedBusiness(master) : {
-    id:legacy!.id,companyName:legacy!.companyName,documentNo:realDocument(legacy!.documentNo),
+    id:legacy!.id,instagramUrl:null,companyName:legacy!.companyName,documentNo:realDocument(legacy!.documentNo),
     authorizedPerson:legacy!.authorizedPerson,website:legacy!.website,btkZone:legacy!.btkZone,sector:legacy!.sector,
     contacts,matchKey:identityKey(legacy!.companyName,contacts[0]),
   };
@@ -46,19 +46,18 @@ async function loadIdentity(actor: AgencyActor, identityId: string, agencyId?: s
 }
 
 export async function workspaceDetail(actor: AgencyActor, identityId: string, categoryId?: string, agencyId?: string) {
+  await agencyCategory(actor,categoryId);
   const identity = await loadIdentity(actor,identityId,agencyId);
-  if (categoryId && categoryId !== "all") await agencyCategory(actor,categoryId);
-  const chosen = categoryId && categoryId !== "all" ? identity.memberships.find(row => row.categoryId===categoryId) : undefined;
-  if (categoryId && categoryId !== "all" && (!chosen || (agencyId && chosen.id!==agencyId)))
+  const chosen = identity.memberships.find(row => row.categoryId===categoryId);
+  if (!chosen || (agencyId && chosen.id!==agencyId))
     throw new AgencyAccessError(404,"İşletme seçili kategoride bulunamadı.");
-  const {id,companyName,documentNo,authorizedPerson,website,btkZone,sector,contacts}=identity.shared;
-  const common={id,companyName,documentNo,authorizedPerson,website,btkZone,sector,contacts};
+  const {id,companyName,documentNo,authorizedPerson,website,instagramUrl,btkZone,sector,contacts}=identity.shared;
+  const common={id,companyName,documentNo,authorizedPerson,website,instagramUrl,btkZone,sector,contacts};
   const discoverySources=(await discoverySourcesForBusinesses(prisma,[id])).map(source=>source.record);
   const base = {
     common, discoverySources, version:identity.version, memberships:identity.memberships,
-    formType:chosen?.formType || (common.documentNo ? "TRAVEL_AGENCY" : "SHORT") as BusinessFormType,
+    formType:chosen.formType,
   };
-  if (!chosen) return {...base, process:null};
   const memberId = chosen.id;
   const [agency, activities, notes, mails, legacyMails, bulk, pending] = await Promise.all([
     prisma.agency.findUniqueOrThrow({where:{id:memberId},select:{id:true,categoryId:true,representativeId:true,salesStage:true,status:true,isUnsubscribed:true,
@@ -116,9 +115,9 @@ export async function updateWorkspaceBusiness(actor: AgencyActor,identityId:stri
     const current = await loadIdentity(actor,identityId,agencyId,tx);
     if (version && version!==current.version) throw new AgencyAccessError(409,"Ortak işletme bilgisi değişti. Yeniden açıp kontrol edin.");
     const category = current.memberships.find(row=>row.categoryId===categoryId);
-    if (categoryId && categoryId!=="all" && !category) throw new AgencyAccessError(404,"İşletme bu kategoride bulunamadı.");
+    if (!category) throw new AgencyAccessError(404,"İşletme bu kategoride bulunamadı.");
     const business = current.legacyId ? await ensureBusinessForAgency(tx,current.legacyId) : current.shared;
-    await changeBusinessForm(tx,business,category?.formType || (business.documentNo ? "TRAVEL_AGENCY" : "SHORT"),input);
+    await changeBusinessForm(tx,business,category.formType,input);
     return { businessId:business.id };
   },{timeout:30000});
 }

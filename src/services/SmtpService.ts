@@ -1,3 +1,4 @@
+import { constants as osConstants } from "node:os";
 import { randomUUID } from "node:crypto";
 import nodemailer from "nodemailer";
 import type { SmtpAccount } from "@prisma/client";
@@ -24,12 +25,12 @@ export function createMailTransport(connection: MailConnection) {
 }
 
 export function smtpFailure(error: unknown) {
-  const e = error as { code?: string; responseCode?: number };
+  const e = error as { code?: string; errno?: number; responseCode?: number };
   if (e.code === "EAUTH" || e.responseCode === 535) return "SMTP oturum açma bilgileri reddedildi.";
   if (["ENOTFOUND", "EDNS", "EAI_AGAIN"].includes(e.code || "")) return "SMTP sunucu adı çözümlenemedi.";
   if (e.code === "ETIMEDOUT") return "SMTP bağlantısı zaman aşımına uğradı.";
+  if (e.code === "ECONNECTION" || e.code === "ECONNREFUSED" || e.errno === -osConstants.errno.ECONNREFUSED) return "SMTP sunucusu bağlantıyı kabul etmedi.";
   if (["ETLS", "ESOCKET", "CERT_HAS_EXPIRED", "SELF_SIGNED_CERT_IN_CHAIN"].includes(e.code || "")) return "SMTP bağlantısı veya TLS sertifikası doğrulanamadı.";
-  if (e.code === "ECONNECTION" || e.code === "ECONNREFUSED") return "SMTP sunucusu bağlantıyı kabul etmedi.";
   if (Number.isInteger(e.responseCode)) return "SMTP sunucusu isteği reddetti (" + e.responseCode + ").";
   return "SMTP sunucusuyla iletişim tamamlanamadı.";
 }
@@ -76,8 +77,13 @@ export async function editAccount(input: { id?: string; values: Fields; active: 
   if (testOnly) {
     // A test of unsaved credentials describes the draft only.
     if (old && sameConnection && !data.password && old.name === data.name && old.fromName === data.fromName &&
-        old.fromEmail === data.fromEmail && (old.replyTo || "") === data.replyTo && old.active === input.active) {
-      await prisma.smtpAccount.updateMany({ where: { id, updatedAt: old.updatedAt }, data: result });
+        old.fromEmail === data.fromEmail && (old.replyTo || "") === data.replyTo && old.active === input.active &&
+        old.dailyLimit === Number(data.dailyLimit) && (old.dkimSelector || "") === data.dkimSelector) {
+      const [saved] = await prisma.smtpAccount.updateManyAndReturn({
+        where: { id, updatedAt: old.updatedAt }, data: result, select: { updatedAt: true },
+      });
+      if (!saved) return { error: "Hesap değişti. Listeyi yenileyip tekrar deneyin." };
+      return { test: checked, version: saved.updatedAt.toISOString() };
     }
     return { test: checked };
   }

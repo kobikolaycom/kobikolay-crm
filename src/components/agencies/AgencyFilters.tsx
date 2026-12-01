@@ -7,7 +7,7 @@ import { Dialog,DialogContent,DialogDescription,DialogHeader,DialogTitle } from 
 import { Input } from "@/components/ui/input";
 import { agencyFilterKeys,validateAgencyDates,stageLabels,type AgencyListParams } from "@/lib/agency-list-params";
 import { callLabels,engagementLabels,mailStateLabels } from "@/lib/agency-labels";
-import { commonViewColumns,categoryOnlyColumns,columnLabels,defaultColumns,type AgencyColumn,type AgencyPreferences } from "@/lib/agency-workspace-preferences";
+import { columnLabels,defaultColumns,type AgencyColumn,type AgencyPreferences } from "@/lib/agency-workspace-preferences";
 import type { AgencyFilterOptions } from "@/services/agency-list";
 import { selectClass,readResponse,focusClass,errorText } from "./workspace-types";
 
@@ -63,7 +63,6 @@ export function AgencyFilterDialog({filters,options,onClose,onApply}:{filters:Ag
   const loading=changedLocation&&locationResult?.key!==locationKey;
   const locationError=changedLocation&&locationResult?.key===locationKey?locationResult.error:undefined;
   const locations=(changedLocation&&locationResult?.key===locationKey&&locationResult.data)||{provinces:options.provinces,districts:options.districts};
-  const all=filters.categoryId==="all";
   useEffect(()=>{
     if(!changedLocation)return;
     const controller=new AbortController();
@@ -91,15 +90,15 @@ export function AgencyFilterDialog({filters,options,onClose,onApply}:{filters:Ag
   }
   return <Dialog open onOpenChange={open=>{if(!open)onClose();}}>
     <DialogContent className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-[690px]">
-      <DialogHeader className="shrink-0 border-b px-5 pt-5 pb-4"><DialogTitle>Filtreler</DialogTitle><DialogDescription>{all?"Ortak işletme alanları. Kategoriye özel filtreler için kategori seçin.":"Filtreler seçili kategori içinde birlikte uygulanır."}</DialogDescription></DialogHeader>
+      <DialogHeader className="shrink-0 border-b px-5 pt-5 pb-4"><DialogTitle>Filtreler</DialogTitle><DialogDescription>Filtreler seçili kategori içinde birlikte uygulanır.</DialogDescription></DialogHeader>
       <form className="flex min-h-0 flex-col overflow-hidden" onSubmit={e=>{e.preventDefault();const message=validateAgencyDates(draft);if(message){setError(message);return;}onApply(Object.fromEntries(agencyFilterKeys.map(key=>[key,draft[key]])));}}>
         <div className="min-h-0 overflow-y-auto space-y-5 px-5 py-4">
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">{(["btkZone","province","district","sector"] as const).map(field)}</div>
-        {!all&&<><div className="border-t pt-4 grid grid-cols-2 sm:grid-cols-3 gap-3">
+        <div className="border-t pt-4 grid grid-cols-2 sm:grid-cols-3 gap-3">
           {(["representativeId","salesStage","callStatusFilter","mailStatus","mailInteraction","campaignId","campaignFilter","pitchStatus"] as const).map(field)}
         </div><div className="border-t pt-4 space-y-3">
           {dateRange("Mail gönderim tarihi","dateFrom","dateTo")}{dateRange("Son arama tarihi","callFrom","callTo")}{dateRange("Sonraki takip tarihi","followFrom","followTo")}
-        </div></>}
+        </div>
         </div>
         {(error||locationError)&&<p role="alert" className="shrink-0 px-5 pb-2 text-sm text-red-700">{error||locationError}</p>}
         <div className="flex shrink-0 justify-between gap-3 border-t px-5 py-3">
@@ -111,12 +110,12 @@ export function AgencyFilterDialog({filters,options,onClose,onApply}:{filters:Ag
   </Dialog>;
 }
 
-export function ColumnDialog({preferences,view,all,onClose,onSave}:{preferences:AgencyPreferences;view:AgencyListParams["view"];all:boolean;onClose:()=>void;onSave:(p:AgencyPreferences)=>Promise<void>}){
-  const [columns,setColumns]=useState(all?preferences.allColumns[view]:preferences.columns[view]);
+export function ColumnDialog({preferences,view,onClose,onSave}:{preferences:AgencyPreferences;view:AgencyListParams["view"];onClose:()=>void;onSave:(p:AgencyPreferences)=>Promise<void>}){
+  const [columns,setColumns]=useState(preferences.columns[view]);
   const [density,setDensity]=useState(preferences.density);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
-  const available=(Object.keys(columnLabels) as AgencyColumn[]).filter(key=>key!=="business"&&(all?!categoryOnlyColumns.has(key):key!=="categories"));
+  const available=(Object.keys(columnLabels) as AgencyColumn[]).filter(key=>key!=="business"&&key!=="categories");
   function move(index:number,delta:number){
     setColumns(current=>{const next=[...current];const to=index+delta;if(to<1||to>=next.length)return current;[next[index],next[to]]=[next[to],next[index]];return next;});
   }
@@ -135,8 +134,8 @@ export function ColumnDialog({preferences,view,all,onClose,onSave}:{preferences:
       </div>
       <div className="grid grid-cols-2 gap-2 text-sm">{available.filter(key=>!columns.includes(key)).map(key=><label key={key} className="flex items-center gap-2"><input type="checkbox" checked={false} onChange={()=>setColumns(c=>[...c,key])}/>{columnLabels[key]}</label>)}</div>
       {error&&<p role="alert" className="text-red-700 text-sm">{error}</p>}
-      <div className="flex justify-between gap-2"><Button variant="outline" disabled={busy} onClick={()=>{setColumns(all?[...commonViewColumns[view]]:[...defaultColumns[view]]);setDensity("normal");}}>Varsayılan</Button>
-        <Button className="bg-blue-600 hover:bg-blue-700" disabled={busy} onClick={async()=>{setBusy(true);setError("");try{await onSave({...preferences,density,...(all?{allColumns:{...preferences.allColumns,[view]:columns}}:{columns:{...preferences.columns,[view]:columns}})});onClose();}catch(e){setError(errorText(e));}finally{setBusy(false);}}}>{busy?"Kaydediliyor…":"Kaydet"}</Button></div>
+      <div className="flex justify-between gap-2"><Button variant="outline" disabled={busy} onClick={()=>{setColumns([...defaultColumns[view]]);setDensity("normal");}}>Varsayılan</Button>
+        <Button className="bg-blue-600 hover:bg-blue-700" disabled={busy} onClick={async()=>{setBusy(true);setError("");try{await onSave({...preferences,density,columns:{...preferences.columns,[view]:columns}});onClose();}catch(e){setError(errorText(e));}finally{setBusy(false);}}}>{busy?"Kaydediliyor…":"Kaydet"}</Button></div>
     </DialogContent>
   </Dialog>;
 }

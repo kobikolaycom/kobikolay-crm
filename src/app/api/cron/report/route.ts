@@ -1,36 +1,30 @@
+import { timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
+import { scheduleDailyReports, sendDailyReportTest } from "@/services/daily-report-delivery";
 import { ReportService } from "@/services/ReportService";
 import { crmResetPaused } from "@/lib/crm-reset-maintenance";
 import { removeExpiredReportExports } from "@/services/report-export";
 
-// Vercel Cron Job security
-const CRON_SECRET = process.env.CRON_SECRET;
-
 export async function GET(request: NextRequest) {
-  // Security: Verify cron caller
-  // 1. If CRON_SECRET is configured, require Bearer token match
-  // 2. Otherwise, accept Vercel's built-in cron invocation header
-  const authHeader = request.headers.get("authorization");
-  const isVercelCron = request.headers.get("x-vercel-cron") === "1" 
-    || request.headers.get("user-agent")?.includes("vercel-cron");
-
-  if (CRON_SECRET) {
-    // CRON_SECRET tanımlı — Bearer token zorunlu
-    if (authHeader !== `Bearer ${CRON_SECRET}`) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-  } else {
-    // CRON_SECRET tanımlı değil — sadece Vercel cron çağrılarına izin ver
-    if (!isVercelCron) {
-      console.warn("[Cron] CRON_SECRET not set and request is not from Vercel cron");
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+  const secret = process.env.CRON_SECRET;
+  if (!secret?.trim()) {
+    return NextResponse.json({ error: "Rapor görevi için yetkilendirme yapılandırılmamış." }, { status: 503 });
+  }
+  const expected = Buffer.from(`Bearer ${secret}`);
+  const token = Buffer.from(request.headers.get("authorization") ?? "");
+  if (expected.length !== token.length || !timingSafeEqual(expected, token)) {
+    return NextResponse.json({ error: "Yetkisiz istek." }, { status: 401 });
   }
 
-  const isTest = request.nextUrl.searchParams.get("test") === "true";
+  const testMode = request.nextUrl.searchParams.get("test");
+  if (testMode !== null && testMode !== "true" && testMode !== "false")
+    return NextResponse.json({ error: "Test seçimi geçersiz." }, { status: 400 });
+  const isTest = testMode === "true";
   const testEmail = request.nextUrl.searchParams.get("email");
   const type = request.nextUrl.searchParams.get("type") as "daily" | "weekly" | "monthly";
 
+  if (!isTest && testEmail !== null)
+    return NextResponse.json({ error: "Alıcı adresi yalnızca test isteğinde kullanılabilir." }, { status: 400 });
   if (!type || !["daily", "weekly", "monthly"].includes(type)) {
     return NextResponse.json({ error: "Invalid type. Use: daily, weekly, monthly" }, { status: 400 });
   }
@@ -40,13 +34,23 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Invalid email format" }, { status: 400 });
   }
 
+  if (isTest && type !== "daily" && !testEmail) {
+    return NextResponse.json({ error: "Test alıcısı gerekli." }, { status: 400 });
+  }
+
   try {
     if (await crmResetPaused()) return NextResponse.json({ message: "CRM data reset in progress; report skipped." });
-    if (type === "daily" && !isTest) await removeExpiredReportExports().catch(() => console.warn("Expired report export cleanup will be retried."));
     let result;
-
-    if (isTest && testEmail) {
-      result = await ReportService.sendDemoReport(type, testEmail);
+    if (type === "daily") {
+      if (isTest) {
+        result = await sendDailyReportTest(testEmail ?? undefined);
+      } else {
+        await removeExpiredReportExports().catch(() => console.warn("Süresi dolan rapor dosyaları sonraki çalışmada temizlenecek."));
+        await scheduleDailyReports(new Date(), "cron");
+        return NextResponse.json({ success: true, message: "Günlük rapor zamanlaması kontrol edildi." });
+      }
+    } else if (isTest) {
+      result = await ReportService.sendDemoReport(type, testEmail!);
     } else if (type === "monthly") {
       const now = new Date();
       const tomorrow = new Date(now);
@@ -55,10 +59,8 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({ message: "Not the last day of month, skipping." });
       }
       result = await ReportService.sendMonthlyReport();
-    } else if (type === "weekly") {
-      result = await ReportService.sendWeeklyReport();
     } else {
-      result = await ReportService.sendDailyReport();
+      result = await ReportService.sendWeeklyReport();
     }
 
     if (result.success) {
@@ -66,7 +68,7 @@ export async function GET(request: NextRequest) {
     } else {
       return NextResponse.json({ success: false, error: "Report sending failed" }, { status: 500 });
     }
-  } catch (error: any) {
+  } catch (error) {
     console.error("Report cron error:", error);
     return NextResponse.json({ success: false, error: "Internal server error" }, { status: 500 });
   }

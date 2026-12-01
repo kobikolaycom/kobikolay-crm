@@ -26,7 +26,6 @@ export function CategorySelector({ categories, selectedId, path, notice }: {
     document.addEventListener("pointerdown", outside);
     return () => document.removeEventListener("pointerdown", outside);
   }, [open]);
-  useEffect(() => { setHighlight(0); }, [search]);
 
   function choose(id?: string) {
     setOpen(false);
@@ -41,13 +40,13 @@ export function CategorySelector({ categories, selectedId, path, notice }: {
     <div className="flex flex-wrap items-center gap-2">
       <div className="relative w-full max-w-md" ref={block}>
         <Button data-testid="category-picker" aria-label="İşletme kategorisi seç" aria-haspopup="listbox" aria-expanded={open}
-          disabled={!categories.length} variant="outline" className="w-full justify-between bg-white h-11" onClick={() => { setSearch(""); setOpen(v => !v); }}>
+          disabled={!categories.length} variant="outline" className="w-full justify-between bg-white h-11" onClick={() => { setSearch(""); setHighlight(0); setOpen(v => !v); }}>
           <span className="truncate">{selected ? format(selected) : "Kategori seçin"}</span><ChevronDown className="shrink-0" size={16} />
         </Button>
         {open && <div className="absolute z-30 top-full mt-1 left-0 right-0 rounded-lg border shadow-lg bg-white p-2">
           <div className="flex items-center gap-2 px-2 border rounded-md mb-2"><Search size={16} className="text-slate-400" />
             <input ref={input} aria-label="Kategori ara" type="search" placeholder="Kategori ara..." value={search}
-              className="w-full p-2 text-sm outline-none bg-transparent" onChange={event => setSearch(event.target.value)} onKeyDown={event => {
+              className="w-full p-2 text-sm outline-none bg-transparent" onChange={event => { setSearch(event.target.value); setHighlight(0); }} onKeyDown={event => {
                 if (event.key === "Escape") { event.preventDefault(); setOpen(false); }
                 if (event.key === "ArrowDown") { event.preventDefault(); setHighlight(n => Math.min(n + 1, Math.max(matches.length - 1, 0))); }
                 if (event.key === "ArrowUp") { event.preventDefault(); setHighlight(n => Math.max(0, n - 1)); }

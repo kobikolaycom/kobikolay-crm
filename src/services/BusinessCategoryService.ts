@@ -5,9 +5,10 @@ import { isBusinessFormType } from "@/lib/business-forms";
 export const businessCategoryOrder = [{ sortOrder: "asc" }, { name: "asc" }, { id: "asc" }] satisfies import("@prisma/client").Prisma.BusinessCategoryOrderByWithRelationInput[];
 
 export class BusinessCategoryService {
-  static async list() {
+  static async list(allowedIds?: string[]) {
     try {
       const categories = await prisma.businessCategory.findMany({
+        where: allowedIds === undefined ? {} : { id: { in: allowedIds } },
         orderBy: businessCategoryOrder,
         include: {
           _count: {

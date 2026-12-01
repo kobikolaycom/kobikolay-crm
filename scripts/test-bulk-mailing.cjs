@@ -15,7 +15,7 @@ process.env.INTEGRATIONS_ENCRYPTION_KEY = randomBytes(32).toString("base64");
 const { SMTPServer } = require("smtp-server");
 const prisma = require("../src/lib/prisma").default;
 const { encryptSecret } = require("../src/lib/integrations/crypto.cjs");
-const { inspectSelection, confirmRun } = require("../src/services/BulkMailing");
+const { inspectSelection, confirmRun, releaseBlockReason } = require("../src/services/BulkMailing");
 const {
   changePause,
   workOne,
@@ -23,11 +23,14 @@ const {
 } = require("../src/services/BulkWorker");
 const { dayStart, accountLimit } = require("../src/lib/bulk/policy");
 let received = 0,
-  spam = false;
+  spam = false,
+  recipientAttempts = 0;
+const wireMessageIds = [];
 const smtp = new SMTPServer({
   disabledCommands: ["STARTTLS"],
   onAuth: (a, s, cb) => cb(null, { user: "local" }),
   onRcptTo: (a, s, cb) => {
+    recipientAttempts++;
     if (!a.address.endsWith("@example.invalid"))
       return cb(Error("Unexpected address"));
     if (spam)
@@ -35,8 +38,11 @@ const smtp = new SMTPServer({
     cb();
   },
   onData: (stream, s, cb) => {
-    stream.on("data", () => {});
+    const chunks = [];
+    stream.on("data", chunk => chunks.push(chunk));
     stream.on("end", () => {
+      const headers = Buffer.concat(chunks).toString("utf8").split("\r\n\r\n", 1)[0];
+      wireMessageIds.push(/^Message-ID:\s*(<[^<>\s]+>)/im.exec(headers)?.[1]);
       received++;
       cb();
     });
@@ -124,6 +130,21 @@ async function main() {
     ids,
     accountIds: accounts,
   };
+  const blocked = await prisma.agency.create({
+    data: {
+      categoryId: category.id, companyName: "Engelli Firma", status: "BLOCKED",
+      documentNo: "blocked-fixture", authorizedPerson: "Ada",
+      contacts: { create: { email: "blocked@example.invalid" } },
+    },
+  });
+  const blockedSelection = { ...input, ids: [blocked.id] };
+  const blockedPreview = await inspectSelection(prisma, blockedSelection, actor.id);
+  assert.equal(blockedPreview.validEmailCount, 1);
+  assert.equal(blockedPreview.recipients.length, 0);
+  assert.match(blockedPreview.warnings[0].reason, /engelli/i);
+  await assert.rejects(confirmRun(blockedSelection, actor.id, uuid(), blockedPreview.signature));
+  assert.equal(await prisma.bulkJob.count({ where: { agencyId: blocked.id } }), 0);
+  console.log("Engelli işletme önizlemesi ve onay engeli PASS");
   let preview = await inspectSelection(prisma, input, actor.id);
   assert.equal(preview.warnings.length, 2);
   assert.equal(preview.recipients.length, 6);
@@ -141,6 +162,23 @@ async function main() {
   );
   assert.equal(await prisma.bulkJob.count(), 6);
   console.log("T-8 PASS");
+  const attemptsBeforeRelease = recipientAttempts;
+  for (const [environment, flag] of [["production", ""], ["production","typo"], ["preview","approved-v1"]]) {
+    process.env.VERCEL_ENV = environment;
+    if (flag) process.env.CRM_BULK_RELEASE = flag;
+    else delete process.env.CRM_BULK_RELEASE;
+    assert.ok(releaseBlockReason());
+    await assert.rejects(confirmRun(input, actor.id, uuid(), preview.signature), /kapalı|yayın onayı/);
+    await assert.rejects(changePause(actor.id, false), /kapalı|yayın onayı/);
+    assert.equal(await tick(), null);
+    assert.equal(await prisma.bulkJob.count({ where: {state:"QUEUED"} }), 6);
+    assert.equal(recipientAttempts, attemptsBeforeRelease);
+  }
+  process.env.VERCEL_ENV = "production";
+  process.env.CRM_BULK_RELEASE = "approved-v1";
+  assert.equal(releaseBlockReason(), null);
+  delete process.env.VERCEL_ENV;
+  console.log("Yayın onayı kilidi: eksik/hatalı onay ve Vercel önizlemesinde kuyruk korunuyor PASS");
   const seed = (n, state, date, cat = category.id) =>
     prisma.bulkJob.createMany({
       data: Array.from({ length: n }, () => ({
@@ -155,7 +193,7 @@ async function main() {
         finishedAt: date,
       })),
     });
-  await seed(149, "SENT", new Date(+now - 1000));
+  await seed(149, "SENT", new Date(+now - 61000));
   await tick();
   assert.equal(received, 1);
   await next();
@@ -212,8 +250,8 @@ async function main() {
   assert.equal(received, 4);
   console.log("T-6 PASS");
   await next();
-  await seed(47, "SENT", new Date(+now - 2000), "history");
-  await seed(3, "REJECTED", new Date(+now - 1000), "history");
+  await seed(47, "SENT", new Date(+now - 62000), "history");
+  await seed(3, "REJECTED", new Date(+now - 61000), "history");
   await tick();
   assert.ok((await prisma.bulkPolicy.findUnique({ where: { id: 1 } })).paused);
   await changePause(actor.id, false);
@@ -266,6 +304,144 @@ async function main() {
   assert.deepEqual(forecast.schedule.map(d => d.count), [20, 20, 20, 20, 20, 40]);
   assert.equal(received, 5);
   console.log("Isınma dönemi önizlemesi PASS");
+  await changePause(actor.id, false);
+  await prisma.agency.update({ where: { id: blocked.id }, data: { status: "ACTIVE" } });
+  const activePreview = await inspectSelection(prisma, blockedSelection, actor.id);
+  assert.equal(activePreview.recipients.length, 1);
+  await confirmRun(blockedSelection, actor.id, uuid(), activePreview.signature);
+  await prisma.agency.update({ where: { id: blocked.id }, data: { status: "BLOCKED" } });
+  now = new Date("2027-02-02T10:00:00+03:00");
+  spam = false;
+  const attemptsBeforeBlock = recipientAttempts;
+  await tick();
+  const skipped = await prisma.bulkJob.findFirstOrThrow({ where: { agencyId: blocked.id } });
+  assert.equal(skipped.state, "SKIPPED");
+  assert.match(skipped.detail, /engelli/i);
+  assert.equal(skipped.attemptedAt, null);
+  assert.equal(recipientAttempts, attemptsBeforeBlock);
+  assert.equal(await prisma.mailLog.count({ where: { agencyId: blocked.id } }), 0);
+  console.log("Onay sonrası engellenen işletme SMTP'ye ulaşmadan atlandı PASS");
+  const eligible = { ...input, ids: [businesses[0].id], accountIds: [accounts[1]] };
+  const templatePreview = await inspectSelection(prisma, eligible, actor.id);
+  await confirmRun(eligible, actor.id, uuid(), templatePreview.signature);
+  await prisma.emailTemplate.update({ where: { id: template.id }, data: { category: "unsupported-fixture" } });
+  await assert.rejects(inspectSelection(prisma, eligible, actor.id), /uygun şablon/);
+  now = new Date("2027-02-03T10:00:00+03:00");
+  const beforeTypeCheck = recipientAttempts;
+  await tick();
+  const outdated = await prisma.bulkJob.findFirstOrThrow({ where: { agencyId: businesses[0].id } });
+  assert.equal(outdated.state, "SKIPPED");
+  assert.equal(recipientAttempts, beforeTypeCheck);
+  console.log("Desteklenmeyen şablon türü önizleme ve kuyrukta reddedildi PASS");
+
+  const sharedTemplate = await prisma.emailTemplate.create({
+    data: { categoryId: category.id, category: "promotion_intro", name: "Aynı adres", content: "Merhaba" },
+  });
+  const firms = businesses.slice(1, 5);
+  const address = "ortak@example.invalid";
+  for (const [index,firm] of firms.entries()) {
+    await prisma.contact.updateMany({ where: { agencyId: firm.id }, data: { email: index ? address : " ORTAK@EXAMPLE.INVALID " } });
+  }
+  const sharedSelection = { ...eligible, templateId: sharedTemplate.id, ids: firms.slice(0,2).map(f => f.id) };
+  const sharedPreview = await inspectSelection(prisma, sharedSelection, actor.id);
+  assert.equal(sharedPreview.validEmailCount, 2);
+  assert.equal(sharedPreview.recipients.length, 1);
+  assert.match(sharedPreview.warnings[0].reason, /aynı e-posta adresi/);
+  const confirmations = await Promise.all(firms.slice(0,2).map(async firm => {
+    const selection = { ...sharedSelection, ids: [firm.id] };
+    const snapshot = await inspectSelection(prisma, selection, actor.id);
+    return () => confirmRun(selection, actor.id, uuid(), snapshot.signature);
+  }));
+  const concurrent = await Promise.allSettled(confirmations.map(confirm => confirm()));
+  assert.equal(concurrent.filter(result => result.status === "fulfilled").length, 1);
+  const claimed = await prisma.bulkJob.findFirstOrThrow({ where: { templateId: sharedTemplate.id } });
+  // A duplicate from an older deployment is already queued, with mixed-case spacing.
+  await prisma.bulkJob.create({ data: {
+    runId: claimed.runId, categoryId: category.id, templateId: sharedTemplate.id, agencyId: firms[2].id,
+    companyName: firms[2].companyName, email: " ORTAK@EXAMPLE.INVALID ",
+  } });
+  now = new Date("2027-02-04T10:00:00+03:00");
+  const sharedAttempts = recipientAttempts;
+  await tick();
+  await changePause(actor.id, false);
+  await next();
+  await tick();
+  assert.equal(recipientAttempts, sharedAttempts + 1);
+  const jobs = await prisma.bulkJob.findMany({ where: { templateId: sharedTemplate.id } });
+  assert.deepEqual(jobs.map(j => j.state).sort(), ["SENT","SKIPPED"]);
+  assert.match(jobs.find(j => j.state === "SKIPPED").detail, /aynı e-posta adresi/);
+  const historyPreview = await inspectSelection(prisma, {...sharedSelection, ids:[firms[3].id]}, actor.id);
+  assert.equal(historyPreview.recipients.length, 0);
+
+  const legacyAddress = "old@example.invalid";
+  const legacy = await prisma.campaign.create({ data: {
+    name:"Eski gönderim", subject:"Geçmiş", content:"Geçmiş", templateId:sharedTemplate.id,
+    recipients:[{id:firms[0].id,email:" OLD@EXAMPLE.INVALID "}],
+  }});
+  await prisma.contact.updateMany({ where:{ agencyId:firms[3].id }, data:{ email:legacyAddress } });
+  const historyInput = { ...sharedSelection, ids:[firms[3].id] };
+  assert.equal((await inspectSelection(prisma, historyInput, actor.id)).recipients.length, 1);
+  await prisma.campaignLog.create({ data:{
+    campaignId:legacy.id, agencyId:firms[0].id, status:"SENT", sentAt:now,
+  }});
+  assert.equal((await inspectSelection(prisma, historyInput, actor.id)).recipients.length, 0);
+  console.log("Tek seçim, eşzamanlı onay, eski kuyruk ve eski kampanyada şablon/adres tekrarı engellendi PASS");
+  const previous = await prisma.bulkJob.findFirstOrThrow({
+    where:{ templateId:sharedTemplate.id,state:"SENT" }, select:{ finishedAt:true },
+  });
+  const pacedRun = { ...sharedSelection, ids: [businesses[9].id] };
+  await changePause(actor.id, false);
+  const pacedSnapshot = await inspectSelection(prisma, pacedRun, actor.id);
+  await confirmRun(pacedRun, actor.id, uuid(), pacedSnapshot.signature);
+  // Simulate a pre-upgrade policy and its already scheduled callback.
+  await prisma.bulkPolicy.update({ where:{ id:1 }, data:{
+    minSeconds:1, maxSeconds:2, nextAt:new Date(+previous.finishedAt + 1000),
+  } });
+  const attemptsBeforePacing = recipientAttempts;
+  now = new Date(+previous.finishedAt + 2000);
+  assert.equal(await tick(), 58);
+  assert.equal(recipientAttempts, attemptsBeforePacing);
+  now = new Date(+previous.finishedAt + 60000);
+  assert.equal(await tick(), 60);
+  assert.equal(recipientAttempts, attemptsBeforePacing + 1);
+  const edge = new Date("2027-02-05T17:59:50+03:00");
+  const shortForecast = await inspectSelection(prisma, {
+    ...sharedSelection, ids:businesses.slice(12,15).map(row=>row.id),
+  }, actor.id, edge);
+  assert.equal(shortForecast.today, 1);
+  console.log("Eski 1–2 saniyelik ayarda işçi ve önizleme 60 saniyelik alt sınırı korudu PASS");
+  const pacedJob = await prisma.bulkJob.findFirstOrThrow({ where:{ agencyId:businesses[9].id,templateId:sharedTemplate.id } });
+  const wireId = wireMessageIds.at(-1);
+  assert.match(wireId, /^<crm\.[A-Za-z0-9_-]+@example\.invalid>$/);
+  const different = await prisma.bulkJob.create({data:{
+    runId:pacedJob.runId, agencyId:uuid(), categoryId:category.id, templateId:uuid(), state:"SENT",
+    email:pacedJob.email, companyName:"Ayrı kampanya", sender:pacedJob.sender, attemptedAt:now,
+  }});
+  await assert.rejects(recordFeedback("provider", pacedJob.email, "BOUNCED", different.id, wireId), /eşleşmedi/);
+  await assert.rejects(recordFeedback("provider", "other@example.invalid", "BOUNCED", undefined, wireId), /eşleşmedi/);
+  await assert.rejects(recordFeedback("provider", pacedJob.email, "BOUNCED", undefined, wireId.replace("@example.", "@different.")), /eşleşmedi/);
+  await recordFeedback("provider", pacedJob.email, "BOUNCED", undefined, wireId);
+  assert.equal((await prisma.bulkJob.findUniqueOrThrow({where:{id:pacedJob.id}})).state, "BOUNCED");
+  assert.equal((await prisma.bulkJob.findUniqueOrThrow({where:{id:different.id}})).state, "SENT");
+  await recordFeedback("admin", pacedJob.email, "REJECTED", different.id);
+  assert.equal((await prisma.bulkJob.findUniqueOrThrow({where:{id:different.id}})).state, "REJECTED");
+  console.log("SMTP'den okunan Message-ID ile doğru gönderim eşleşti; eski gönderim numarası desteği geçti PASS");
+  await changePause(actor.id, false);
+  const revokedSelection = { ...sharedSelection, ids: [businesses[50].id] };
+  const approved = await inspectSelection(prisma, revokedSelection, actor.id);
+  await confirmRun(revokedSelection, actor.id, uuid(), approved.signature);
+  const limitedRole = await prisma.role.create({
+    data: { name: "Sınırlı yönetici", permissions: ["*"], reportAllCategories: false, reportCategoryIds: [] },
+  });
+  await prisma.user.update({ where: { id: actor.id }, data: { roleId: limitedRole.id } });
+  now = new Date("2027-03-01T10:00:00+03:00");
+  const attemptsBeforeRevocation = recipientAttempts;
+  await tick();
+  const revoked = await prisma.bulkJob.findFirstOrThrow({ where: { agencyId: businesses[50].id } });
+  assert.equal(revoked.state, "SKIPPED");
+  assert.match(revoked.detail, /yetkisi kaldırıldı/);
+  assert.equal(recipientAttempts, attemptsBeforeRevocation);
+  console.log("Onaydan sonra kategori yetkisi kaldırılınca SMTP'ye ulaşmadan atlandı PASS");
 }
 main()
   .catch((e) => {

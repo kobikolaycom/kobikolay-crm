@@ -611,18 +611,22 @@ export function MailTemplatesClient({
                       <strong>{parseTemplate(formSubject)}</strong>
                     </p>
                   )}
-                  {(() => {
-                    const hasHtml = /<[a-z/][\s\S]*>/i.test(previewContent);
-                    const formatted = hasHtml ? previewContent : previewContent.replace(/\n/g, "<br>");
-                    return (
-                      <div 
-                        className="bg-white border rounded-lg p-4 text-sm leading-relaxed min-h-[200px] max-h-[350px] overflow-y-auto"
-                        dangerouslySetInnerHTML={{ 
-                          __html: formatted || '<span class="text-slate-400 italic">İçerik yazdıkça önizleme burada görünecek...</span>' 
-                        }}
-                      />
-                    );
-                  })()}
+                  {/<[a-z/][\s\S]*>/i.test(previewContent) ? (
+                    <iframe
+                      title="E-posta şablonu önizlemesi"
+                      sandbox=""
+                      referrerPolicy="no-referrer"
+                      className="w-full h-[250px] rounded-lg border bg-white"
+                      srcDoc={`<!doctype html><html lang="tr"><head><meta charset="utf-8">
+                        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+                        <style>body { margin: 16px; font: 14px/1.6 system-ui, sans-serif; overflow-wrap: anywhere; } img { max-width: 100%; } a { pointer-events: none; }</style>
+                        </head><body>${previewContent}</body></html>`}
+                    />
+                  ) : (
+                    <div className="whitespace-pre-wrap bg-white border rounded-lg p-4 text-sm leading-relaxed min-h-[200px] max-h-[350px] overflow-y-auto">
+                      {previewContent || <span className="text-slate-400 italic">İçerik yazdıkça önizleme burada görünecek...</span>}
+                    </div>
+                  )}
                   <div className="mt-3 flex flex-wrap items-center gap-1.5">
                     <span className="text-[10px] text-muted-foreground font-medium uppercase tracking-widest">
                       Örnek Veriler (Metne eklemek için tıkla):

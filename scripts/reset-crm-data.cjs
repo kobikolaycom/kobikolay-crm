@@ -17,15 +17,15 @@ const operation = "crm-reset-20261130";
 const guard = "crm_reset_20261130_guard";
 const reportSetting = { category: "reports", key: "businessCategoryId" };
 const logoSetting = { category: "corporate", key: "logo_url" };
-const operationalStore = "store_zLX0e3GRSH8b6Ozu";
 const tables = [
+  "report_exports", "bulk_jobs", "bulk_runs", "bulk_audit", "business_discovery_sources",
   "conversation_messages", "smtp_deliveries", "mail_logs", "campaign_logs",
   "activities", "conversations", "offers", "contacts", "tax_infos",
-  "campaigns", "agencies", "email_templates", "business_categories",
+  "campaigns", "agencies", "businesses", "email_templates", "business_categories",
 ];
-const protectedTables = ["roles", "users", "smtp_accounts", "system_modules", "system_settings"];
+const protectedTables = ["roles", "users", "smtp_accounts", "system_modules", "system_settings", "bulk_policy", "bulk_suppression"];
 const guardedTables = [...tables, ...protectedTables].sort();
-const jobs = ["daily report cron", "weekly report cron", "monthly report cron", "mailing start/step", "SMTP send", "Excel import", "Instagram webhook", "Messenger webhook", "WhatsApp webhook", "Instagram send", "Meta CAPI", "file uploads"];
+const jobs = ["bulk dispatch queue", "daily report cron", "weekly report cron", "monthly report cron", "mailing start/step", "SMTP send", "Excel import", "Instagram webhook", "Messenger webhook", "WhatsApp webhook", "Instagram send", "Meta CAPI", "file uploads"];
 const q = name => '"' + name.replace(/"/g, '""') + '"';
 const table = name => "public." + q(name);
 class ResetError extends Error {}
@@ -34,7 +34,17 @@ const check = (condition, message) => { if (!condition) fail(message); };
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const log = (title, object) => console.log(title + ": " + JSON.stringify(object));
 const digest = value => createHash("sha256").update(value).digest("hex");
-const dbUrl = process.env.DIRECT_URL || process.env.DATABASE_URL;
+function resetDatabaseUrl(env) {
+  const target = env.CRM_YENI_DATABASE_URL_UNPOOLED;
+  check(env.CRM_YENI_DATABASE_URL && target, "Explicit fresh CRM database and direct connection are required");
+  const live = new URL(env.CRM_YENI_DATABASE_URL);
+  const direct = new URL(target);
+  const endpoint = host => host.replace(/-pooler(?=\.)/, "");
+  check(["postgres:", "postgresql:"].includes(direct.protocol) && ["postgres:", "postgresql:"].includes(live.protocol) &&
+    direct.pathname === live.pathname && endpoint(live.hostname) === endpoint(direct.hostname),
+    "Runtime and direct database targets do not match");
+  return target;
+}
 
 async function scalar(db, sql) {
   const [row] = await db.$queryRawUnsafe(sql);
@@ -67,7 +77,8 @@ async function inventory(db) {
 async function retained(db, hasMigrations, clearLogo) {
   const rows = {};
   for (const name of [...protectedTables.filter(t => t !== "system_settings"), ...(hasMigrations ? ["_prisma_migrations"] : [])]) {
-    const [row] = await db.$queryRawUnsafe(`SELECT count(*)::int AS n, md5(COALESCE(string_agg(md5(row_to_json(t)::text),'' ORDER BY id),'')) AS fingerprint FROM ${table(name)} t`);
+    const key = name === "bulk_suppression" ? "email" : "id";
+    const [row] = await db.$queryRawUnsafe(`SELECT count(*)::int AS n, md5(COALESCE(string_agg(md5(row_to_json(t)::text),'' ORDER BY ${q(key)}),'')) AS fingerprint FROM ${table(name)} t`);
     rows[name] = row;
   }
   const [settings] = await db.$queryRaw`
@@ -77,7 +88,7 @@ async function retained(db, hasMigrations, clearLogo) {
       AND NOT (${clearLogo} AND category=${logoSetting.category} AND key=${logoSetting.key})`;
   rows.system_settings_unchanged = settings;
   const api = await db.$queryRaw`SELECT category, count(*)::int AS n FROM public.system_settings
-    WHERE category IN ('smtp','whatsapp','meta','meta_capi') GROUP BY category ORDER BY category`;
+    WHERE category IN ('smtp','whatsapp','meta','meta_capi','google_places') GROUP BY category ORDER BY category`;
   rows.api_settings = Object.fromEntries(api.map(r => [r.category, r.n]));
   return rows;
 }
@@ -86,6 +97,8 @@ function retainedCounts(snapshot) {
 }
 async function queue(db) {
   const [row] = await db.$queryRaw`SELECT
+    (SELECT count(*)::int FROM public.bulk_jobs WHERE state='QUEUED') AS bulk_pending,
+    (SELECT count(*)::int FROM public.bulk_jobs WHERE state='DISPATCHING') AS bulk_inflight,
     (SELECT count(*)::int FROM public.campaigns WHERE status='SENDING') AS sending,
     (SELECT count(*)::int FROM public.campaigns WHERE status='DRAFT') AS draft,
     (SELECT count(*)::int FROM public.campaigns WHERE claim_token IS NOT NULL) AS claims,
@@ -143,15 +156,17 @@ async function frozen(db, state) {
   check(await guardCount(db) === guardedTables.length, "Write guards are not active");
   check(equal(await retained(db, state.hasMigrations, state.clearLogo), state.retained), "Retained account or settings data changed");
 }
-function storeOptions() {
-  const storeId = process.env.BLOB_STORE_ID || operationalStore;
-  const token = process.env.BLOB_READ_WRITE_TOKEN;
-  const backupStore = process.env.CRM_BACKUP_STORE_ID;
-  check(storeId === operationalStore && token && backupStore && backupStore !== storeId && process.env.CRM_BACKUP_READ_WRITE_TOKEN, "Unexpected operational or private backup store configuration");
-  return { token, storeId };
+function storeOptions(env = process.env) {
+  const token = env.CRM_YENI_BLOB_READ_WRITE_TOKEN;
+  const storeFromToken = value => /^vercel_blob_rw_([A-Za-z0-9]+)_/.exec(value || "")?.[1];
+  const id = storeFromToken(token);
+  const backupId = storeFromToken(env.CRM_BACKUP_READ_WRITE_TOKEN);
+  check(id && backupId && id.toLowerCase() !== backupId.toLowerCase() &&
+    env.CRM_BACKUP_STORE_ID?.toLowerCase() === "store_" + backupId.toLowerCase(), "Operational and private backup stores must be distinct and verified");
+  return { token, storeId: "store_" + id };
 }
 function operationalURL(url) {
-  try { return new URL(url).hostname === operationalStore.slice(6).toLowerCase() + ".public.blob.vercel-storage.com"; }
+  try { return new URL(url).hostname === storeOptions().storeId.slice(6).toLowerCase() + ".public.blob.vercel-storage.com"; }
   catch { return false; }
 }
 async function listFiles() {
@@ -228,7 +243,7 @@ async function verifyDatabaseArchive(db, pathname) {
     await pipeline(blob.stream, fs.createWriteStream(local, { flags: "wx", mode: 0o600 }));
     const hash = createHash("sha256");
     for await (const chunk of fs.createReadStream(local)) hash.update(chunk);
-    await readBackup(local, ["--file=/dev/null"]);
+    await readBackup(local, ["--file=/dev/null"], process.env);
     return hash.digest("hex");
   } finally {
     await fs.promises.rm(directory, { recursive: true, force: true });
@@ -238,7 +253,7 @@ const productionStorage = {
   list: listFiles,
   archive: archiveFile,
   remove: file => del(file.url, { ...storeOptions(), ifMatch: file.etag }),
-  databaseBackup: db => privateBackup(db, backup, readBackup, "resets/" + operation + "/database"),
+  databaseBackup: db => privateBackup(db, path => backup(path, resetDatabaseUrl(process.env)), (path, args) => readBackup(path, args, process.env), "resets/" + operation + "/database"),
   verifyDatabase: verifyDatabaseArchive,
   verifyFile: verifyFileArchive,
   revision: process.env.VERCEL_GIT_COMMIT_SHA,
@@ -256,12 +271,16 @@ async function prepare(db, storage) {
     if (existing) { await frozen(client, existing); return existing; }
     const hasMigrations = await inventory(client);
     await lockTables(client);
+    const pending = await queue(client);
+    check(!pending.bulk_inflight, "A bulk mail delivery is in progress; wait for its recorded outcome");
+    const legacy = await legacyOptOuts(client);
+    check(!legacy.unidentified, "Some existing opt-outs have no usable address; review them before resetting");
     const logo = await client.systemSetting.findUnique({ where: { category_key: logoSetting }, select: { value: true } });
     const clearLogo = !!logo?.value && operationalURL(logo.value);
     const state = {
       phase: "paused", pausedAt: new Date().toISOString(), hasMigrations, clearLogo,
       before: await counts(client), retained: await retained(client, hasMigrations, clearLogo),
-      queueBefore: await queue(client), filesAtPause: files.length,
+      queueBefore: pending, filesAtPause: files.length,
       recentPendingDeliveries: await scalar(client, "SELECT count(*)::int AS n FROM public.smtp_deliveries WHERE status='PENDING' AND created_at >= now() - interval '330 seconds'"),
     };
     await installGuards(client);
@@ -285,6 +304,24 @@ async function resetSequences(db) {
   for (const seq of selected) await db.$executeRawUnsafe(`ALTER SEQUENCE ${q(seq.schema)}.${q(seq.name)} RESTART`);
   return selected.map(row => row.schema + "." + row.name);
 }
+async function legacyOptOuts(db) {
+  const [result] = await db.$queryRaw`WITH notices AS (
+    SELECT a.id, lower(trim(c.email)) AS email FROM public.agencies a LEFT JOIN public.contacts c ON c.agency_id=a.id
+    WHERE a.is_unsubscribed
+  ) SELECT (SELECT count(*)::int FROM (SELECT id FROM notices GROUP BY id
+       HAVING NOT bool_or(coalesce(email ~ '^[^[:space:]@]+@[^[:space:]@]+[.][^[:space:]@]+$',false))) missing) AS unidentified,
+    (SELECT count(DISTINCT email)::int FROM notices WHERE email IS NOT NULL AND email<>''
+       AND NOT EXISTS (SELECT 1 FROM public.bulk_suppression s WHERE s.email=notices.email)) AS missing`;
+  return result;
+}
+async function plan(db) {
+  return db.$transaction(async client => {
+    await client.$executeRawUnsafe("SET TRANSACTION READ ONLY");
+    const migrations = await inventory(client);
+    return { before: await counts(client), kept: retainedCounts(await retained(client, migrations, false)),
+      queue: await queue(client), optOuts: await legacyOptOuts(client) };
+  }, { isolationLevel: "RepeatableRead" });
+}
 async function clearDatabase(db) {
   return tx(db, async client => {
     const state = await journal(client);
@@ -294,6 +331,15 @@ async function clearDatabase(db) {
     await frozen(client, state);
     check(equal(state.before, await counts(client)), "CRM row counts changed after pause");
     check(equal(state.queueBefore, await queue(client)), "Mailing or delivery state changed after pause");
+    const optOuts = await legacyOptOuts(client);
+    check(!optOuts.unidentified, "Some existing opt-outs have no usable address");
+    const added = await client.$executeRawUnsafe(`INSERT INTO public.bulk_suppression(email, reason)
+      SELECT DISTINCT lower(trim(c.email)), 'UNSUBSCRIBED' FROM public.agencies a JOIN public.contacts c ON a.id=c.agency_id
+      WHERE a.is_unsubscribed AND nullif(trim(c.email),'') IS NOT NULL ON CONFLICT (email) DO NOTHING`);
+    check(added === optOuts.missing && (await legacyOptOuts(client)).missing === 0, "Historical opt-outs were not preserved");
+    if (added) state.retained.bulk_suppression = (await retained(client, state.hasMigrations, state.clearLogo)).bulk_suppression;
+    check(!state.queueBefore.bulk_inflight, "An in-flight bulk delivery cannot be cancelled");
+    await client.$executeRawUnsafe("UPDATE public.bulk_jobs SET state='SKIPPED', detail='CRM data reset', \"finishedAt\"=CURRENT_TIMESTAMP WHERE state='QUEUED'");
     await client.$executeRawUnsafe("UPDATE public.campaigns SET status='CANCELLED', claim_token=NULL, claimed_at=NULL WHERE status IN ('DRAFT','SENDING') OR claim_token IS NOT NULL");
     await client.$executeRawUnsafe("UPDATE public.mail_logs SET status='FAILED', error_message='CRM data reset' WHERE status='PENDING'");
     await client.$executeRawUnsafe("UPDATE public.campaign_logs SET status='FAILED', error_message='CRM data reset' WHERE status='PENDING'");
@@ -446,10 +492,12 @@ async function abort(db) {
 }
 async function run() {
   if (process.env.VERCEL_ENV !== "production") { console.log("Production CRM reset skipped outside production."); return; }
-  check(dbUrl && process.env.VERCEL_GIT_REPO_SLUG === "kobikolay-crm" && process.env.VERCEL_GIT_REPO_OWNER === "kobikolaycom" && process.env.VERCEL_GIT_COMMIT_REF === "main", "Unexpected production reset target");
+  const dbUrl = resetDatabaseUrl(process.env);
+  check(process.env.VERCEL_GIT_REPO_SLUG === "kobikolay-crm" && process.env.VERCEL_GIT_REPO_OWNER === "kobikolaycom" && process.env.VERCEL_GIT_COMMIT_REF === "main", "Unexpected production reset target");
   const db = new PrismaClient({ datasourceUrl: dbUrl });
   try {
     switch (process.argv[2]) {
+      case "--plan": return log("Read-only reset plan", await plan(db));
       case "--prepare": return await prepare(db, productionStorage);
       case "--backup": return await backupPrepared(db, productionStorage);
       case "--execute": return await execute(db, productionStorage);
@@ -470,4 +518,4 @@ if (require.main === module) run().catch(error => {
   console.error("CRM reset failed: " + (safe ? error.message : (error.code || error.name || "verification error")));
   process.exitCode = 1;
 });
-module.exports = { tables, protectedTables, prepare, backupPrepared, execute, verify, abort, journal, counts };
+module.exports = { plan, resetDatabaseUrl, storeOptions, tables, protectedTables, prepare, backupPrepared, execute, verify, abort, journal, counts };

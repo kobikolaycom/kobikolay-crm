@@ -5,7 +5,7 @@ import { X,Mail,Phone,MapPin,ExternalLink,Pencil,Plus,RefreshCw,Check,CalendarCl
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { BusinessFormValues } from "@/lib/business-forms";
-import { OSM_CREDIT,OSM_LICENSE,publicHttpUrl } from "@/lib/discovery-data";
+import { OSM_CREDIT,OSM_LICENSE,publicHttpUrl,instagramProfile } from "@/lib/discovery-data";
 import { stageLabels,type AgencySelection } from "@/lib/agency-list-params";
 import { agencyStatusLabels,callLabels,mailStateLabels,turkeyDate } from "@/lib/agency-labels";
 import type { AgencyListRow } from "@/services/agency-list";
@@ -25,8 +25,8 @@ type Person={name?:string|null;email?:string|null}|null|undefined;
 const personName=(person:Person)=>person?.name||person?.email||"Bilinmiyor";
 const areaClass="min-h-20 w-full rounded-md border border-slate-200 px-3 py-2 text-sm resize-y focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500";
 function commonValues(detail:Detail):BusinessFormValues {
-  const {companyName,documentNo,authorizedPerson,website,btkZone,sector,contacts}=detail.common;
-  return {companyName,documentNo:documentNo||"",authorizedPerson:authorizedPerson||"",website:website||"",btkZone:btkZone||"",sector:sector||"",
+  const {companyName,documentNo,authorizedPerson,website,instagramUrl,btkZone,sector,contacts}=detail.common;
+  return {companyName,instagramUrl:instagramUrl||"",documentNo:documentNo||"",authorizedPerson:authorizedPerson||"",website:website||"",btkZone:btkZone||"",sector:sector||"",
     phone:contacts[0]?.phone||"",email:contacts[0]?.email||"",address:contacts[0]?.address||"",province:contacts[0]?.province||"",district:contacts[0]?.district||""};
 }
 type TimelineItem={id:string;date:Date|string;title:string;actor:string;content:string;status?:string};
@@ -67,7 +67,7 @@ export function AgencyDetailPanel({row,initialCategoryId,categories,users,permis
   opener?:HTMLElement;onClose:()=>void;onMutate:()=>void;onMail:(categoryId:string,selection:AgencySelection)=>void;
 }){
   const [identityId,setIdentityId]=useState(row.businessId);
-  const [categoryId,setCategoryId]=useState(initialCategoryId==="all"?"":initialCategoryId);
+  const categoryId=initialCategoryId;
   const [detail,setDetail]=useState<Detail|null>(null);
   const [tab,setTab]=useState<Tab>("general");
   const [reload,setReload]=useState(0);
@@ -91,7 +91,7 @@ export function AgencyDetailPanel({row,initialCategoryId,categories,users,permis
   useEffect(()=>{
     const controller=new AbortController();
     const params=new URLSearchParams({businessId:identityId});
-    if(categoryId)params.set("categoryId",categoryId);
+    params.set("categoryId",categoryId);
     fetch("/api/agencies/workspace?"+params,{signal:controller.signal,cache:"no-store"})
       .then(readResponse<Detail>).then(data=>{if(!controller.signal.aborted){setDetail(data);setLoading(false);}})
       .catch(e=>{if(!controller.signal.aborted){setLoadError(errorText(e));setDetail(null);setLoading(false);}});
@@ -105,7 +105,6 @@ export function AgencyDetailPanel({row,initialCategoryId,categories,users,permis
   function clearDrafts(){setEditing(false);setNote("");setCall("");setCallStatus("");setFollowDate("");setFollowContent("");setFollowOwner("");}
   function discard(){return !dirty||window.confirm("Kaydedilmemiş değişiklikler var. Vazgeçmek istiyor musunuz?");}
   function close(){if(!lock.current&&discard())onClose();}
-  function changeCategory(id:string){if(!lock.current&&discard()){clearDrafts();setDetail(null);setCategoryId(id);setTab("general");setError("");setSuccess("");setLoadError("");setLoading(true);}}
   function changeTab(value:Tab){if(value===tab||lock.current)return;if(discard()){clearDrafts();setTab(value);setError("");setSuccess("");}}
   async function mutate(body:object,message:string,after?:(data:{businessId?:string;id?:string;created?:boolean})=>void){
     if(lock.current)return;lock.current=true;setBusy(true);setError("");setSuccess("");
@@ -117,6 +116,7 @@ export function AgencyDetailPanel({row,initialCategoryId,categories,users,permis
     if(!process)return;
     void mutate({action,categoryId:process.categoryId,agencyId:process.id,...params},message,after);
   }
+  const instagram = instagramProfile(detail?.common.instagramUrl);
   const title=detail?.common.companyName||row.companyName;
   const currentCategory=categories.find(c=>c.id===categoryId);
   const attachCategories=categories.filter(c=>!detail?.memberships.some(member=>member.categoryId===c.id));
@@ -131,9 +131,7 @@ export function AgencyDetailPanel({row,initialCategoryId,categories,users,permis
           <Dialog.Close asChild><Button variant="ghost" size="icon" className="absolute right-3 top-3" disabled={busy} aria-label="Detay panelini kapat"><X className="size-5"/></Button></Dialog.Close>
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="font-medium text-slate-600">Kategori:</span>
-            {initialCategoryId==="all"?<select aria-label="İşlem kategorisi" className={selectClass+" h-8 w-auto max-w-full"} disabled={busy||!detail} value={categoryId} onChange={e=>changeCategory(e.target.value)}>
-              <option value="">Ortak bilgiler — kategori seçin</option>{(detail?.memberships||[]).map(member=><option key={member.id} value={member.categoryId}>{member.name}</option>)}
-            </select>:<strong className="text-blue-700 rounded-md bg-blue-50 px-2 py-1">{currentCategory?.name||"Kategori"}</strong>}
+            <strong className="text-blue-700 rounded-md bg-blue-50 px-2 py-1">{currentCategory?.name||"Kategori"}</strong>
             {process&&!loading&&<StageLabel value={process.salesStage}/>}
           </div>
         </header>
@@ -150,7 +148,7 @@ export function AgencyDetailPanel({row,initialCategoryId,categories,users,permis
             <section className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
               <div className="flex items-center justify-between gap-3"><h3 className="font-semibold text-sm">Ortak işletme bilgileri</h3>
                 {permissions.canEdit&&!editing&&<Button size="sm" variant="outline" onClick={()=>{setValues(commonValues(detail));setEditing(true);setError("");setSuccess("");}}><Pencil className="size-3.5 mr-1.5"/>Düzenle</Button>}</div>
-              {editing?<form className="space-y-3" onSubmit={e=>{e.preventDefault();void mutate({action:"update",businessId:identityId,categoryId:categoryId||"all",agencyId:process?.id,version:detail.version,values},"Ortak bilgiler güncellendi.",data=>{setEditing(false);if(data.businessId)setIdentityId(data.businessId);});}}>
+              {editing?<form className="space-y-3" onSubmit={e=>{e.preventDefault();void mutate({action:"update",businessId:identityId,categoryId,agencyId:process?.id,version:detail.version,values},"Ortak bilgiler güncellendi.",data=>{setEditing(false);if(data.businessId)setIdentityId(data.businessId);});}}>
                 <p className="text-xs bg-blue-50 text-blue-800 p-2 rounded-md">Bu değişiklik, işletmenin bulunduğu tüm kategorilerdeki ortak bilgilere uygulanır. Satış ve iletişim geçmişleri değişmez. İlk iletişim kaydını düzenliyorsunuz.</p>
                 {detail.formType==="SHORT"&&detail.discoverySources?.length>0&&(!detail.common.contacts[0]?.phone||!detail.common.contacts[0]?.email)&&<p className="text-xs text-slate-600">Keşiften aktarılan bu kayıtta en az bir geçerli telefon veya e-posta zorunludur.</p>}
                 <BusinessFields type={detail.formType} values={values} onChange={setValues} disabled={busy} partialContact={detail.formType==="SHORT"&&detail.discoverySources?.length>0&&(!detail.common.contacts[0]?.phone||!detail.common.contacts[0]?.email)}/>
@@ -159,6 +157,7 @@ export function AgencyDetailPanel({row,initialCategoryId,categories,users,permis
                 <dl className="grid grid-cols-2 gap-x-3 gap-y-3 text-sm">
                   {([["Yetkili kişi",detail.common.authorizedPerson],["Sektör",detail.common.sector],["Belge no",detail.common.documentNo],["BTK bölgesi",detail.common.btkZone]] as const).map(([label,value])=><div key={label}><dt className="text-xs text-slate-500">{label}</dt><dd className="mt-0.5 break-words">{value||"—"}</dd></div>)}
                 </dl>
+                {detail.formType==="SHORT"&&instagram.url&&<a className="flex items-center gap-2 text-sm text-blue-700 break-all hover:underline" href={instagram.url} target="_blank" rel="noopener noreferrer"><ExternalLink className="size-4 shrink-0"/>Instagram: @{instagram.username}</a>}
                 {detail.common.website&&<div className="flex items-center gap-2 text-sm break-all text-slate-700"><ExternalLink className="size-4 shrink-0 text-slate-400"/>{detail.common.website}</div>}
                 {detail.common.contacts.map((contact,index)=><div key={index} className="border-t pt-3 space-y-2 text-sm">
                   {detail.common.contacts.length>1&&<p className="text-xs text-slate-500">İletişim {index+1}</p>}

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
-import { cn } from "@/lib/utils";
+import { cn, errorMessage } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -10,15 +10,15 @@ import { toast } from "sonner";
 import Link from "next/link";
 import {
   Search, Inbox, MessageCircle, CheckCircle2, Send, Paperclip, Zap,
-  UserPlus, MoreVertical, ChevronDown, Save, Clock,
-  StickyNote, ExternalLink, RefreshCw, Users, Mail,
+  UserPlus, ChevronDown, Save,
+  StickyNote, ExternalLink, RefreshCw,
   X, Building2, UserCheck, Plus, Trash2, Settings, ArrowLeft
 } from "lucide-react";
 import {
   getConversationsAction, getConversationByIdAction, addMessageAction,
   resolveConversationAction, searchAgenciesForLinkAction, linkAgencyAction,
-  getActiveUsersAction, assignConversationAction, sendDirectEmailAction,
-  getSectorsAction, getAgencyConversationNotesAction,
+  getActiveUsersAction, assignConversationAction,
+  getSectorsAction,
   getQuickRepliesAction, saveQuickReplyAction, deleteQuickReplyAction, QuickReply
 } from "./actions";
 import { useSearchParams } from "next/navigation";
@@ -72,14 +72,15 @@ export function InboxClient({ initialConversations }: { initialConversations: Co
   const searchParams = useSearchParams();
   const [conversations, setConversations] = useState<Conversation[]>(initialConversations);
   const [selectedId, setSelectedId] = useState<string | null>(searchParams.get("conversationId"));
-  const [selectedConvo, setSelectedConvo] = useState<Conversation | null>(null);
+  const [loadedConvo, setSelectedConvo] = useState<Conversation | null>(null);
+  const selectedConvo = loadedConvo?.id === selectedId ? loadedConvo : null;
   const [messageText, setMessageText] = useState("");
   const [sending, setSending] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [filter, setFilter] = useState<FilterType>("unread");
   const [activeChannel, setActiveChannel] = useState<ChannelType | "ALL">("ALL");
-  const [isManual, setIsManual] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const isManual = false;
+  const [loading, setLoading] = useState(Boolean(selectedId));
 
   // ─── Unread Tracking (Local Session) ───
   const [readConvos, setReadConvos] = useState<Set<string>>(new Set());
@@ -97,8 +98,12 @@ export function InboxClient({ initialConversations }: { initialConversations: Co
   const [linkCategories, setLinkCategories] = useState<{ id: string; name: string }[]>([]);
   const [linkCategory, setLinkCategory] = useState("");
   const [agencySearchTerm, setAgencySearchTerm] = useState("");
-  const [agencyResults, setAgencyResults] = useState<AgencyResult[]>([]);
-  const [loadingAgencies, setLoadingAgencies] = useState(false);
+  const [agencySearch, setAgencySearch] = useState<{ category: string; term: string; rows: AgencyResult[] } | null>(null);
+  const term = agencySearchTerm.trim();
+  const canSearch = showLinkPanel && !!linkCategory && term.length >= 2;
+  const matchingSearch = canSearch && agencySearch?.category === linkCategory && agencySearch.term === term ? agencySearch : null;
+  const agencyResults = matchingSearch?.rows ?? [];
+  const loadingAgencies = canSearch && !matchingSearch;
   const [linkingAgencyId, setLinkingAgencyId] = useState<string | null>(null);
   const linkPanelRef = useRef<HTMLDivElement>(null);
 
@@ -149,21 +154,27 @@ export function InboxClient({ initialConversations }: { initialConversations: Co
 
   // ─── Auto-refresh: Poll every 10 seconds ───
   useEffect(() => {
+    let current = true;
     const interval = setInterval(async () => {
       await refreshConversations();
       if (selectedId) {
         try {
           const updated = await getConversationByIdAction(selectedId);
-          setSelectedConvo(updated);
+          if (current) setSelectedConvo(updated);
         } catch {}
       }
     }, 10000);
-    return () => clearInterval(interval);
+    return () => { current = false; clearInterval(interval); };
   }, [refreshConversations, selectedId]);
 
   // ─── Select and Load Conversation ───
   const handleSelectConvo = (id: string) => {
-    setSelectedId(id);
+    if (id !== selectedId) {
+      setSelectedId(id);
+      setLoading(true);
+      setShowLinkPanel(false);
+      setShowAssignPanel(false);
+    }
     setReadConvos((prev) => {
       const newSet = new Set(prev);
       newSet.add(id);
@@ -172,22 +183,20 @@ export function InboxClient({ initialConversations }: { initialConversations: Co
   };
 
   useEffect(() => {
-    if (!selectedId) {
-      setSelectedConvo(null);
-      return;
-    }
-    setLoading(true);
-    setShowLinkPanel(false);
-    setShowAssignPanel(false);
+    if (!selectedId) return;
+    let current = true;
     getConversationByIdAction(selectedId)
       .then((data) => {
+        if (!current) return;
         setSelectedConvo(data);
         setLoading(false);
       })
       .catch(() => {
+        if (!current) return;
         toast.error("Konuşma yüklenemedi");
         setLoading(false);
       });
+    return () => { current = false; };
   }, [selectedId]);
 
   // ─── Send message ───
@@ -195,7 +204,7 @@ export function InboxClient({ initialConversations }: { initialConversations: Co
     if (!messageText.trim() || !selectedId) return;
     setSending(true);
     try {
-      const res = await addMessageAction(selectedId, messageText, isManual ? "agent" : "agent", isManual);
+      const res = await addMessageAction(selectedId, messageText, "agent", isManual);
       if (res && !res.success) {
         toast.error(res.error || "Gönderilemedi");
         return;
@@ -205,8 +214,8 @@ export function InboxClient({ initialConversations }: { initialConversations: Co
       setSelectedConvo(updated);
       await refreshConversations();
       toast.success(isManual ? "Not kaydedildi" : "Mesaj gönderildi");
-    } catch (e: any) {
-      toast.error(e?.message || "Gönderilemedi");
+    } catch (e) {
+      toast.error(errorMessage(e, "Gönderilemedi"));
     } finally {
       setSending(false);
     }
@@ -220,7 +229,7 @@ export function InboxClient({ initialConversations }: { initialConversations: Co
       toast.success("Mesajlaşma sonlandırıldı");
       await refreshConversations();
       setSelectedId(null);
-    } catch (e) {
+    } catch {
       toast.error("İşlem başarısız");
     }
   };
@@ -260,20 +269,17 @@ export function InboxClient({ initialConversations }: { initialConversations: Co
   }, [showLinkPanel]);
 
   useEffect(() => {
+    if (!canSearch) return;
     let current = true;
-    setAgencyResults([]);
-    const term = agencySearchTerm.trim();
-    if (!showLinkPanel || !linkCategory || term.length < 2) {
-      setLoadingAgencies(false);
-      return;
-    }
-    setLoadingAgencies(true);
     searchAgenciesForLinkAction(term, linkCategory)
-      .then(results => { if (current) setAgencyResults(results); })
-      .catch(() => { if (current) toast.error("İşletmeler getirilemedi."); })
-      .finally(() => { if (current) setLoadingAgencies(false); });
+      .then(rows => { if (current) setAgencySearch({category: linkCategory, term, rows}); })
+      .catch(() => {
+        if (!current) return;
+        setAgencySearch({category: linkCategory, term, rows: []});
+        toast.error("İşletmeler getirilemedi.");
+      });
     return () => { current = false; };
-  }, [agencySearchTerm, linkCategory, showLinkPanel]);
+  }, [canSearch, term, linkCategory]);
 
   const handleLinkAgency = async (agencyId: string) => {
     if (!selectedId || !linkCategory) return;
@@ -286,8 +292,8 @@ export function InboxClient({ initialConversations }: { initialConversations: Co
       await refreshConversations();
       setShowLinkPanel(false);
       setAgencySearchTerm("");
-      setAgencyResults([]);
-    } catch (e) {
+      setAgencySearch(null);
+    } catch {
       toast.error("Bağlama başarısız");
     } finally {
       setLinkingAgencyId(null);
@@ -321,7 +327,7 @@ export function InboxClient({ initialConversations }: { initialConversations: Co
       setSelectedConvo(updated);
       await refreshConversations();
       setShowAssignPanel(false);
-    } catch (e) {
+    } catch {
       toast.error("Atama başarısız");
     }
   };
@@ -614,7 +620,7 @@ export function InboxClient({ initialConversations }: { initialConversations: Co
                           aria-label="İşletme kategorisi"
                           className="mb-2 w-full rounded-xl border border-slate-200 bg-white px-2 py-2 text-sm"
                           value={linkCategory}
-                          onChange={e => { setAgencyResults([]); setLinkCategory(e.target.value); }}
+                          onChange={e => { setAgencySearch(null); setLinkCategory(e.target.value); }}
                         >
                           <option value="">Kategori seçin</option>
                           {linkCategories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}

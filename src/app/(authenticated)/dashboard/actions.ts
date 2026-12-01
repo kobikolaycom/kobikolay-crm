@@ -51,7 +51,7 @@ export async function completeTaskAction(taskId: string, note?: string) {
     revalidatePath("/agents/[id]", "page");
     
     return { success: true };
-  } catch (error: any) {
+  } catch (error) {
     console.error("completeTaskAction Error:", error);
     return { success: false, error: "Görev tamamlanırken bir hata oluştu." };
   }

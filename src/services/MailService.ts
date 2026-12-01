@@ -1,3 +1,4 @@
+import { constants as osConstants } from "node:os";
 import prisma from "@/lib/prisma";
 import { crmResetPaused, crmResetMessage } from "@/lib/crm-reset-maintenance";
 import { accountPassword, createMailTransport, smtpFailure } from "./SmtpService";
@@ -17,38 +18,63 @@ export interface SendEmailArgs {
   attachments?: MailAttachment[];
   accountId?: string;
   mailLogId?: string;
+  messageId?: string;
 }
 export class MailDeliveryError extends Error {
-  constructor(message:string, public rejected=false, public spam=false) { super(message); }
+  constructor(message:string, public rejected=false, public spam=false, public retrySafe=false) { super(message); }
+}
+
+async function markFailed(id: string) {
+  try {
+    await prisma.smtpDelivery.update({ where: { id }, data: { status: "FAILED" } });
+  } catch {
+    // Preserve what is known about SMTP even when updating the audit row fails.
+    console.warn("Başarısız SMTP denemesi teslim kaydına işlenemedi.", { id });
+  }
 }
 
 export class MailService {
-  static async sendEmail({ to, subject, html, text, attachments, accountId, mailLogId }: SendEmailArgs) {
-    if (await crmResetPaused()) throw new MailDeliveryError(crmResetMessage);
-    // Automated staff reports and task notifications keep the first active system account.
-    const account = await prisma.smtpAccount.findFirst({
-      where: { active: true, ...(accountId !== undefined ? { id: accountId } : {}) },
-      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-    });
-    if (!account) throw new MailDeliveryError("Etkin bir gönderici hesabı bulunamadı.");
-    const delivery = await prisma.smtpDelivery.create({
-      data: {
-        accountId: account.id, accountName: account.name, fromEmail: account.fromEmail, fromName: account.fromName,
-        recipient: to, subject, mailLogId,
-      },
-    });
-    const transport = createMailTransport({ ...account, password: accountPassword(account) });
+  static async sendEmail({ to, subject, html, text, attachments, accountId, mailLogId, messageId }: SendEmailArgs) {
+    let account;
+    let delivery;
+    let transport;
+    try {
+      if (await crmResetPaused()) throw new MailDeliveryError(crmResetMessage, false, false, true);
+      // Staff reports and task notifications keep the first active system account.
+      account = await prisma.smtpAccount.findFirst({
+        where: { active: true, ...(accountId !== undefined ? { id: accountId } : {}) },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      });
+      if (!account) throw new MailDeliveryError("Etkin bir gönderici hesabı bulunamadı.", false, false, true);
+      delivery = await prisma.smtpDelivery.create({
+        data: {
+          accountId: account.id, accountName: account.name, fromEmail: account.fromEmail, fromName: account.fromName,
+          recipient: to, subject, mailLogId,
+        },
+      });
+      transport = createMailTransport({ ...account, password: accountPassword(account) });
+    } catch (error) {
+      if (delivery) await markFailed(delivery.id);
+      if (error instanceof MailDeliveryError) throw error;
+      throw new MailDeliveryError("Gönderim hazırlığı tamamlanamadı. SMTP teslimi başlatılmadı.", false, false, true);
+    }
     try {
       await transport.sendMail({
         from: { name: account.fromName, address: account.fromEmail },
-        replyTo: account.replyTo || undefined, to, subject, html, text, attachments,
+        replyTo: account.replyTo || undefined, to, subject, html, text, attachments, messageId,
       });
     } catch (error) {
       const reason = smtpFailure(error);
-      await prisma.smtpDelivery.update({ where: { id: delivery.id }, data: { status: "FAILED" } });
-      const response = error as {responseCode?:number;response?:string;command?:string};
+      await markFailed(delivery.id);
+      const response = error as {responseCode?:number;response?:string;command?:string;code?:string;errno?:number};
       const spam = /\bspam\b|5\.7\.1|unsolicited/i.test(response.response || "");
-      throw new MailDeliveryError(reason, spam || (Number(response.responseCode)>=500 && /RCPT|DATA/i.test(response.command || "")), spam);
+      // A negative SMTP reply or failure before DATA is known not to have
+      // delivered. Timeout/reset after DATA can mean the remote accepted it.
+      const code = Number(response.responseCode);
+      const retrySafe = (code >= 400 && code < 600) || ["EAUTH","EDNS","ENOTFOUND","ECONNREFUSED"].includes(response.code || "")
+        || response.errno === -osConstants.errno.ECONNREFUSED
+        || /^(?:STARTTLS|AUTH|EHLO|HELO|MAIL|RCPT)/i.test(response.command || "");
+      throw new MailDeliveryError(reason, spam || (Number(response.responseCode)>=500 && /RCPT|DATA/i.test(response.command || "")), spam, retrySafe);
     } finally {
       transport.close();
     }

@@ -1,10 +1,9 @@
 import Link from "next/link";
 import prisma from "@/lib/prisma";
 
-// System-wide delivery history belongs only to the mailing screen.
-export async function DeliveryHistory({ page = "1" }: { page?: string }) {
+export async function DeliveryHistory({ page = "1", categoryIds }: { page?: string; categoryIds: string[] | undefined }) {
   const requested = Number(page);
-  const where = {};
+  const where = categoryIds === undefined ? {} : { mailLog: { agency: { categoryId: { in: categoryIds } } } };
   const total = await prisma.smtpDelivery.count({ where });
   const last = Math.max(1, Math.ceil(total / 50));
   const current = Number.isSafeInteger(requested) && requested >= 1 && requested <= last ? requested : 1;

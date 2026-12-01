@@ -40,10 +40,13 @@ export const OfferCreateSchema = z.object({
   totalSoftwarePrice: z.number().optional(),
 });
 
+export const passwordLengthMessage = "Şifre en az 6 karakter olmalıdır";
+export const staffPasswordSchema = z.string().min(6, passwordLengthMessage);
+
 export const UserCreateSchema = z.object({
   name: z.string().min(1, "Ad zorunludur"),
   email: z.string().email("Geçerli bir e-posta girin"),
-  password: z.string().min(6, "Şifre en az 6 karakter olmalıdır"),
+  password: staffPasswordSchema,
   roleId: z.string(),
 });
 

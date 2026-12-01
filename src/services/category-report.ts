@@ -33,7 +33,10 @@ function scope(categoryId: string, representativeId = "all") {
 function eventKeys(categoryId: string, filters: ReportFilters, now: Date) {
   const since = reportPeriodStart(filters.period, now);
   const until = new Date(istanbulToday(now).getTime() + 86400000);
-  const time = (alias: "v" | "n" | "m" | "l") => since ? sql`AND ${Prisma.raw(alias + ".created_at")} >= ${since} AND ${Prisma.raw(alias + ".created_at")} < ${until}` : empty;
+  // Prisma sends Date parameters as timestamptz; CRM event columns store UTC timestamps without a time zone.
+  const time = (alias: "v" | "n" | "m" | "l") => since ? sql`
+    AND ${Prisma.raw(alias + ".created_at")} >= (${since}::timestamptz AT TIME ZONE 'UTC')
+    AND ${Prisma.raw(alias + ".created_at")} < (${until}::timestamptz AT TIME ZONE 'UTC')` : empty;
   const branches: Prisma.Sql[] = [];
   if (filters.type === "all" || ["CALL_LOG", "TASK_ASSIGNMENT", "SELF_REMINDER"].includes(filters.type)) {
     branches.push(sql`SELECT v.id, 'activity'::text AS source, v.type::text AS kind, v.agency_id, v.created_at

@@ -1,8 +1,9 @@
+import { importByteLimit } from "@/lib/excel-transfer";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import prisma from "@/lib/prisma";
 import { agencyActor,allowedAgencyCategories } from "@/lib/agency-access";
-import { validateAgencyDates,parseAgencyListParams,agencyFilterKeys } from "@/lib/agency-list-params";
+import { validateAgencyDates,parseAgencyListParams } from "@/lib/agency-list-params";
 import { normalizeAgencyPreferences } from "@/lib/agency-workspace-preferences";
 import { categoryFilterOptions,listCategoryAgencies } from "@/services/agency-list";
 import { AgentsTableClient } from "./AgentsTableClient";
@@ -20,16 +21,10 @@ export default async function AgentsPage({ searchParams }:{searchParams:Promise<
     if(first) params.set(key,first);
   }
   const selected=params.get("categoryId");
-  const categoryId=selected==="all" || categories.some(category=>category.id===selected)?selected!:"all";
-  if (selected!==categoryId) {
-    params.set("categoryId",categoryId);
-    redirect("/agents?"+params.toString());
-  }
-  if (categoryId==="all") {
-    const common=new Set(["province","district","sector","btkZone"]);
-    const stale=agencyFilterKeys.filter(key=>!common.has(key)&&params.has(key));
-    if(stale.length){stale.forEach(key=>params.delete(key));params.delete("page");redirect("/agents?"+params.toString());}
-  }
+  if (!categories.length) return <div className="space-y-3 p-6"><h1 className="text-2xl font-semibold">İşletmeler</h1><p role="status">Henüz erişebildiğiniz kategori yok.</p>{actor.canEdit&&<Link href="/categories" className="text-blue-700 underline">Kategorilere git</Link>}</div>;
+  const category=categories.find(item=>item.id===selected);
+  if (!category) redirect("/agents?"+new URLSearchParams({categoryId:categories[0].id}));
+  const categoryId=category.id;
   const filters=parseAgencyListParams(params,categoryId);
   const error=validateAgencyDates(filters);
   if(error) {
@@ -42,7 +37,7 @@ export default async function AgentsPage({ searchParams }:{searchParams:Promise<
     actor.canEdit ? prisma.user.findMany({where:{isActive:true},select:{id:true,name:true,email:true},orderBy:[{name:"asc"},{id:"asc"}]}) : [],
   ]);
   const {canEdit,canImport,canExport,canDelete,canMail}=actor;
-  return <AgentsTableClient key={categoryId} list={list} categories={categories} filters={filters}
+  return <AgentsTableClient key={categoryId} importLimit={importByteLimit(process.env)} list={list} categories={categories} filters={filters}
     options={options} users={users.map(user=>({id:user.id,name:user.name||user.email}))}
     permissions={{canEdit,canImport,canExport,canDelete,canMail}}
     initialPreferences={normalizeAgencyPreferences(actor.preferences)}/>;

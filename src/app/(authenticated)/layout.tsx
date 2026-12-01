@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { auth } from "@/auth";
 import { redirect } from "next/navigation";
 import { Sidebar } from "@/components/layout/sidebar";
@@ -18,23 +19,20 @@ export default async function AuthenticatedLayout({
     redirect("/");
   }
 
-  let logoUrl: string | null = null;
-  let categories: { id: string; name: string; logoUrl: string | null }[] = [];
-  let canDiscover = false;
-  try {
-    const actor=await agencyActor(session.user.id);
-    canDiscover = !!actor?.canView && actor.canImport;
-    const [logoSetting, allCategories] = await Promise.all([
-      prisma.systemSetting.findFirst({ where: { category: "corporate", key: "logo_url" } }),
-      prisma.businessCategory.findMany({ where:!actor?{id:{in:[]}}:actor.allowedCategoryIds===undefined?{}:{id:{in:actor.allowedCategoryIds}},select: { id: true, name: true, logoUrl: true }, orderBy: businessCategoryOrder }),
-    ]);
-    logoUrl = logoSetting?.value || null;
-    categories = allCategories;
-  } catch {}
+  const actor = await agencyActor(session.user.id);
+  if (!actor) return <main className="p-6" role="alert">Bu kullanıcı hesabı etkin değil. <Link prefetch={false} href="/api/auth/signout" className="underline">Oturumu kapat</Link></main>;
+  const [logoSetting, categories] = await Promise.all([
+    prisma.systemSetting.findFirst({ where: { category: "corporate", key: "logo_url" } }),
+    prisma.businessCategory.findMany({
+      where: actor.canView ? { id: { in: actor.allowedCategoryIds } } : { id: { in: [] } },
+      select: { id: true, name: true, logoUrl: true },
+      orderBy: businessCategoryOrder,
+    }),
+  ]);
 
   return (
     <ReportCategoryProvider><div className="flex h-screen bg-slate-50">
-      <Sidebar logoUrl={logoUrl} categories={categories} canDiscover={canDiscover} />
+      <Sidebar logoUrl={logoSetting?.value || null} categories={categories} canDiscover={actor.canView && actor.canImport} />
       <AutoLogout />
       <main className="min-w-0 flex-1 overflow-y-auto pt-14 md:pt-0">
         {children}

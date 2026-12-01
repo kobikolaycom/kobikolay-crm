@@ -36,13 +36,13 @@ async function historyReasons(tx: Tx, ids: string[]) {
 // Called after the shared identity and mailing locks are held. All membership
 // rows are locked before consulting histories, including in other categories.
 export async function inspectDeletion(tx: Tx, categoryId: string, ids: string[], mode: "remove"|"delete", lock = false) {
-  if (mode === "remove" && categoryId === "all") throw new Error("Kategoriden çıkarmak için bir kategori seçin.");
+  if (!categoryId?.trim() || categoryId === "all") throw new Error("Kategoriden çıkarmak için bir kategori seçin.");
   const requested = [...new Set(ids)];
-  const selected = categoryId === "all" ? [] : await tx.$queryRaw<Membership[]>`
+  const selected = await tx.$queryRaw<Membership[]>`
     SELECT id,business_id AS "businessId",category_id AS "categoryId",company_name AS "companyName"
     FROM agencies WHERE category_id=${categoryId} AND id=ANY(${requested}::text[])
   `;
-  const targets = categoryId === "all" ? requested : selected.map(row => row.businessId || row.id);
+  const targets = selected.map(row => row.businessId || row.id);
   const members = await tx.$queryRaw<Membership[]>`
     SELECT id,business_id AS "businessId",category_id AS "categoryId",company_name AS "companyName"
     FROM agencies WHERE COALESCE(business_id,id)=ANY(${targets}::text[])
@@ -55,10 +55,6 @@ export async function inspectDeletion(tx: Tx, categoryId: string, ids: string[],
     rows.push(member);
     grouped.set(key,rows);
   }
-  const masters = categoryId === "all" ? await tx.$queryRaw<{id:string;companyName:string}[]>`
-    SELECT id,company_name AS "companyName" FROM businesses WHERE id=ANY(${requested}::text[])
-  ` : [];
-  const masterMap = new Map(masters.map(row => [row.id,row.companyName]));
   const selectedMap = new Map(selected.map(row => [row.id,row]));
   const reasons = await historyReasons(tx,members.map(row => row.id));
   const issues: DeletionIssue[] = [];
@@ -68,15 +64,15 @@ export async function inspectDeletion(tx: Tx, categoryId: string, ids: string[],
   let missing = 0;
   for (const id of requested) {
     const selectedMember = selectedMap.get(id);
-    const identity = categoryId === "all" ? id : selectedMember?.businessId || selectedMember?.id;
+    const identity = selectedMember?.businessId || selectedMember?.id;
     const relationships = identity ? grouped.get(identity) || [] : [];
-    const target = categoryId === "all" ? relationships[0] : relationships.find(row => row.id===id && row.categoryId===categoryId);
-    if (!identity || (!target && !masterMap.has(identity))) {
+    const target = relationships.find(row => row.id===id && row.categoryId===categoryId);
+    if (!identity || !target) {
       missing++;
       continue;
     }
-    const name = target?.companyName || masterMap.get(identity) || "";
-    const blocked = mode === "remove" ? reasons.get(target!.id) || [] :
+    const name = target.companyName;
+    const blocked = mode === "remove" ? reasons.get(target.id) || [] :
       [...new Set([
         ...(relationships.length > 1 ? ["Başka kategori ilişkileri var"] : []),
         ...relationships.flatMap(row => reasons.get(row.id) || []),
@@ -84,8 +80,8 @@ export async function inspectDeletion(tx: Tx, categoryId: string, ids: string[],
     if (blocked.length) issues.push({id,name,reasons:blocked});
     else {
       eligible++;
-      if (target) memberIds.push(target.id);
-      if (mode === "delete" && (target?.businessId || masterMap.has(identity))) businessIds.push(identity);
+      memberIds.push(target.id);
+      if (mode === "delete" && target.businessId) businessIds.push(identity);
     }
   }
   return { eligible,missing,issues,memberIds,businessIds };

@@ -19,34 +19,29 @@ export class AgencyService {
    * Retrieves a single agency by ID.
    */
   static async getById(id: string): Promise<AgencyWithRelations | null> {
-    try {
-      return await prisma.agency.findUnique({
-        where: { id },
-        include: {
-          category: true,
-          contacts: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
-          taxInfo: true,
-          offers: { orderBy: { createdAt: "desc" } },
-          mailLogs: { orderBy: [{ createdAt: "desc" }, { id: "desc" }], include: { delivery: { select: { accountName: true, fromEmail: true } } } },
-          activities: { 
-            include: {
-              creator: { select: { id: true, name: true, role: { select: { name: true } } } },
-              assignedTo: { select: { id: true, name: true, role: { select: { name: true } } } }
-            },
-            orderBy: [{ createdAt: "desc" }, { id: "desc" }]
+    return prisma.agency.findUnique({
+      where: { id },
+      include: {
+        category: true,
+        contacts: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
+        taxInfo: true,
+        offers: { orderBy: { createdAt: "desc" } },
+        mailLogs: { orderBy: [{ createdAt: "desc" }, { id: "desc" }], include: { delivery: { select: { accountName: true, fromEmail: true } } } },
+        activities: {
+          include: {
+            creator: { select: { id: true, name: true, role: { select: { name: true } } } },
+            assignedTo: { select: { id: true, name: true, role: { select: { name: true } } } }
           },
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }]
         },
-      });
-    } catch (error) {
-      console.warn("Database connection failed, returning null.");
-      return null;
-    }
+      },
+    });
   }
 
   /**
    * Creates a new agency. Validates data using Zod schema.
    */
-  static async create(data: unknown): Promise<any> {
+  static async create(data: unknown) {
     const validData = AgencyCreateSchema.parse(data);
     
     return await prisma.agency.create({
@@ -58,12 +53,11 @@ export class AgencyService {
   /**
    * Updates an existing agency.
    */
-  static async update(id: string, data: unknown): Promise<any> {
-    const validData = AgencyUpdateSchema.parse({ ...data as any, id });
-    const { id: _, ...updateData } = validData;
+  static async update(id: string, data: unknown) {
+    const { id: agencyId, ...updateData } = AgencyUpdateSchema.parse(Object.assign({}, data, { id }));
 
     return await prisma.agency.update({
-      where: { id },
+      where: { id: agencyId },
       data: updateData,
       include: { category: true },
     });
