@@ -1,6 +1,5 @@
 import { z } from "zod";
 import prisma from "@/lib/prisma";
-import { SystemSettingService } from "@/services/SystemSettingService";
 
 const category = "reports";
 const key = "dailyAdminDelivery";
@@ -46,5 +45,9 @@ export async function getDailyReportSettings(): Promise<DailyReportSettings> {
 
 export async function storeDailyReportSettings(settings: DailyReportSettings) {
   const value = JSON.stringify(dailyReportSettingsSchema.parse(settings));
-  await SystemSettingService.saveCategory(category, [{ key, value }]);
+  // A retry with unchanged settings must keep already queued work valid.
+  await prisma.$transaction([
+    prisma.systemSetting.createMany({ data: { category, key, value }, skipDuplicates: true }),
+    prisma.systemSetting.updateMany({ where: { category, key, value: { not: value } }, data: { value } }),
+  ]);
 }

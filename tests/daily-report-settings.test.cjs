@@ -10,22 +10,30 @@ function fixture({ access, stored = null, admins = [], queueAvailable = true } =
   let schedules = 0;
   let adminQueries = 0;
   const settings = load("services/daily-report-settings.ts", {
-    "@/lib/prisma": { default: { systemSetting: { findUnique: async query => {
-      assert.deepEqual(query, { where: { category_key: { category: "reports", key: "dailyAdminDelivery" } },
-        select: { value: true, updatedAt: true } });
-      return stored === null ? null : { value: stored, updatedAt: new Date(revision) };
-    } }, user: { findMany: async query => {
-      adminQueries++;
-      assert.deepEqual(query, { where: { isActive: true, role: { name: "Super Admin" } }, select: { email: true }, take: 2 });
-      return admins.map(email => ({ email }));
-    } } } },
-    "@/services/SystemSettingService": { SystemSettingService: {
-      saveCategory: async (category, [entry]) => {
-        assert.equal(category, "reports");
-        assert.equal(entry.key, "dailyAdminDelivery");
-        writes.push(JSON.parse(entry.value));
-        stored = entry.value;
+    "@/lib/prisma": { default: {
+      $transaction: operations => Promise.all(operations),
+      systemSetting: {
+        findUnique: async query => {
+          assert.deepEqual(query, { where: { category_key: { category: "reports", key: "dailyAdminDelivery" } },
+            select: { value: true, updatedAt: true } });
+          return stored === null ? null : { value: stored, updatedAt: new Date(revision) };
+        },
+        createMany: async ({ data, skipDuplicates }) => {
+          assert.equal(data.category, "reports");
+          assert.equal(data.key, "dailyAdminDelivery");
+          assert.ok(skipDuplicates);
+          if (stored === null) { stored = data.value; writes.push(JSON.parse(stored)); }
+        },
+        updateMany: async ({ where, data }) => {
+          assert.deepEqual(where, { category: "reports", key: "dailyAdminDelivery", value: { not: data.value } });
+          if (stored !== data.value) { stored = data.value; writes.push(JSON.parse(stored)); }
+        },
       },
+      user: { findMany: async query => {
+        adminQueries++;
+        assert.deepEqual(query, { where: { isActive: true, role: { name: "Super Admin" } }, select: { email: true }, take: 2 });
+        return admins.map(email => ({ email }));
+      } },
     } },
   });
   const actions = load("app/(authenticated)/settings/daily-report-actions.ts", {
@@ -71,6 +79,10 @@ test("queue plans use the configuration row timestamp while the admin form keeps
   const configured = fixture({ stored: JSON.stringify(explicit) });
   assert.deepEqual(await configured.settings.getDailyReportPlan(), { ...explicit, revision });
   assert.deepEqual(await configured.settings.getDailyReportSettings(), explicit);
+  await configured.settings.storeDailyReportSettings(explicit);
+  assert.deepEqual(configured.writes, []);
+  await configured.settings.storeDailyReportSettings({ ...explicit, time: "07:30" });
+  assert.deepEqual(configured.writes, [{ ...explicit, time: "07:30" }]);
   const invalid = fixture({ stored: "invalid" });
   assert.deepEqual(await invalid.settings.getDailyReportPlan(), { ...defaultSettings, revision });
 });
