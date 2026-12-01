@@ -1,6 +1,7 @@
 import { PageHeader } from "@/components/layout/PageHeader";
 import { ShieldCheck, Server, Key, Paintbrush, ArrowRight } from "lucide-react";
-import { auth } from "@/auth";
+import { agencyActor } from "@/lib/agency-access";
+import { isLocalTestResetEnvironment } from "@/lib/agency-test-reset";
 import { SystemMode } from "./SystemMode";
 import { SystemSettingService } from "@/services/SystemSettingService";
 import Link from "next/link";
@@ -9,8 +10,8 @@ import { getReportCategorySettings } from "./report-category-actions";
 import { ReportCategorySettings } from "./ReportCategorySettings";
 
 export default async function SettingsPage() {
-  const [reportSettings, session] = await Promise.all([getReportCategorySettings(), auth()]);
-  const isAdmin = session?.user?.role === "Super Admin" && session.user.isActive !== false;
+  const [reportSettings, actor] = await Promise.all([getReportCategorySettings(), agencyActor()]);
+  const isAdmin = actor?.canDelete === true;
   const testMode = isAdmin && (await SystemSettingService.get("system", "testMode")) === "true";
 
   return (
@@ -73,7 +74,7 @@ export default async function SettingsPage() {
         </Link>
       </div>
 
-      {isAdmin && <SystemMode initial={testMode} />}
+      {isAdmin && <SystemMode initial={testMode} allowMessageCleanup={isLocalTestResetEnvironment()} />}
       {reportSettings && (
         <ReportCategorySettings
           key={reportSettings.selectedId}

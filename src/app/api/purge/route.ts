@@ -1,61 +1,31 @@
-import { messagingEnabled } from "@/lib/messaging";
-import { NextRequest } from "next/server";
 import { auth } from "@/auth";
 import prisma from "@/lib/prisma";
+import { messagingEnabled } from "@/lib/messaging";
+import { canResetAgencyTestData } from "@/lib/agency-test-reset";
 
-export async function POST(req: NextRequest) {
-  const session = await auth();
-  if (!session?.user) {
-    return new Response(JSON.stringify({ error: "Yetkisiz erişim" }), {
-      status: 401,
-      headers: { "Content-Type": "application/json" },
-    });
+export async function POST(req: Request) {
+  const id = (await auth())?.user?.id;
+  if (!id) return Response.json({ error: "Oturum açmanız gerekiyor." }, { status: 401 });
+
+  const body: unknown = await req.json().catch(() => null);
+  if (!body || typeof body !== "object" || !("target" in body) || body.target !== "conversations") {
+    return Response.json({ error: "Geçersiz temizleme işlemi." }, { status: 400 });
   }
-
-  // Security: Only Super Admin is authorized to purge data
-  if (session.user.role !== "Super Admin") {
-    return new Response(JSON.stringify({ error: "Yetersiz yetki. Sadece yöneticiler verileri temizleyebilir." }), {
-      status: 403,
-      headers: { "Content-Type": "application/json" },
-    });
-  }
-
   try {
-    const body = await req.json();
-    const { target } = body;
-
-    if (!messagingEnabled && (target === "conversations" || target === "all")) {
-      return Response.json({ error: "Mesajlaşma geçici olarak kapalı." }, { status: 409 });
+    const user = await prisma.user.findFirst({
+      where: { id, isActive: true }, select: { role: { select: { name: true } }, isActive: true },
+    });
+    if (user?.role.name !== "Super Admin") {
+      return Response.json({ error: "Verileri temizleme yetkiniz yok." }, { status: 403 });
     }
-    const results: string[] = [];
-
-    if (target === "conversations" || target === "all") {
-      // Delete all conversation messages first (correct Prisma model)
-      const msgCount = await prisma.conversationMessage.deleteMany({});
-      const convoCount = await prisma.conversation.deleteMany({});
-      results.push(`${convoCount.count} konuşma ve ${msgCount.count} mesaj silindi`);
+    if (!messagingEnabled || !await canResetAgencyTestData({ role: user.role.name, isActive: user.isActive })) {
+      return Response.json({ error: "Mesaj temizliği yalnızca etkin bir test ortamında kullanılabilir." }, { status: 409 });
     }
-
-    if (target === "categories" || target === "all") {
-      // Disconnect agency-category relations
-      await prisma.agency.updateMany({ data: { categoryId: null } });
-      
-      // Delete email templates
-      try { await prisma.emailTemplate.deleteMany({}); } catch {}
-
-      const categoryCount = await prisma.businessCategory.deleteMany({});
-      results.push(`${categoryCount.count} kategori silindi`);
-    }
-
-    return new Response(
-      JSON.stringify({ success: true, results }),
-      { status: 200, headers: { "Content-Type": "application/json" } }
-    );
-  } catch (error: any) {
-    console.error("Purge error:", error);
-    return new Response(
-      JSON.stringify({ error: "Silme işlemi başarısız" }),
-      { status: 500, headers: { "Content-Type": "application/json" } }
-    );
+    const [messages, conversations] = await prisma.$transaction([
+      prisma.conversationMessage.deleteMany({}), prisma.conversation.deleteMany({}),
+    ]);
+    return Response.json({ success: true, results: [`${conversations.count} konuşma ve ${messages.count} mesaj silindi`] });
+  } catch {
+    return Response.json({ error: "Temizleme işlemi tamamlanamadı." }, { status: 500 });
   }
 }

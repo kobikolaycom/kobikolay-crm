@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Server, RefreshCw, AlertCircle } from "lucide-react";
 
-export function SystemMode({ initial }: { initial: boolean }) {
+export function SystemMode({ initial, allowMessageCleanup }: { initial: boolean; allowMessageCleanup: boolean }) {
   const [testMode, setTestMode] = useState(initial);
   const [isTestModePending, setIsTestModePending] = useState(false);
   const handleToggleTestMode = async (checked: boolean) => {
@@ -102,7 +102,7 @@ export function SystemMode({ initial }: { initial: boolean }) {
               </button>
             </div>
           </div>
-          {messagingEnabled && testMode && (
+          {messagingEnabled && allowMessageCleanup && testMode && (
             <div className="mt-5 pt-4 border-t border-amber-200/50 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 animate-in slide-in-from-top-2 duration-300">
               <div>
                 <h4 className="font-bold text-slate-800 dark:text-slate-200 text-sm">💬 Mesajlaşma & Sohbet Temizliği</h4>
