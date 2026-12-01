@@ -1,4 +1,4 @@
-import {reportAccessForUser} from "@/lib/report-access";
+import { agencyActor } from "@/lib/agency-access";
 import { auth } from "@/auth";
 import prisma from "@/lib/prisma";
 import { crmResetPaused, crmResetResponse } from "@/lib/crm-reset-maintenance";
@@ -12,8 +12,8 @@ export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
   const categoryId = params.get("categoryId");
   if (!categoryId) return Response.json({ error: "Kategori seçin." }, { status: 400 });
-  const access=await reportAccessForUser(user.id);
-  if(!access||!access.canView||!access.allCategories&&!access.categoryIds.includes(categoryId))
+  const access=await agencyActor(user.id);
+  if(!access?.canView || !access.canMail || (access.allowedCategoryIds && !access.allowedCategoryIds.includes(categoryId)))
     return Response.json({error:"Bu kategoriye erişim yetkiniz yok."},{status:403});
   const category = await prisma.businessCategory.findUnique({ where: { id: categoryId }, select: {
     id: true, name: true, _count: {select: {agencies: {where: {status: {not:"DELETED"}}}}},

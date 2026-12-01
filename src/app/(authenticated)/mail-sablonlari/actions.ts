@@ -1,6 +1,5 @@
 "use server";
-import { EmailTemplateService, TemplateValidationError } from "@/services/EmailTemplateService";
-import { auth } from "@/auth";
+import { EmailTemplateService, templateScope, TemplateValidationError } from "@/services/EmailTemplateService";
 import { revalidatePath } from "next/cache";
 import prisma from "@/lib/prisma";
 import { AgencyAccessError,agencyCategory, requireAgencyActor } from "@/lib/agency-access";
@@ -29,13 +28,14 @@ function templateFields(formData: FormData) {
 }
 
 export async function createTemplateAction(formData: FormData): Promise<TemplateActionResult> {
-  const session = await auth();
-  if (!session?.user) throw new Error("Yetkisiz erişim");
-
   try {
-    await EmailTemplateService.create(templateFields(formData));
+    const actor = await requireAgencyActor("canMail");
+    const values = templateFields(formData);
+    await agencyCategory(actor, values.categoryId);
+    await requireCrmWrites();
+    await EmailTemplateService.create(values);
   } catch (error) {
-    return { success: false, error: error instanceof TemplateValidationError ? error.message : "Şablon oluşturulamadı." };
+    return setupError(error, "Şablon oluşturulamadı.");
   }
   revalidatePath("/mail-sablonlari");
   revalidatePath("/tanitim");
@@ -43,14 +43,15 @@ export async function createTemplateAction(formData: FormData): Promise<Template
 }
 
 export async function updateTemplateAction(formData: FormData): Promise<TemplateActionResult> {
-  const session = await auth();
-  if (!session?.user) throw new Error("Yetkisiz erişim");
-
   const id = formData.get("id") as string;
   try {
-    await EmailTemplateService.update(id, templateFields(formData));
+    const actor = await requireAgencyActor("canMail");
+    const values = templateFields(formData);
+    await agencyCategory(actor, values.categoryId);
+    await requireCrmWrites();
+    await EmailTemplateService.update(id, values, actor.allowedCategoryIds);
   } catch (error) {
-    return { success: false, error: error instanceof TemplateValidationError ? error.message : "Şablon güncellenemedi." };
+    return setupError(error, "Şablon güncellenemedi.");
   }
   revalidatePath("/mail-sablonlari");
   revalidatePath("/tanitim");
@@ -58,39 +59,35 @@ export async function updateTemplateAction(formData: FormData): Promise<Template
 }
 
 export async function deleteTemplateAction(id: string) {
-  const session = await auth();
-  if (!session?.user) throw new Error("Yetkisiz erişim");
-
-  await EmailTemplateService.delete(id);
+  const actor = await requireAgencyActor("canMail");
+  await requireCrmWrites();
+  await EmailTemplateService.delete(id, actor.allowedCategoryIds);
   revalidatePath("/mail-sablonlari");
   revalidatePath("/tanitim");
   return { success: true };
 }
 
 export async function seedDefaultsAction() {
-  const session = await auth();
-  if (!session?.user) throw new Error("Yetkisiz erişim");
-
+  await requireAgencyActor("canMail");
+  await requireCrmWrites();
   await EmailTemplateService.seedDefaults();
   revalidatePath("/mail-sablonlari");
   return { success: true };
 }
 
 export async function setDefaultTemplateAction(id: string) {
-  const session = await auth();
-  if (!session?.user) throw new Error("Yetkisiz erişim");
-
-  await EmailTemplateService.setDefault(id);
+  const actor = await requireAgencyActor("canMail");
+  await requireCrmWrites();
+  await EmailTemplateService.setDefault(id, actor.allowedCategoryIds);
   revalidatePath("/mail-sablonlari");
   revalidatePath("/tanitim");
   return { success: true };
 }
 
 export async function duplicateTemplateAction(id: string) {
-  const session = await auth();
-  if (!session?.user) throw new Error("Yetkisiz erişim");
-
-  await EmailTemplateService.duplicate(id);
+  const actor = await requireAgencyActor("canMail");
+  await requireCrmWrites();
+  await EmailTemplateService.duplicate(id, actor.allowedCategoryIds);
   revalidatePath("/mail-sablonlari");
   revalidatePath("/tanitim");
   return { success: true };
@@ -102,14 +99,7 @@ function setupError(error:unknown,fallback:string):TemplateActionResult{
   return {success:false,error:error instanceof AgencyAccessError||error instanceof TemplateValidationError||error instanceof Error&&error.message===crmResetMessage?error.message:fallback};
 }
 export async function createMailingTemplateAction(formData: FormData): Promise<TemplateActionResult> {
-  try {
-    const actor = await requireAgencyActor("canMail");
-    await agencyCategory(actor, templateFields(formData).categoryId);
-    await requireCrmWrites();
-    return await createTemplateAction(formData);
-  } catch (error) {
-    return setupError(error,"Şablon oluşturulamadı.");
-  }
+  return createTemplateAction(formData);
 }
 
 export async function assignMailingTemplateAction(templateId:string, categoryId:string):Promise<TemplateActionResult>{
@@ -121,7 +111,7 @@ export async function assignMailingTemplateAction(templateId:string, categoryId:
     await prisma.$transaction(async tx=>{
       const original=await tx.emailTemplate.findFirst({where:{
         id:templateId,category:{in:types},
-        ...(actor.allowedCategoryIds===undefined?{}:{OR:[{categoryId:null},{categoryId:{in:actor.allowedCategoryIds}}]}),
+        ...templateScope(actor.allowedCategoryIds),
       }});
       if(!original)throw new TemplateValidationError("Atanabilecek şablon bulunamadı.");
       if(original.categoryId===categoryId)return;
