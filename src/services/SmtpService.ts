@@ -1,3 +1,4 @@
+import { constants as osConstants } from "node:os";
 import { randomUUID } from "node:crypto";
 import nodemailer from "nodemailer";
 import type { SmtpAccount } from "@prisma/client";
@@ -24,12 +25,12 @@ export function createMailTransport(connection: MailConnection) {
 }
 
 export function smtpFailure(error: unknown) {
-  const e = error as { code?: string; responseCode?: number };
+  const e = error as { code?: string; errno?: number; responseCode?: number };
   if (e.code === "EAUTH" || e.responseCode === 535) return "SMTP oturum açma bilgileri reddedildi.";
   if (["ENOTFOUND", "EDNS", "EAI_AGAIN"].includes(e.code || "")) return "SMTP sunucu adı çözümlenemedi.";
   if (e.code === "ETIMEDOUT") return "SMTP bağlantısı zaman aşımına uğradı.";
+  if (e.code === "ECONNECTION" || e.code === "ECONNREFUSED" || e.errno === -osConstants.errno.ECONNREFUSED) return "SMTP sunucusu bağlantıyı kabul etmedi.";
   if (["ETLS", "ESOCKET", "CERT_HAS_EXPIRED", "SELF_SIGNED_CERT_IN_CHAIN"].includes(e.code || "")) return "SMTP bağlantısı veya TLS sertifikası doğrulanamadı.";
-  if (e.code === "ECONNECTION" || e.code === "ECONNREFUSED") return "SMTP sunucusu bağlantıyı kabul etmedi.";
   if (Number.isInteger(e.responseCode)) return "SMTP sunucusu isteği reddetti (" + e.responseCode + ").";
   return "SMTP sunucusuyla iletişim tamamlanamadı.";
 }

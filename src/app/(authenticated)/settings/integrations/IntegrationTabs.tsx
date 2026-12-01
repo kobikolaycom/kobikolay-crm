@@ -21,7 +21,9 @@ function fromAccount(account: Account): Editor {
   return { id: account.id, version: account.updatedAt, values, secrets: account.hasPassword ? ["password"] : [], test: account };
 }
 function statusText(state: TestState) {
-  return state.testStatus === "connected" ? "Bağlı" : state.testStatus === "error" ? "Hata" : "Bağlı değil";
+  if (state.testStatus === "connected") return "Bağlı";
+  if (state.testStatus === "error" || state.testError) return "Bağlı değil · Hata";
+  return "Bağlı değil";
 }
 function Status({ state }: { state: TestState }) {
   return <div className="text-sm"><strong>{statusText(state)}</strong>
