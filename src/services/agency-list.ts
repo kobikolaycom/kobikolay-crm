@@ -288,12 +288,13 @@ export type AgencyFilterOptions = {
   mailInteractions: string[]; callStatuses: string[]; mailStatuses: string[];
 };
 export async function categoryFilterOptions(categoryId: string, btkZone?: string, province?: string, allowedCategoryIds?: string[]) {
-  const zoneCondition = selected(btkZone) ? sql`AND btk_zone=${btkZone}` : empty;
+  const zoneCondition = selected(btkZone) ? sql`AND ${fold(sql`trim(btk_zone)`)} = ${fold(sql`${btkZone!.trim()}::text`)}` : empty;
+  const provinceCondition = sql`AND ${fold(sql`trim(province)`)} = ${fold(sql`${province?.trim() || null}::text`)}`;
   const [options] = await prisma.$queryRaw<AgencyFilterOptions[]>(sql`
     ${projections({ categoryId,allowedCategoryIds })}
-    SELECT ARRAY(SELECT DISTINCT btk_zone FROM businesses WHERE NULLIF(trim(btk_zone),'') IS NOT NULL ORDER BY 1) AS "btkZones",
-      ARRAY(SELECT DISTINCT province FROM businesses WHERE province IS NOT NULL ${zoneCondition} ORDER BY 1) AS provinces,
-      ARRAY(SELECT DISTINCT district FROM businesses WHERE district IS NOT NULL ${zoneCondition} AND province=${province || null}::text ORDER BY 1) AS districts,
+    SELECT ARRAY(SELECT min(trim(btk_zone)) FROM businesses WHERE NULLIF(trim(btk_zone),'') IS NOT NULL GROUP BY ${fold(sql`trim(btk_zone)`)} ORDER BY 1) AS "btkZones",
+      ARRAY(SELECT min(trim(province)) FROM businesses WHERE NULLIF(trim(province),'') IS NOT NULL ${zoneCondition} GROUP BY ${fold(sql`trim(province)`)} ORDER BY 1) AS provinces,
+      ARRAY(SELECT min(trim(district)) FROM businesses WHERE NULLIF(trim(district),'') IS NOT NULL ${zoneCondition} ${provinceCondition} GROUP BY ${fold(sql`trim(district)`)} ORDER BY 1) AS districts,
       ARRAY(SELECT min(trim(sector)) FROM businesses WHERE NULLIF(trim(sector),'') IS NOT NULL GROUP BY ${fold(sql`trim(sector)`)} ORDER BY 1) AS sectors,
       ARRAY(SELECT DISTINCT engagement FROM businesses UNION SELECT 'unsubscribed' WHERE EXISTS(SELECT 1 FROM businesses WHERE is_unsubscribed) ORDER BY 1) AS "mailInteractions",
       ARRAY(SELECT DISTINCT call_result FROM businesses WHERE membership_id IS NOT NULL ORDER BY 1) AS "callStatuses",
