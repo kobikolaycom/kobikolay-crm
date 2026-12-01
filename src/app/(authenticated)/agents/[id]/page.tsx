@@ -3,7 +3,7 @@ import { AgencyService } from "@/services/AgencyService";
 import { notFound } from "next/navigation";
 import { AgencyDetailClient } from "./AgencyDetailClient";
 import prisma from "@/lib/prisma";
-import { BusinessCategoryService } from "@/services/BusinessCategoryService";
+import { agencyActor,requireAgencyMembership,allowedAgencyCategories } from "@/lib/agency-access";
 
 export const dynamic = "force-dynamic";
 
@@ -13,6 +13,9 @@ interface PageProps {
 
 export default async function AgencyDetailPage({ params }: PageProps) {
   const { id } = await params;
+  const actor=await agencyActor();
+  if (!actor?.canView) notFound();
+  try { await requireAgencyMembership(actor,id); } catch { notFound(); }
   const agency = await AgencyService.getById(id);
 
   if (!agency) notFound();
@@ -32,7 +35,7 @@ export default async function AgencyDetailPage({ params }: PageProps) {
   const notes = conversations.filter((c) => c.channelType === "MANUAL_NOTE");
 
   // Fetch active system settings for integrations
-  const categories = await BusinessCategoryService.list();
+  const categories = await allowedAgencyCategories(actor);
   const settings = messagingEnabled ? await prisma.systemSetting.findMany({
     where: {
       category: { in: ["whatsapp", "meta"] }

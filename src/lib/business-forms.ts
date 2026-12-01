@@ -67,6 +67,7 @@ export const businessForms: Record<BusinessFormType, {
     templateFilename: "ornek-kisa-form.xlsx",
     fields: [company, address, phone, email, person,
       { key: "sector", label: "Sektör", required: false, format: "Sektör adı (metin)", example: "Sağlık", placeholder: "Örn: Sağlık, Lojistik", width: 30 },
+      { key: "province", label: "İl", required: false, format: "İl adı", example: "İstanbul", placeholder: "Örn: İstanbul", width: 20 },
     ],
   },
 };

@@ -6,7 +6,6 @@ import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { 
   LayoutDashboard, 
-  Users, 
   Mail, 
   Briefcase, 
   Settings, 
@@ -78,7 +77,7 @@ export function Sidebar({ logoUrl: defaultLogo, categories = [] }: { logoUrl?: s
       </div>
 
       {/* Top-right Logout */}
-      <div className="fixed top-4 right-4 z-50 hidden md:flex">
+      <div className={cn("fixed top-4 right-4 z-50 hidden",pathname!=="/agents"&&"md:flex")}>
         <button
           onClick={() => signOut({ callbackUrl: "/" })}
           className="flex items-center gap-2 px-3 py-2 rounded-xl bg-white/80 backdrop-blur border shadow-sm text-sm font-medium text-slate-500 hover:text-red-600 hover:border-red-200 hover:bg-red-50 transition-all"
@@ -91,7 +90,7 @@ export function Sidebar({ logoUrl: defaultLogo, categories = [] }: { logoUrl?: s
       {/* Desktop Sidebar */}
       <aside
         className={cn(
-          "hidden md:flex flex-col h-screen bg-background border-r transition-all duration-300 sticky top-0",
+          "hidden md:flex shrink-0 flex-col h-screen bg-background border-r transition-all duration-300 sticky top-0",
           isCollapsed ? "w-[80px]" : "w-[260px]"
         )}
       >
@@ -120,7 +119,7 @@ export function Sidebar({ logoUrl: defaultLogo, categories = [] }: { logoUrl?: s
         </div>
 
         {/* Navigation Items */}
-        <nav className="flex-1 space-y-1 p-4">
+        <nav className="min-h-0 flex-1 overflow-y-auto space-y-1 p-4">
           {navItems.map((item) => {
             if (item.isDropdown) {
               const isActive = pathname.startsWith("/agents");
@@ -143,7 +142,7 @@ export function Sidebar({ logoUrl: defaultLogo, categories = [] }: { logoUrl?: s
                   </div>
                   {!isCollapsed && isIsletmelerOpen && (
                     <div className="flex flex-col ml-6 space-y-1 mt-1 border-l pl-2">
-                      {categories.map(cat => (
+                      {[{id:"all",name:"Tüm işletmeler"},...categories].map(cat => (
                         <Link key={cat.id} href={`/agents?categoryId=${cat.id}`}>
                           <div className={cn("px-3 py-2 rounded-lg text-sm transition-all hover:bg-accent hover:text-accent-foreground", pathname === "/agents" && categoryId === cat.id ? "bg-accent/50 text-accent-foreground font-medium" : "text-muted-foreground")}>
                             {cat.name}
@@ -174,6 +173,7 @@ export function Sidebar({ logoUrl: defaultLogo, categories = [] }: { logoUrl?: s
             );
           })}
         </nav>
+        {pathname==="/agents"&&<div className="shrink-0 border-t p-3"><Button variant="ghost" className="w-full justify-center text-slate-500 hover:text-red-700" aria-label="Çıkış" onClick={()=>signOut({callbackUrl:"/"})}><LogOut className="size-4"/>{!isCollapsed&&<span>Çıkış</span>}</Button></div>}
       </aside>
 
       {/* Mobile Overlay */}
@@ -183,7 +183,7 @@ export function Sidebar({ logoUrl: defaultLogo, categories = [] }: { logoUrl?: s
             onClick={toggleMobile}
             className="fixed inset-0 z-40 bg-background/80 backdrop-blur-sm md:hidden animate-in fade-in duration-200"
           />
-          <aside className="fixed inset-y-0 left-0 z-50 w-[280px] bg-background border-r p-6 shadow-xl md:hidden animate-in slide-in-from-left duration-300">
+          <aside className="fixed inset-y-0 left-0 z-50 w-[280px] overflow-y-auto bg-background border-r p-6 shadow-xl md:hidden animate-in slide-in-from-left duration-300">
             <div className="flex items-center justify-between mb-8">
               {logoUrl ? (
                 <img src={logoUrl} alt="Logo" className="h-8 max-w-[160px] object-contain" />
@@ -215,7 +215,7 @@ export function Sidebar({ logoUrl: defaultLogo, categories = [] }: { logoUrl?: s
                       </div>
                       {isIsletmelerOpen && (
                         <div className="flex flex-col ml-8 space-y-2 border-l-2 pl-4">
-                          {categories.map(cat => (
+                          {[{id:"all",name:"Tüm işletmeler"},...categories].map(cat => (
                             <Link key={cat.id} href={`/agents?categoryId=${cat.id}`} onClick={toggleMobile}>
                               <div className="py-2 text-base text-muted-foreground hover:text-primary">{cat.name}</div>
                             </Link>

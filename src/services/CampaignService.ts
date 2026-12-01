@@ -1,5 +1,5 @@
 import prisma from "@/lib/prisma";
-import { MailStatus, Prisma } from "@prisma/client";
+import { MailStatus, Prisma,type Agency,type BusinessCategory } from "@prisma/client";
 import { MailService } from "./MailService";
 import { AgencyService } from "@/services/AgencyService";
 import { escapeHtml, getBaseUrl } from "@/lib/utils";
@@ -10,6 +10,7 @@ export interface CampaignFilter {
   btkZone?: string;
   status?: "ACTIVE" | "PASSIVE" | "LEAD";
 }
+type CampaignAgency=Pick<Agency,"companyName"|"authorizedPerson"|"documentNo"|"unsubscribeToken">&{category?:Pick<BusinessCategory,"name">|null};
 
 export class CampaignService {
   /**
@@ -56,7 +57,7 @@ export class CampaignService {
   /**
    * Replaces placeholders in templates with actual agency data.
    */
-  static templateParser(template: string, agency: any): string {
+  static templateParser(template: string, agency: CampaignAgency): string {
     if (!template) return "";
     let parsed = template;
     parsed = parsed.replace(/{{companyName}}/g, escapeHtml(agency.companyName || ""));
@@ -73,7 +74,7 @@ export class CampaignService {
   /**
    * Helper to build email html (Mock format)
    */
-  static buildCampaignEmail(content: string, agency: any): string {
+  static buildCampaignEmail(content: string, agency: CampaignAgency): string {
     const parsedContent = this.templateParser(content, agency);
     const hasHtml = /<[a-z/][\s\S]*>/i.test(parsedContent);
     const bodyContent = hasHtml ? parsedContent : parsedContent.replace(/\n/g, '<br>');
@@ -108,22 +109,9 @@ export class CampaignService {
     if (!agency) throw new Error("Acente bulunamadı");
     if (agency.isUnsubscribed) throw new Error("Acente e-posta almak istemiyor (Abonelikten çıkmış)");
     
-    let currentCategory = agency.category;
-
-    if (newCategoryId && newCategoryId !== "none") {
-      if (agency.categoryId !== newCategoryId) {
-        await prisma.agency.update({
-          where: { id: agency.id },
-          data: {
-            categoryId: newCategoryId
-          }
-        });
-        const newlyAdded = await prisma.businessCategory.findUnique({ where: { id: newCategoryId } });
-        if (newlyAdded) {
-          currentCategory = newlyAdded;
-        }
-      }
-    }
+    const currentCategory = agency.category;
+    if (newCategoryId && newCategoryId !== "none" && agency.categoryId !== newCategoryId)
+      throw new Error("İşletmenin gönderim yapılacak kategorideki kaydını seçin. İşlem geçmişi başka kategoriye taşınamaz.");
 
     const categoryName = currentCategory ? currentCategory.name : "Belirtilmedi";
 

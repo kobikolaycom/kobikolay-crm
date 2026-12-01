@@ -8,19 +8,20 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Label } from "@/components/ui/label";
 import { smtpPath } from "@/lib/integrations/fields";
 import type { MailingProgress } from "@/services/MailingService";
+import type { AgencySelection } from "@/lib/agency-list-params";
 
 type Context = {
   category: { name: string }; accounts: { id: string; name: string; fromEmail: string }[];
   templates: { id: string; name: string; content: string; isDefault: boolean }[]; run: MailingProgress | null;
 };
-type Preview = { enabled:boolean; limitReached:boolean; today:number; backlog:number; schedule:{date:string;count:number}[]; warnings:{name:string;reason:string}[]; signature: string; categoryName: string; templateName: string; senderLabel: string; recipients: {id: string; companyName: string; email: string}[] };
+type Preview = { enabled:boolean; limitReached:boolean; today:number; backlog:number; schedule:{date:string;count:number}[]; warnings:{name:string;reason:string}[]; signature: string; categoryName: string; templateName: string; senderLabel: string; recipientCount:number; warningCount:number; recipients: {id: string; companyName: string; email: string}[] };
 async function request<T>(body: object, url="/api/bulk"): Promise<T> {
   const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || "Mailing işlemi tamamlanamadı.");
   return data;
 }
-export function MailingComposer({ categoryId, ids, runId, onClose }: { categoryId: string; ids: string[]; runId?: string; onClose: () => void }) {
+export function MailingComposer({ categoryId, ids, workspaceSelection, runId, onClose,onQueued }: { categoryId: string; ids: string[]; workspaceSelection?:AgencySelection; runId?: string; onClose: () => void; onQueued?:()=>void }) {
   const router = useRouter();
   const [context, setContext] = useState<Context | null>(null);
   const [templateId, setTemplate] = useState("");
@@ -33,19 +34,19 @@ export function MailingComposer({ categoryId, ids, runId, onClose }: { categoryI
   const lock = useRef(false);
   const mounted = useRef(true);
   const requestId = useRef("");
-  const selection = { categoryId, ids, templateId, accountIds };
+  const selection = { categoryId, ids, workspaceSelection, templateId, accountIds };
   const selectedTemplate = context?.templates.find(t => t.id === templateId);
-  async function refreshRun(id?: string) {
+  useEffect(() => {
+    mounted.current = true;
+    let current = true;
+    async function refreshRun(id?: string) {
     const params = new URLSearchParams({ categoryId });
     if (id) params.set("runId", id);
     const response = await fetch("/api/mailings?" + params, { cache: "no-store" });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error);
     return data as Context;
-  }
-  useEffect(() => {
-    mounted.current = true;
-    let current = true;
+    }
     refreshRun(runId).then(data => {
       if (!current) return;
       setContext(data); setRun(data.run);
@@ -89,17 +90,19 @@ export function MailingComposer({ categoryId, ids, runId, onClose }: { categoryI
           setPreview(data); requestId.current = crypto.randomUUID();
         })}>Alıcıları önizle</Button>
         {preview && <div className="space-y-2 border rounded-lg p-3">
-          <strong>Alıcı önizlemesi · {preview.recipients.length} alıcı</strong>
+          <strong>Alıcı önizlemesi · {preview.recipientCount} alıcı</strong>
+          {preview.recipientCount>preview.recipients.length&&<p className="text-xs text-muted-foreground">İlk {preview.recipients.length} alıcı gösteriliyor.</p>}
           <ul className="max-h-36 overflow-y-auto text-sm">{preview.recipients.map(r => <li key={r.id}>{r.companyName} · {r.email}</li>)}</ul>
-          <p className="text-sm"><strong>Gönderim özeti</strong><br/>{preview.categoryName} · {preview.templateName}<br/>{preview.senderLabel} · {preview.recipients.length} alıcı</p>
+          <p className="text-sm"><strong>Gönderim özeti</strong><br/>{preview.categoryName} · {preview.templateName}<br/>{preview.senderLabel} · {preview.recipientCount} alıcı</p>
         </div>}
         {preview && <div><p>Bugün planlanan: {preview.today}. Sırada bekleyen önceki alıcı: {preview.backlog}.</p>
-          {preview.limitReached && preview.recipients.length>0 && <p>Bugünkü limit doldu, kalan {preview.recipients.length} mail {preview.schedule[0]?.date} tarihinde başlayan uygun gönderim günlerine devredilir.</p>}
+          {preview.limitReached && preview.recipientCount>0 && <p>Bugünkü limit doldu, kalan {preview.recipientCount} mail {preview.schedule[0]?.date} tarihinde başlayan uygun gönderim günlerine devredilir.</p>}
           <p>Tahmini dağılım: {preview.schedule.map(s=>s.date+" · "+s.count).join(", ")}</p>
-          {preview.warnings.map((w,i)=><p key={i}>{w.name} — {w.reason}</p>)}</div>}
-        <Button disabled={busy || !preview?.enabled || !preview.recipients.length} onClick={()=>void work(async()=>{
+          {preview.warningCount>0&&<p className="font-medium">{preview.warningCount} alıcı atlanacak{preview.warningCount>preview.warnings.length?` (ilk ${preview.warnings.length} gerekçe)`:""}.</p>}
+          <ul className="max-h-32 overflow-auto text-sm">{preview.warnings.map((w,i)=><li key={i}>{w.name} — {w.reason}</li>)}</ul></div>}
+        <Button disabled={busy || !preview?.enabled || !preview.recipientCount} onClick={()=>void work(async()=>{
           await request({...selection,action:"confirm",id:requestId.current,signature:preview!.signature});
-          setQueued(true);router.refresh();
+          setQueued(true);if(onQueued)onQueued();else router.refresh();
         })}>{preview && !preview.enabled?"Toplu gönderim duraklatıldı":"Onayla ve gönderimi başlat"}</Button>
       </div>}
       {run && <div className="space-y-3">

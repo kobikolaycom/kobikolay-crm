@@ -42,7 +42,7 @@ export function exportBusinessWorkbook(formType: BusinessFormType, rows: Busines
   return writeWorkbook(formType, rows, false);
 }
 
-export function parseBusinessWorkbook(buffer: Buffer, formType: BusinessFormType) {
+export function readBusinessWorkbook(buffer: Buffer, formType: BusinessFormType) {
   let workbook: XLSX.WorkBook;
   try {
     workbook = XLSX.read(buffer, { type: "buffer" });
@@ -69,7 +69,11 @@ export function parseBusinessWorkbook(buffer: Buffer, formType: BusinessFormType
   const fields = businessForms[formType].fields;
   const expected = businessHeaders(formType);
   const actual = Array.from({ length: columnCount }, (_, index) => grid.get(0)?.get(index) || "");
-  if (actual.length !== expected.length || expected.some((header, index) => actual[index] !== header)) {
+  // Accept the exact previous short-form template without the newly added
+  // optional city column. All other missing, extra or reordered headers fail.
+  const legacyShort = formType === "SHORT" && actual.length === expected.length - 1 &&
+    actual.every((header, index) => header === expected[index]);
+  if (!legacyShort && (actual.length !== expected.length || expected.some((header, index) => actual[index] !== header))) {
     const missing = expected.filter(header => !actual.includes(header));
     const unexpected = actual.flatMap((header, index) =>
       !header ? [`Sütun ${index + 1} (boş başlık)`] : !expected.includes(header) ? [header] : []);
@@ -83,17 +87,22 @@ export function parseBusinessWorkbook(buffer: Buffer, formType: BusinessFormType
     throw new BusinessSpreadsheetError(problems.join("\n"));
   }
 
-  return [...grid.entries()].filter(([row]) => row > 0).sort(([a], [b]) => a - b).map(([index, cells]) => ({
+  const rows = [...grid.entries()].filter(([row]) => row > 0).sort(([a], [b]) => a - b).map(([index, cells]) => ({
     rowNumber: index + 1,
     example: (cells.get(0) || "").trim().startsWith("ÖRNEK"),
     values: Object.fromEntries(fields.map((field, column) => [field.key, cells.get(column) || ""])) as BusinessFormValues,
   }));
+  return { rows, mapping: fields.map((field, index) => ({ field: field.label, source: actual[index] || null, required: field.required })) };
+}
+
+export function parseBusinessWorkbook(buffer: Buffer, formType: BusinessFormType) {
+  return readBusinessWorkbook(buffer, formType).rows;
 }
 
 type ExportContact = { phone: string | null; email: string | null; address: string | null; province: string | null; district: string | null };
 export function businessExportValues(formType: BusinessFormType, agency: {
   companyName: string;
-  documentNo: string;
+  documentNo: string | null;
   authorizedPerson: string | null;
   website: string | null;
   btkZone: string | null;
@@ -102,12 +111,12 @@ export function businessExportValues(formType: BusinessFormType, agency: {
 }): BusinessFormValues {
   const joined = (key: keyof ExportContact) => agency.contacts.map(contact => contact[key] ?? "").join("\n");
   return {
-    companyName: agency.companyName, documentNo: agency.documentNo,
+    companyName: agency.companyName, documentNo: agency.documentNo || "",
     authorizedPerson: agency.authorizedPerson || "", website: agency.website || "", btkZone: agency.btkZone || "",
     sector: agency.sector || "",
     phone: joined("phone"), email: joined("email"),
     address: formType === "SHORT"
-      ? agency.contacts.map(c => [c.address, c.district, c.province].filter(Boolean).join(", ")).join("\n")
+      ? agency.contacts.map(c => [c.address, c.district].filter(Boolean).join(", ")).join("\n")
       : joined("address"),
     province: joined("province"), district: joined("district"),
   };

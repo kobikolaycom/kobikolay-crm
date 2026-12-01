@@ -1,117 +1,170 @@
 import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
+import type { SharedContact } from "@/services/BusinessIdentityService";
+import { agencyPageSizes, type AgencyListParams } from "@/lib/agency-list-params";
 
-export interface AgencyListFilters {
+export type AgencyListFilters = Partial<AgencyListParams> & {
   categoryId: string;
-  search?: string;
-  pitchStatus?: string;
-  campaignFilter?: string;
-  dateFrom?: string;
-  dateTo?: string;
-  mailInteraction?: string;
-  representativeId?: string;
-  callStatusFilter?: string;
-  btkZone?: string;
-  province?: string;
-  district?: string;
-  sector?: string;
-  sortBy?: string;
-  sortOrder?: string;
-}
-
-type ListParams = AgencyListFilters & { page?: number; skip?: number; take?: number };
-const selected = (value?: string) => Boolean(value && value !== "all");
+  // undefined means access to every category, including uncategorized firms.
+  allowedCategoryIds?: string[];
+};
+type ListParams = AgencyListFilters & { skip?: number };
 const { sql, empty } = Prisma;
+const selected = (value?: string) => Boolean(value && value !== "all");
+const fold = (value: Prisma.Sql) =>
+  sql`lower(translate(normalize(${value}, NFC), 'ÇĞİIÖŞÜçğıöşüÂÎÛâîû', 'cgiiosucgiosuaiuaiu'))`;
+const document = (value: Prisma.Sql) => sql`CASE WHEN ${value} ~* '^(AUTO|MANUAL)-' THEN NULL ELSE ${value} END`;
+const common = (field: string) => {
+  const col = Prisma.raw(field);
+  return sql`CASE WHEN m.id IS NULL THEN a.${col} ELSE m.${col} END`;
+};
 
-function categoryScope(categoryId: string) {
-  if (!categoryId?.trim() || categoryId === "all") throw new Error("Bir kategori seçin.");
-  return sql`SELECT id, company_name, document_no, created_at, authorized_person,
-             representative_id, is_unsubscribed, btk_zone, sector FROM agencies
-             WHERE category_id = ${categoryId} AND status <> 'DELETED'`;
+function categoryScope(filters: AgencyListFilters) {
+  const all = filters.categoryId === "all";
+  const allowed = filters.allowedCategoryIds;
+  const condition = all ? sql`TRUE` : sql`a.category_id = ${filters.categoryId}`;
+  return sql`
+    SELECT a.id AS membership_id, COALESCE(a.business_id, a.id) AS identity_id, a.category_id,
+      ${common("company_name")} AS company_name, ${document(common("document_no"))} AS document_no,
+      ${common("authorized_person")} AS authorized_person, ${common("website")} AS website,
+      ${common("btk_zone")} AS btk_zone, ${common("sector")} AS sector,
+      COALESCE(m.contacts, c.contacts, '[]'::jsonb) AS contacts,
+      a.created_at, a.last_interaction_at, a.last_call_at, a.representative_id,
+      a.sales_stage::text, a.status::text AS status, a.is_unsubscribed
+    FROM agencies a LEFT JOIN businesses m ON m.id = a.business_id
+    LEFT JOIN LATERAL (
+      SELECT jsonb_agg(jsonb_build_object('phone', phone, 'email', email, 'address', address,
+        'province', province, 'district', district) ORDER BY created_at, id) AS contacts
+      FROM contacts WHERE agency_id=a.id AND a.business_id IS NULL
+    ) c ON TRUE
+    WHERE a.status <> 'DELETED' AND ${condition}
+      ${allowed === undefined ? empty : sql`AND a.category_id = ANY(${allowed}::text[])`}
+    ${all && allowed === undefined ? sql`
+      UNION ALL SELECT NULL::text, m.id, NULL::text, m.company_name, m.document_no,
+        m.authorized_person, m.website, m.btk_zone, m.sector, m.contacts, m.created_at,
+        NULL::timestamp, NULL::timestamp, NULL::text, NULL::text, NULL::text, false
+      FROM businesses m WHERE NOT EXISTS (SELECT 1 FROM agencies a WHERE a.business_id=m.id)
+    ` : empty}
+  `;
 }
 
-// The three DISTINCT ON projections each produce at most one row per business.
-// A tie in timestamp resolves in the same order as the detail-fetch queries below.
-function projections(categoryId: string) {
+function projections(filters: AgencyListFilters) {
   return sql`
-    WITH scoped AS (${categoryScope(categoryId)}),
-    primary_contact AS (
-      SELECT DISTINCT ON (c.agency_id) c.agency_id, c.province, c.district
-      FROM contacts c JOIN scoped a ON a.id = c.agency_id
-      ORDER BY c.agency_id, c.created_at, c.id
+    WITH scoped AS MATERIALIZED (${categoryScope(filters)}),
+    membership_choices AS (
+      SELECT a.identity_id, jsonb_agg(jsonb_build_object('id',a.membership_id,'categoryId',cat.id,
+        'name',cat.name,'formType',cat.form_type) ORDER BY cat.sort_order,cat.name) AS memberships
+      FROM scoped a JOIN business_categories cat ON cat.id=a.category_id GROUP BY a.identity_id
+    ), mail_events AS (
+      SELECT m.agency_id, m.id, m.status::text AS state, m.created_at, m.sent_at,
+        m.opened_at, m.clicked_at
+      FROM mail_logs m JOIN scoped a ON a.membership_id=m.agency_id
+      UNION ALL
+      SELECT l.agency_id, l.id, l.status::text, l.created_at, l.sent_at,
+        NULL::timestamp, NULL::timestamp
+      FROM campaign_logs l JOIN scoped a ON a.membership_id=l.agency_id
     ), latest_mail AS (
-      SELECT DISTINCT ON (m.agency_id) m.agency_id, m.status, m.clicked_at, m.opened_at
-      FROM mail_logs m JOIN scoped a ON a.id = m.agency_id
-      ORDER BY m.agency_id, m.created_at DESC, m.id DESC
+      SELECT DISTINCT ON (agency_id) * FROM mail_events ORDER BY agency_id, created_at DESC, id DESC
+    ), bulk_events AS (
+      SELECT j."agencyId" AS agency_id, j.id, j.state, j."runId" AS campaign_id,
+        r."templateName" AS campaign_name, COALESCE(j."attemptedAt",r."createdAt") AS event_at,
+        j."finishedAt" AS finished_at, j."attemptedAt" AS attempted_at
+      FROM bulk_jobs j JOIN scoped a ON a.membership_id=j."agencyId"
+      JOIN bulk_runs r ON r.id=j."runId"
+    ), latest_bulk AS (
+      SELECT DISTINCT ON (agency_id) * FROM bulk_events ORDER BY agency_id, event_at DESC, id DESC
+    ), campaign_events AS (
+      SELECT l.agency_id, c.id, c.name, l.created_at AS event_at
+      FROM campaign_logs l JOIN scoped a ON a.membership_id=l.agency_id JOIN campaigns c ON c.id=l.campaign_id
+      UNION ALL
+      SELECT agency_id, campaign_id, campaign_name, event_at FROM bulk_events
+    ), latest_campaign AS (
+      SELECT DISTINCT ON (agency_id) * FROM campaign_events ORDER BY agency_id,event_at DESC,id DESC
     ), latest_call AS (
-      SELECT DISTINCT ON (v.agency_id) v.agency_id, v.call_status
-      FROM activities v JOIN scoped a ON a.id = v.agency_id
-      WHERE v.type = 'CALL_LOG'
-      ORDER BY v.agency_id, v.created_at DESC, v.id DESC
+      SELECT DISTINCT ON (v.agency_id) v.agency_id, v.created_at, v.call_status, v.content
+      FROM activities v JOIN scoped a ON a.membership_id=v.agency_id
+      WHERE v.type='CALL_LOG' ORDER BY v.agency_id, v.created_at DESC,v.id DESC
+    ), last_activity_event AS (
+      SELECT v.agency_id,max(v.created_at) AS event_at
+      FROM activities v JOIN scoped a ON a.membership_id=v.agency_id GROUP BY v.agency_id
+    ), last_note AS (
+      SELECT n.agency_id,max(n.updated_at) AS event_at
+      FROM conversations n JOIN scoped a ON a.membership_id=n.agency_id
+      WHERE n.channel_type='MANUAL_NOTE' GROUP BY n.agency_id
+    ), next_task AS (
+      SELECT DISTINCT ON (v.agency_id) v.agency_id,v.id,v.due_date,v.content,v.created_at
+      FROM activities v JOIN scoped a ON a.membership_id=v.agency_id
+      WHERE v.status='PENDING' AND v.type IN ('TASK_ASSIGNMENT','SELF_REMINDER')
+      ORDER BY v.agency_id,v.due_date ASC NULLS LAST,v.created_at,v.id
+    ), joined AS (
+      SELECT a.*,
+        CASE WHEN latest.use_bulk THEN CASE WHEN b.state='SENT' THEN b.finished_at END ELSE m.sent_at END AS sent_at,
+        CASE WHEN NOT latest.use_bulk THEN m.opened_at END AS opened_at,
+        CASE WHEN NOT latest.use_bulk THEN m.clicked_at END AS clicked_at,
+        m.created_at AS mail_created_at,
+        CASE WHEN latest.use_bulk THEN b.state ELSE m.state END AS mail_state,
+        c.id AS campaign_id,c.name AS campaign_name,
+        COALESCE(v.created_at,a.last_call_at) AS call_date,
+        CASE WHEN v.agency_id IS NULL AND a.last_call_at IS NULL THEN 'none'
+             ELSE COALESCE(v.call_status::text,'unknown') END AS call_result,
+        v.content AS call_content,t.id AS task_id,t.due_date AS follow_up,t.content AS next_action,
+        COALESCE(u.name,u.email) AS representative_name,
+        GREATEST(a.last_interaction_at,a.last_call_at,m.created_at,t.created_at,v.created_at,act.event_at,note.event_at,b.finished_at,b.event_at) AS last_activity,
+        NULLIF(trim(a.contacts->0->>'province'),'') AS province,
+        NULLIF(trim(a.contacts->0->>'district'),'') AS district
+      FROM scoped a LEFT JOIN latest_mail m ON m.agency_id=a.membership_id
+      LEFT JOIN latest_bulk b ON b.agency_id=a.membership_id
+      CROSS JOIN LATERAL (SELECT COALESCE(b.state IS NOT NULL AND (m.id IS NULL OR
+        (b.state <> 'SENT' AND GREATEST(b.event_at,b.finished_at) >= m.created_at) OR
+        (b.state = 'SENT' AND b.attempted_at > m.created_at)),false) AS use_bulk) latest
+      LEFT JOIN latest_campaign c ON c.agency_id=a.membership_id
+      LEFT JOIN latest_call v ON v.agency_id=a.membership_id
+      LEFT JOIN last_activity_event act ON act.agency_id=a.membership_id
+      LEFT JOIN last_note note ON note.agency_id=a.membership_id
+      LEFT JOIN next_task t ON t.agency_id=a.membership_id
+      LEFT JOIN users u ON u.id=a.representative_id
     ), businesses AS (
-      SELECT a.id, a.company_name, a.document_no, a.created_at, a.authorized_person,
-             a.representative_id, a.is_unsubscribed, NULLIF(trim(a.btk_zone),'') AS zone,
-             NULLIF(trim(c.province),'') AS province, NULLIF(trim(c.district),'') AS district,
-             NULLIF(trim(a.sector),'') AS sector,
-             CASE WHEN v.agency_id IS NULL THEN 'none'
-                  ELSE COALESCE(v.call_status::text, 'unknown') END AS call_result,
-             CASE WHEN m.agency_id IS NULL THEN 'no_mail'
-                  WHEN m.status = 'FAILED' THEN 'failed'
-                  WHEN m.status = 'PENDING' THEN 'pending'
-                  WHEN m.clicked_at IS NOT NULL THEN 'clicked'
-                  WHEN m.opened_at IS NOT NULL THEN 'opened'
-                  ELSE 'sent_only' END AS engagement
-      FROM scoped a LEFT JOIN primary_contact c ON c.agency_id = a.id
-      LEFT JOIN latest_mail m ON m.agency_id = a.id
-      LEFT JOIN latest_call v ON v.agency_id = a.id
+      SELECT j.*, CASE WHEN is_unsubscribed THEN 'unsubscribed'
+        WHEN mail_state IS NULL THEN 'no_mail'
+        WHEN mail_state IN ('FAILED','ERROR','REJECTED','BOUNCED','COMPLAINT','SKIPPED') THEN 'failed'
+        WHEN mail_state IN ('QUEUED','PENDING','DISPATCHING') THEN 'pending'
+        WHEN mail_state='SENT' AND clicked_at IS NOT NULL THEN 'clicked'
+        WHEN mail_state='SENT' AND opened_at IS NOT NULL THEN 'opened'
+        WHEN mail_state='SENT' THEN 'sent_only' ELSE 'unknown' END AS engagement
+      FROM joined j
     )`;
 }
 
-const fold = (value: Prisma.Sql) =>
-  sql`lower(translate(normalize(${value}, NFC), 'ÇĞİIÖŞÜçğıöşüÂÎÛâîû', 'cgiiosucgiosuaiuaiu'))`;
-
-const istanbulDay = new Intl.DateTimeFormat("sv-SE", {
-  timeZone: "Europe/Istanbul", year: "numeric", month: "2-digit", day: "2-digit",
-});
-
-function sentPeriod(filters: AgencyListFilters): Prisma.Sql | undefined {
-  let from = filters.dateFrom || undefined;
-  let through = filters.dateTo || undefined;
-  const preset = filters.campaignFilter;
-  if (!from && !through && selected(preset) && preset !== "never") {
-    through = istanbulDay.format(new Date());
-    const today = new Date(through + "T00:00:00Z");
-    if (preset === "week") today.setUTCDate(today.getUTCDate() - (today.getUTCDay() + 6) % 7);
-    else if (preset === "month") today.setUTCDate(1);
-    else if (preset === "last_6_months" || preset === "last_12_months" || preset === "last_16_months") {
-      const days = today.getUTCDate();
-      today.setUTCDate(1);
-      today.setUTCMonth(today.getUTCMonth() - Number(preset.split("_")[1]));
-      const monthEnd = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 1, 0));
-      today.setUTCDate(Math.min(days, monthEnd.getUTCDate()));
-    } else if (preset !== "today") {
-      return undefined;
-    }
-    from = today.toISOString().slice(0, 10);
-  } else if (!from && !through && preset !== "never") {
-    return undefined;
-  }
-
-  const sent = sentMail(from, through);
-  return preset === "never" && !from && !through ? sql`NOT (${sent})` : sent;
+const dayFormatter = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Istanbul" });
+function dateBounds(col: Prisma.Sql, from?: string, to?: string) {
+  return sql`
+    ${from ? sql`AND ${col} >= ((${from}::date::timestamp AT TIME ZONE 'Europe/Istanbul') AT TIME ZONE 'UTC')` : empty}
+    ${to ? sql`AND ${col} < (((${to}::date + 1)::timestamp AT TIME ZONE 'Europe/Istanbul') AT TIME ZONE 'UTC')` : empty}
+  `;
 }
-
-// sent_at is a UTC timestamp without a time zone. Convert both local midnights in PostgreSQL.
-function sentMail(from?: string, through?: string) {
-  const bounds = sql`l.status = 'SENT' AND l.sent_at IS NOT NULL
-    ${from ? sql`AND l.sent_at >= ((${from}::date::timestamp AT TIME ZONE 'Europe/Istanbul') AT TIME ZONE 'UTC')` : empty}
-    ${through ? sql`AND l.sent_at < (((${through}::date + 1)::timestamp AT TIME ZONE 'Europe/Istanbul') AT TIME ZONE 'UTC')` : empty}`;
-  const sentIds = sql`(
-    SELECT l.agency_id FROM mail_logs l JOIN scoped a ON a.id = l.agency_id WHERE ${bounds}
-    UNION ALL
-    SELECT l.agency_id FROM campaign_logs l JOIN scoped a ON a.id = l.agency_id WHERE ${bounds}
-  )`;
-  return sql`b.id IN ${sentIds}`;
+function sentPeriod(filters: AgencyListFilters) {
+  let from = filters.dateFrom, to = filters.dateTo;
+  const preset = filters.campaignFilter;
+  if (!from && !to && selected(preset) && preset !== "never") {
+    to = dayFormatter.format(new Date());
+    const date = new Date(to + "T00:00:00Z");
+    if (preset === "week") date.setUTCDate(date.getUTCDate() - (date.getUTCDay() + 6) % 7);
+    else if (preset === "month") date.setUTCDate(1);
+    else if (["last_6_months","last_12_months","last_16_months"].includes(preset!)) {
+      const day = date.getUTCDate();
+      date.setUTCDate(1);
+      date.setUTCMonth(date.getUTCMonth() - Number(preset!.split("_")[1]));
+      const last = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth()+1, 0)).getUTCDate();
+      date.setUTCDate(Math.min(day,last));
+    } else if (preset !== "today") return undefined;
+    from = date.toISOString().slice(0,10);
+  }
+  if (!from && !to && preset !== "never" && !selected(filters.pitchStatus)) return undefined;
+  const sent = sql`(EXISTS (SELECT 1 FROM mail_events l WHERE l.agency_id=b.membership_id
+    AND l.state='SENT' AND l.sent_at IS NOT NULL ${dateBounds(sql`l.sent_at`,from,to)})
+    OR EXISTS (SELECT 1 FROM bulk_events j WHERE j.agency_id=b.membership_id AND j.state='SENT'
+      AND j.finished_at IS NOT NULL ${dateBounds(sql`j.finished_at`,from,to)}))`;
+  return preset === "never" || filters.pitchStatus === "pending" ? sql`NOT (${sent})` : sent;
 }
 
 function filtered(filters: AgencyListFilters) {
@@ -119,141 +172,139 @@ function filtered(filters: AgencyListFilters) {
   const term = filters.search?.trim();
   if (term) {
     const search = fold(sql`${term}::text`);
-    predicates.push(sql`(strpos(${fold(sql`b.company_name`)}, ${search}) > 0 OR strpos(${fold(sql`b.document_no`)}, ${search}) > 0)`);
+    const digits = term.replace(/[^0-9]/g,"");
+    predicates.push(sql`(
+      strpos(${fold(sql`b.company_name`)},${search}) > 0
+      OR strpos(${fold(sql`COALESCE(b.document_no,'')`)},${search}) > 0
+      OR strpos(${fold(sql`COALESCE(b.authorized_person,'')`)},${search}) > 0
+      OR EXISTS (SELECT 1 FROM jsonb_array_elements(b.contacts) contact WHERE
+        strpos(${fold(sql`COALESCE(contact->>'email','')`)},${search}) > 0
+        OR strpos(${fold(sql`COALESCE(contact->>'phone','')`)},${search}) > 0
+        ${digits.length >= 3 && /^[0-9+() .-]+$/.test(term) ? sql`OR strpos(regexp_replace(COALESCE(contact->>'phone',''),'[^0-9]','','g'),${digits}) > 0` : empty})
+      )`);
   }
-  if (selected(filters.province)) predicates.push(sql`b.province = ${filters.province}`);
-  if (selected(filters.district)) predicates.push(sql`b.district = ${filters.district}`);
-  if (selected(filters.btkZone)) predicates.push(sql`b.zone = ${filters.btkZone}`);
-  if (filters.sector) predicates.push(sql`${fold(sql`b.sector`)} = ${fold(sql`${filters.sector}::text`)}`);
-  if (selected(filters.callStatusFilter)) predicates.push(sql`b.call_result = ${filters.callStatusFilter}`);
-  if (selected(filters.representativeId)) {
-    predicates.push(filters.representativeId === "unassigned" ? sql`b.representative_id IS NULL` : sql`b.representative_id = ${filters.representativeId}`);
-  }
-  if (selected(filters.mailInteraction)) {
-    predicates.push(filters.mailInteraction === "unsubscribed" ? sql`b.is_unsubscribed` : sql`b.engagement = ${filters.mailInteraction}`);
-  }
-  if (filters.pitchStatus === "sent") predicates.push(sentMail());
-  if (filters.pitchStatus === "pending") predicates.push(sql`NOT (${sentMail()})`);
-  const period = sentPeriod(filters);
-  if (period) predicates.push(period);
-  return sql`${projections(filters.categoryId)}, matched AS (
-    SELECT b.id, b.company_name, b.document_no, b.created_at, b.authorized_person, b.engagement
-    FROM businesses b ${predicates.length ? sql`WHERE ${Prisma.join(predicates, " AND ")}` : empty}
+  for (const [value,col] of [[filters.province,"province"],[filters.district,"district"],[filters.sector,"sector"],[filters.btkZone,"btk_zone"]] as const)
+    if (col === "sector" ? Boolean(value) : selected(value)) predicates.push(sql`${fold(sql`COALESCE(trim(b.${Prisma.raw(col)}),'')`)} = ${fold(sql`${value}::text`)}`);
+  if (selected(filters.representativeId)) predicates.push(filters.representativeId === "unassigned"
+    ? sql`b.membership_id IS NOT NULL AND b.representative_id IS NULL` : sql`b.representative_id=${filters.representativeId}`);
+  if (selected(filters.salesStage)) predicates.push(filters.salesStage === "unset"
+    ? sql`b.membership_id IS NOT NULL AND b.sales_stage IS NULL` : sql`b.sales_stage=${filters.salesStage}`);
+  if (selected(filters.callStatusFilter)) predicates.push(sql`b.membership_id IS NOT NULL AND b.call_result=${filters.callStatusFilter}`);
+  if (selected(filters.mailStatus)) predicates.push(sql`b.membership_id IS NOT NULL AND COALESCE(b.mail_state,'none')=${filters.mailStatus}`);
+  if (selected(filters.mailInteraction)) predicates.push(filters.mailInteraction === "unsubscribed"
+    ? sql`b.is_unsubscribed` : sql`b.membership_id IS NOT NULL AND b.engagement=${filters.mailInteraction}`);
+  if (selected(filters.campaignId)) predicates.push(sql`EXISTS(SELECT 1 FROM campaign_events c WHERE c.agency_id=b.membership_id AND c.id=${filters.campaignId})`);
+  if (filters.callFrom || filters.callTo) predicates.push(sql`b.call_date IS NOT NULL ${dateBounds(sql`b.call_date`,filters.callFrom,filters.callTo)}`);
+  if (filters.followFrom || filters.followTo) predicates.push(sql`b.follow_up IS NOT NULL ${dateBounds(sql`b.follow_up`,filters.followFrom,filters.followTo)}`);
+  const sent = sentPeriod(filters);
+  if (sent) predicates.push(sent);
+  const rowKey = filters.categoryId === "all" ? sql`identity_id` : sql`membership_id`;
+  return sql`${projections(filters)}, matched AS (
+    SELECT b.*, ${rowKey} AS row_id FROM businesses b
+    ${predicates.length ? sql`WHERE ${Prisma.join(predicates," AND ")}` : empty}
+  ), result_rows AS (
+    ${filters.categoryId === "all" ? sql`SELECT DISTINCT ON (row_id) * FROM matched ORDER BY row_id, membership_id NULLS LAST` : sql`SELECT * FROM matched`}
   )`;
 }
 
 function order(filters: AgencyListFilters) {
-  if (filters.sortBy === "documentNo") {
-    return filters.sortOrder === "desc" ? sql`b.document_no DESC, b.id` : sql`b.document_no ASC, b.id`;
-  }
-  return sql`b.created_at DESC, b.id`;
-}
-
-const contactOrder = [{createdAt: "asc"}, {id: "asc"}] satisfies Prisma.ContactOrderByWithRelationInput[];
-const latestFirst = [{createdAt: "desc"}, {id: "desc"}] as const;
-const transactionOptions = {isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 30000};
-
-export async function listCategoryAgencies(params: ListParams) {
-  const size = Math.max(1, Math.min(Number.isSafeInteger(params.take) ? params.take! : 50, 200));
-  const requested = params.page ?? Math.floor((params.skip ?? 0) / size) + 1;
-  const page = Number.isSafeInteger(requested) && requested > 0 && Number.isSafeInteger(requested * size) ? requested : 1;
-  return prisma.$transaction(async tx => {
-    const records = await tx.$queryRaw<{ id: string | null; engagement: string; total: number; currentPage: number }[]>(sql`
-      ${filtered(params)}, totals AS (SELECT count(*)::int AS total FROM matched),
-      paging AS (SELECT total, CASE WHEN ${(page - 1) * size} < total THEN ${page}::integer ELSE 1 END AS current_page FROM totals),
-      page_items AS (SELECT id, engagement, created_at, document_no FROM matched b ORDER BY ${order(params)}
-        LIMIT ${size} OFFSET (SELECT (current_page - 1)::bigint * ${size} FROM paging))
-      SELECT pg.total, pg.current_page AS "currentPage", b.id, b.engagement
-      FROM paging pg LEFT JOIN page_items b ON true ORDER BY ${order(params)}`);
-    const ids = records.flatMap(row => row.id ? [row.id] : []);
-    const items = ids.length ? await tx.agency.findMany({
-      where: {categoryId: params.categoryId, id: {in: ids}},
-      select: {
-        id: true, companyName: true, documentNo: true, website: true, btkZone: true, sector: true,
-        authorizedPerson: true, status: true, isUnsubscribed: true, lastInteractionAt: true,
-        categoryId: true, category: {select: {id: true, name: true}},
-        contacts: {orderBy: contactOrder, take: 1},
-        representative: {select: {id: true, name: true}},
-        activities: {where: {type: "CALL_LOG"}, orderBy: [...latestFirst], take: 1, select: {createdAt:true, callStatus:true, content:true}},
-        mailLogs: {orderBy: [...latestFirst], take: 1, select: {
-          id:true, status:true, sentAt:true, createdAt:true, openedAt:true, clickedAt:true, sentBy:{select:{name:true}},
-        }},
-      },
-    }) : [];
-    const byId = new Map(items.map(row => [row.id, row]));
-    return {
-      total: records[0].total, currentPage: records[0].currentPage,
-      data: records.flatMap(row => {
-        const agency = row.id && byId.get(row.id);
-        return agency ? [{...agency, mailInteraction: row.engagement}] : [];
-      }),
-    };
-  }, transactionOptions);
-}
-
-export async function exportCategoryAgencies(filters: AgencyListFilters, db: Prisma.TransactionClient = prisma) {
-  type ExportContact = {phone: string | null; email: string | null; address: string | null; province: string | null; district: string | null};
-  type ExportRow = {
-    id: string; companyName: string; documentNo: string; authorizedPerson: string | null;
-    website: string | null; btkZone: string | null; sector: string | null; category: {name: string; slug: string}; contacts: ExportContact[];
+  const cols: Record<string,string> = {
+    name:"company_name", documentNo:"document_no", createdAt:"created_at", mailDate:"sent_at",
+    callDate:"call_date", followUp:"follow_up", stage:"sales_stage", representative:"representative_name",
   };
-  return db.$queryRaw<ExportRow[]>(sql`
-    ${filtered(filters)}, addresses AS (
-      SELECT c.agency_id, jsonb_agg(jsonb_build_object('phone', c.phone, 'email', c.email,
-        'address', c.address, 'province', c.province, 'district', c.district)
-        ORDER BY c.created_at, c.id) AS contacts
-      FROM contacts c JOIN matched b ON b.id = c.agency_id GROUP BY c.agency_id
-    )
-    SELECT b.id, b.company_name AS "companyName", b.document_no AS "documentNo",
-      b.authorized_person AS "authorizedPerson", a.website, a.btk_zone AS "btkZone", a.sector,
-      jsonb_build_object('name', cat.name, 'slug', cat.slug) AS category, COALESCE(c.contacts, '[]'::jsonb) AS contacts
-    FROM matched b
-    JOIN agencies a ON a.id = b.id
-    JOIN business_categories cat ON cat.id = ${filters.categoryId}
-    LEFT JOIN addresses c ON c.agency_id = b.id
-    ORDER BY ${order(filters)}`);
+  const basic = ["name","documentNo","createdAt"];
+  const key = filters.categoryId === "all" && !basic.includes(filters.sortBy || "") ? "name" : filters.sortBy || "name";
+  const col = Object.hasOwn(cols,key) ? cols[key] : "company_name";
+  return sql`r.${Prisma.raw(col)} ${filters.sortOrder === "desc" ? sql`DESC` : sql`ASC`} NULLS LAST, r.row_id ASC`;
 }
 
-type QualityCounts = {
-  uncategorized: number; missingProvince: number; missingAuthorizedPerson: number;
-  missingCall: number; missingCallStatus: number;
+export type MembershipChoice = { id: string; categoryId: string; name: string; formType: "SHORT" | "TRAVEL_AGENCY" };
+export type AgencyListRow = {
+  id: string; businessId: string; agencyId: string | null; companyName: string; documentNo: string | null;
+  authorizedPerson: string | null; website: string | null; btkZone: string | null; sector: string | null;
+  contacts: SharedContact[]; province: string | null; district: string | null; memberships: MembershipChoice[];
+  representativeId: string | null; representativeName: string | null; salesStage: string | null;
+  status: string | null; isUnsubscribed: boolean; mailStatus: string | null; mailInteraction: string | null;
+  mailDate: string | null; openedAt: string | null; clickedAt: string | null; campaignName: string | null;
+  callDate: string | null; callStatus: string | null; callContent: string | null;
+  followUp: string | null; nextAction: string | null; taskId: string | null; lastActivity: string | null;
 };
 
-const qualityCounts = sql`
-  SELECT (SELECT count(*)::int FROM agencies WHERE status <> 'DELETED' AND category_id IS NULL) AS uncategorized,
-    count(*) FILTER (WHERE province IS NULL)::int AS "missingProvince",
-    count(*) FILTER (WHERE NULLIF(trim(authorized_person),'') IS NULL)::int AS "missingAuthorizedPerson",
-    count(*) FILTER (WHERE call_result = 'none')::int AS "missingCall",
-    count(*) FILTER (WHERE call_result = 'unknown')::int AS "missingCallStatus"
-  FROM businesses`;
-
-export async function categoryFilterOptions(categoryId: string, btkZone?: string, province?: string) {
-  type Options = {
-    btkZones: string[]; provinces: string[]; districts: string[]; mailInteractions: string[]; sectors: string[];
-    callStatuses: string[]; representatives: {id: string; name: string | null}[]; quality: QualityCounts;
-  };
-  const zoneCondition = selected(btkZone) ? sql`AND zone = ${btkZone}` : empty;
-  const options = await prisma.$queryRaw<Options[]>(sql`
-    ${projections(categoryId)}
-    SELECT ARRAY(SELECT DISTINCT zone FROM businesses WHERE zone IS NOT NULL ORDER BY 1) AS "btkZones",
-      ARRAY(SELECT min(sector) FROM businesses WHERE sector IS NOT NULL GROUP BY ${fold(sql`sector`)} ORDER BY 1) AS sectors,
-      ARRAY(SELECT DISTINCT province FROM businesses WHERE province IS NOT NULL ${zoneCondition} ORDER BY 1) AS provinces,
-      ARRAY(SELECT DISTINCT district FROM businesses WHERE district IS NOT NULL ${zoneCondition}
-        AND province = ${selected(province) ? province : null}::text ORDER BY 1) AS districts,
-      ARRAY(SELECT DISTINCT engagement FROM businesses
-        UNION SELECT 'unsubscribed' WHERE EXISTS(SELECT 1 FROM businesses WHERE is_unsubscribed)
-        ORDER BY 1) AS "mailInteractions",
-      ARRAY(SELECT DISTINCT call_result FROM businesses ORDER BY 1) AS "callStatuses",
-      (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', u.id, 'name', COALESCE(NULLIF(u.name, ''), u.email))
-        ORDER BY u.name, u.id), '[]'::jsonb) FROM users u
-        WHERE u.id IN (SELECT representative_id FROM businesses)) AS representatives,
-      (SELECT to_jsonb(q) FROM (${qualityCounts}) q) AS quality`);
-  return options[0];
+function rowProjection(filters: AgencyListFilters) {
+  const all = filters.categoryId === "all";
+  const member = (col: Prisma.Sql) => all ? sql`NULL::text` : col;
+  const date = (col: Prisma.Sql) => member(sql`to_char(${col},'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`);
+  return sql`r.row_id AS id,r.identity_id AS "businessId",${member(sql`r.membership_id`)} AS "agencyId",
+    r.company_name AS "companyName",r.document_no AS "documentNo",r.authorized_person AS "authorizedPerson",
+    r.website,r.btk_zone AS "btkZone",r.sector,r.contacts,r.province,r.district,
+    COALESCE(mc.memberships,'[]'::jsonb) AS memberships,
+    ${member(sql`r.representative_id`)} AS "representativeId",${member(sql`r.representative_name`)} AS "representativeName",
+    ${member(sql`r.sales_stage`)} AS "salesStage",${member(sql`r.status`)} AS status,
+    ${all ? sql`false` : sql`r.is_unsubscribed`} AS "isUnsubscribed",
+    ${member(sql`r.mail_state`)} AS "mailStatus",${member(sql`CASE WHEN r.is_unsubscribed THEN 'unsubscribed' ELSE r.engagement END`)} AS "mailInteraction",
+    ${date(sql`CASE WHEN r.mail_state='SENT' THEN r.sent_at END`)} AS "mailDate",${date(sql`CASE WHEN r.mail_state='SENT' THEN r.opened_at END`)} AS "openedAt",
+    ${date(sql`CASE WHEN r.mail_state='SENT' THEN r.clicked_at END`)} AS "clickedAt",${member(sql`r.campaign_name`)} AS "campaignName",
+    ${date(sql`r.call_date`)} AS "callDate",${member(sql`r.call_result`)} AS "callStatus",${member(sql`r.call_content`)} AS "callContent",
+    ${date(sql`r.follow_up`)} AS "followUp",${member(sql`r.next_action`)} AS "nextAction",${member(sql`r.task_id`)} AS "taskId",
+    ${date(sql`r.last_activity`)} AS "lastActivity"`;
 }
 
+export async function listCategoryAgencies(params: ListParams) {
+  const size = agencyPageSizes.includes(params.take as typeof agencyPageSizes[number]) ? params.take! : 50;
+  const page = params.page || 1;
+  const [result] = await prisma.$queryRaw<{ total: number; currentPage: number; data: AgencyListRow[] }[]>(sql`
+    ${filtered(params)}, totals AS (SELECT count(*)::int AS total FROM result_rows),
+    paging AS (SELECT total, CASE WHEN ${(page-1)*size} < total THEN ${page}::int ELSE 1 END AS current_page FROM totals),
+    page_items AS (SELECT r.* FROM result_rows r ORDER BY ${order(params)}
+      LIMIT ${size} OFFSET (SELECT (current_page-1)::bigint*${size} FROM paging)),
+    hydrated AS (SELECT ${rowProjection(params)}, row_number() OVER (ORDER BY ${order(params)}) AS ordinal
+      FROM page_items r LEFT JOIN membership_choices mc ON mc.identity_id=r.identity_id)
+    SELECT total,current_page AS "currentPage",
+      COALESCE((SELECT jsonb_agg(to_jsonb(h)-'ordinal' ORDER BY h.ordinal) FROM hydrated h),'[]'::jsonb) AS data FROM paging
+  `);
+  return result;
+}
+
+export async function exportCategoryAgencies(filters: AgencyListFilters, db: Prisma.TransactionClient = prisma, ids?: string[]) {
+  return db.$queryRaw<AgencyListRow[]>(sql`
+    ${filtered(filters)} SELECT ${rowProjection(filters)} FROM result_rows r
+    LEFT JOIN membership_choices mc ON mc.identity_id=r.identity_id
+    ${ids ? sql`WHERE r.row_id = ANY(${ids}::text[])` : empty} ORDER BY ${order(filters)}
+  `);
+}
+
+export async function resolveAgencyIds(filters: AgencyListFilters, ids?: string[], excluded: string[] = [], db: Prisma.TransactionClient = prisma) {
+  const rows = await db.$queryRaw<{ id: string }[]>(sql`
+    ${filtered(filters)} SELECT r.row_id AS id FROM result_rows r
+    WHERE ${ids ? sql`r.row_id=ANY(${ids}::text[])` : sql`TRUE`}
+      AND NOT (r.row_id=ANY(${excluded}::text[])) ORDER BY r.row_id
+  `);
+  return rows.map(row => row.id);
+}
+
+export type AgencyFilterOptions = {
+  btkZones: string[]; provinces: string[]; districts: string[]; sectors: string[];
+  campaigns: { id: string; name: string }[]; representatives: { id: string; name: string | null }[];
+  mailInteractions: string[]; callStatuses: string[]; mailStatuses: string[];
+};
+export async function categoryFilterOptions(categoryId: string, btkZone?: string, province?: string, allowedCategoryIds?: string[]) {
+  const zoneCondition = selected(btkZone) ? sql`AND btk_zone=${btkZone}` : empty;
+  const [options] = await prisma.$queryRaw<AgencyFilterOptions[]>(sql`
+    ${projections({ categoryId,allowedCategoryIds })}
+    SELECT ARRAY(SELECT DISTINCT btk_zone FROM businesses WHERE NULLIF(trim(btk_zone),'') IS NOT NULL ORDER BY 1) AS "btkZones",
+      ARRAY(SELECT DISTINCT province FROM businesses WHERE province IS NOT NULL ${zoneCondition} ORDER BY 1) AS provinces,
+      ARRAY(SELECT DISTINCT district FROM businesses WHERE district IS NOT NULL ${zoneCondition} AND province=${province || null}::text ORDER BY 1) AS districts,
+      ARRAY(SELECT min(trim(sector)) FROM businesses WHERE NULLIF(trim(sector),'') IS NOT NULL GROUP BY ${fold(sql`trim(sector)`)} ORDER BY 1) AS sectors,
+      ARRAY(SELECT DISTINCT engagement FROM businesses UNION SELECT 'unsubscribed' WHERE EXISTS(SELECT 1 FROM businesses WHERE is_unsubscribed) ORDER BY 1) AS "mailInteractions",
+      ARRAY(SELECT DISTINCT call_result FROM businesses WHERE membership_id IS NOT NULL ORDER BY 1) AS "callStatuses",
+      ARRAY(SELECT DISTINCT COALESCE(mail_state,'none') FROM businesses WHERE membership_id IS NOT NULL ORDER BY 1) AS "mailStatuses",
+      (SELECT COALESCE(jsonb_agg(jsonb_build_object('id',u.id,'name',COALESCE(u.name,u.email)) ORDER BY u.name,u.id),'[]'::jsonb)
+       FROM users u WHERE u.id IN (SELECT representative_id FROM scoped)) AS representatives,
+      (SELECT COALESCE(jsonb_agg(jsonb_build_object('id',c.id,'name',c.name) ORDER BY c.name,c.id),'[]'::jsonb)
+       FROM (SELECT DISTINCT id,name FROM campaign_events) c) AS campaigns
+  `);
+  return options;
+}
 export async function categoryDistricts(province: string, categoryId: string, btkZone?: string) {
-  const rows = await prisma.$queryRaw<{district:string}[]>(sql`${projections(categoryId)}
-    SELECT DISTINCT district FROM businesses WHERE province = ${province} AND district IS NOT NULL
-    ${selected(btkZone) ? sql`AND zone = ${btkZone}` : empty} ORDER BY district`);
-  return rows.map(row => row.district);
+  return (await categoryFilterOptions(categoryId,btkZone,province)).districts;
 }

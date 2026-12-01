@@ -1,101 +1,49 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { auth } from "@/auth";
 import prisma from "@/lib/prisma";
-import { canResetAgencyTestData } from "@/lib/agency-test-reset";
-import { getAgencyDateError, parseAgencyListParams } from "@/lib/agency-list-params";
-import { AgencyService } from "@/services/AgencyService";
-import { BusinessCategoryService } from "@/services/BusinessCategoryService";
-import { PageHeader } from "@/components/layout/PageHeader";
+import { agencyActor,allowedAgencyCategories } from "@/lib/agency-access";
+import { validateAgencyDates,parseAgencyListParams,agencyFilterKeys } from "@/lib/agency-list-params";
+import { normalizeAgencyPreferences } from "@/lib/agency-workspace-preferences";
+import { categoryFilterOptions,listCategoryAgencies } from "@/services/agency-list";
 import { AgentsTableClient } from "./AgentsTableClient";
 
-export const dynamic = "force-dynamic";
+export const dynamic="force-dynamic";
 
-interface PageProps {
-  searchParams: Promise<Record<string, string | string[] | undefined>>;
-}
-
-export default async function AgentsPage({ searchParams }: PageProps) {
-  const [rawParams, categories, session] = await Promise.all([searchParams, BusinessCategoryService.list(), auth()]);
-  if (!categories.length) {
-    const uncategorized = await prisma.agency.count({ where: { categoryId: null, status: { not: "DELETED" } } });
-    return (
-      <div className="space-y-4 p-6 lg:p-8">
-        <PageHeader title="İşletmeler" description="Henüz işletme kategorisi oluşturulmadı." />
-        <Link href="/categories" className="underline">Kategorilere git</Link>
-        <p>Kategorisiz kayıt sayısı: {uncategorized}</p>
-      </div>
-    );
+export default async function AgentsPage({ searchParams }:{searchParams:Promise<Record<string,string|string[]|undefined>>}) {
+  const [raw,actor]=await Promise.all([searchParams,agencyActor()]);
+  if (!actor) redirect("/");
+  if (!actor.canView) return <div className="p-6 text-sm" role="alert">İşletmeleri görüntüleme yetkiniz yok.</div>;
+  const categories=await allowedAgencyCategories(actor);
+  const params=new URLSearchParams();
+  for(const [key,value] of Object.entries(raw)) {
+    const first=Array.isArray(value)?value[0]:value;
+    if(first) params.set(key,first);
   }
-
-  const params = new URLSearchParams();
-  for (const [key, value] of Object.entries(rawParams)) {
-    const first = Array.isArray(value) ? value[0] : value;
-    if (first) params.set(key, first);
+  const selected=params.get("categoryId");
+  const categoryId=selected==="all" || categories.some(category=>category.id===selected)?selected!:"all";
+  if (selected!==categoryId) {
+    params.set("categoryId",categoryId);
+    redirect("/agents?"+params.toString());
   }
-  const category = categories.find(c => c.id === params.get("categoryId"));
-  if (!category) redirect(`/agents?categoryId=${encodeURIComponent(categories[0].id)}`);
-
-  const filters = parseAgencyListParams(params, category.id);
-  if (category.formType !== "SHORT") filters.sector = "";
-  const dateError = getAgencyDateError(filters.dateFrom, filters.dateTo);
-  if (dateError) {
-    params.delete("dateFrom");
-    params.delete("dateTo");
-    params.delete("page");
-    return (
-      <div className="space-y-4 p-6 lg:p-8">
-        <PageHeader title="İşletmeler" description={category.name} />
-        <p role="alert">{dateError}</p>
-        <Link href={`/agents?${params}`} className="underline">Tarih aralığını temizle</Link>
-      </div>
-    );
+  if (categoryId==="all") {
+    const common=new Set(["province","district","sector","btkZone"]);
+    const stale=agencyFilterKeys.filter(key=>!common.has(key)&&params.has(key));
+    if(stale.length){stale.forEach(key=>params.delete(key));params.delete("page");redirect("/agents?"+params.toString());}
   }
-
-  const pageSize = 50;
-  const [list, options, canReset] = await Promise.all([
-    AgencyService.list({ ...filters, take: pageSize }),
-    AgencyService.getListFilterOptions(category.id, filters.btkZone, filters.province),
-    canResetAgencyTestData(session?.user),
+  const filters=parseAgencyListParams(params,categoryId);
+  const error=validateAgencyDates(filters);
+  if(error) {
+    ["dateFrom","dateTo","callFrom","callTo","followFrom","followTo","page"].forEach(key=>params.delete(key));
+    return <div className="p-6 space-y-3"><h1 className="text-xl font-semibold">İşletmeler</h1><p role="alert">{error}</p><Link className="underline" href={"/agents?"+params}>Tarih filtrelerini temizle</Link></div>;
+  }
+  const [list,options,users]=await Promise.all([
+    listCategoryAgencies({...filters,allowedCategoryIds:actor.allowedCategoryIds}),
+    categoryFilterOptions(categoryId,filters.btkZone,filters.province,actor.allowedCategoryIds),
+    actor.canEdit ? prisma.user.findMany({where:{isActive:true},select:{id:true,name:true,email:true},orderBy:[{name:"asc"},{id:"asc"}]}) : [],
   ]);
-  const quality = options.quality;
-  return (
-    <div className="space-y-6 p-6 lg:p-8">
-      <PageHeader title="İşletmeler" description={category.name} />
-      <AgentsTableClient
-        key={category.id}
-        agencies={JSON.parse(JSON.stringify(list.data))}
-        categories={JSON.parse(JSON.stringify(categories))}
-        users={options.representatives}
-        btkZones={options.btkZones}
-        sectors={options.sectors}
-        provinces={options.provinces}
-        districts={options.districts}
-        mailInteractions={options.mailInteractions}
-        callStatuses={options.callStatuses}
-        canResetTestData={canReset}
-        total={list.total}
-        currentPage={list.currentPage}
-        pageSize={pageSize}
-        initialCampaignFilter={filters.campaignFilter}
-        initialDateFrom={filters.dateFrom}
-        initialDateTo={filters.dateTo}
-        initialMailInteraction={filters.mailInteraction}
-        initialRepresentativeId={filters.representativeId}
-        initialCallStatusFilter={filters.callStatusFilter}
-        initialBtkZone={filters.btkZone}
-        initialProvince={filters.province}
-        initialDistrict={filters.district}
-        initialSector={filters.sector}
-        initialSortBy={filters.sortBy}
-        initialSortOrder={filters.sortOrder}
-        initialCategoryId={category.id}
-      />
-      <details className="text-sm text-muted-foreground">
-        <summary className="cursor-pointer">Veri kontrolü</summary>
-        <p className="mt-2">Kategorisiz kayıt sayısı: {quality.uncategorized}</p>
-        <p>{category.name} kategorisinde şehir bilgisi eksik: {quality.missingProvince}, yetkili kişi eksik: {quality.missingAuthorizedPerson}, arama kaydı yok: {quality.missingCall}, son aramanın sonucu eksik: {quality.missingCallStatus}.</p>
-      </details>
-    </div>
-  );
+  const {canEdit,canImport,canExport,canDelete,canMail}=actor;
+  return <AgentsTableClient key={categoryId} list={list} categories={categories} filters={filters}
+    options={options} users={users.map(user=>({id:user.id,name:user.name||user.email}))}
+    permissions={{canEdit,canImport,canExport,canDelete,canMail}}
+    initialPreferences={normalizeAgencyPreferences(actor.preferences)}/>;
 }

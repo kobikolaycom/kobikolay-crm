@@ -5,6 +5,7 @@ import { AutoLogout } from "@/components/layout/AutoLogout";
 import { businessCategoryOrder } from "@/services/BusinessCategoryService";
 import prisma from "@/lib/prisma";
 import { ReportCategoryProvider } from "@/components/reports/ReportCategoryProvider";
+import { agencyActor } from "@/lib/agency-access";
 
 export default async function AuthenticatedLayout({
   children,
@@ -20,9 +21,10 @@ export default async function AuthenticatedLayout({
   let logoUrl: string | null = null;
   let categories: { id: string; name: string; logoUrl: string | null }[] = [];
   try {
+    const actor=await agencyActor(session.user.id);
     const [logoSetting, allCategories] = await Promise.all([
       prisma.systemSetting.findFirst({ where: { category: "corporate", key: "logo_url" } }),
-      prisma.businessCategory.findMany({ select: { id: true, name: true, logoUrl: true }, orderBy: businessCategoryOrder }),
+      prisma.businessCategory.findMany({ where:!actor?{id:{in:[]}}:actor.allowedCategoryIds===undefined?{}:{id:{in:actor.allowedCategoryIds}},select: { id: true, name: true, logoUrl: true }, orderBy: businessCategoryOrder }),
     ]);
     logoUrl = logoSetting?.value || null;
     categories = allCategories;
@@ -32,7 +34,7 @@ export default async function AuthenticatedLayout({
     <ReportCategoryProvider><div className="flex h-screen bg-slate-50">
       <Sidebar logoUrl={logoUrl} categories={categories} />
       <AutoLogout />
-      <main className="flex-1 overflow-y-auto pt-14 md:pt-0">
+      <main className="min-w-0 flex-1 overflow-y-auto pt-14 md:pt-0">
         {children}
       </main>
     </div></ReportCategoryProvider>

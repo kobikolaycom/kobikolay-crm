@@ -1,26 +1,14 @@
-import { NextRequest, NextResponse } from "next/server";
-import { auth } from "@/auth";
-import { AgencyService } from "@/services/AgencyService";
-import { BusinessCategoryService } from "@/services/BusinessCategoryService";
-
-export async function GET(req: NextRequest) {
-  const session = await auth();
-  if (!session?.user) {
-    return NextResponse.json({ error: "Yetkisiz erişim" }, { status: 401 });
-  }
-
-  const province = req.nextUrl.searchParams.get("province");
-  const categoryId = req.nextUrl.searchParams.get("categoryId")?.trim();
-  if (!categoryId || categoryId === "all" || categoryId === "none") {
-    return NextResponse.json({ error: "Bir kategori seçin." }, { status: 400 });
-  }
-  if (!await BusinessCategoryService.getById(categoryId)) {
-    return NextResponse.json({ error: "Kategori bulunamadı." }, { status: 404 });
-  }
-  if (!province) {
-    return NextResponse.json({ districts: [] });
-  }
-
-  const districts = await AgencyService.getDistrictsByProvince(province, categoryId, req.nextUrl.searchParams.get("btkZone") || undefined);
-  return NextResponse.json({ districts });
+import { agencyCategory,requireAgencyActor,AgencyAccessError } from "@/lib/agency-access";
+import { agencyApiError,agencyJson } from "@/lib/agency-api";
+import { categoryFilterOptions } from "@/services/agency-list";
+export async function GET(req:Request) {
+  try {
+    const actor=await requireAgencyActor();
+    const params=new URL(req.url).searchParams;
+    const categoryId=params.get("categoryId");
+    if(!categoryId) throw new AgencyAccessError(400,"Kategori seçin.");
+    if(categoryId!=="all") await agencyCategory(actor,categoryId);
+    const options=await categoryFilterOptions(categoryId,params.get("btkZone")||undefined,params.get("province")||undefined,actor.allowedCategoryIds);
+    return agencyJson({districts:options.districts,provinces:options.provinces});
+  } catch(error) {return agencyApiError(error);}
 }

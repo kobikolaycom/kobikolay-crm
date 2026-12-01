@@ -7,11 +7,15 @@ import { ActivityService } from "@/services/ActivityService";
 import { ConversationService } from "@/services/ConversationService";
 import prisma from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
-import type { ActivityType, CallStatus, ChannelType } from "@prisma/client";
+import { AgencyStatus,type ActivityType, type CallStatus, type ChannelType } from "@prisma/client";
+import { requireAgencyActor,requireAgencyMembership } from "@/lib/agency-access";
+import { requireCrmWrites } from "@/lib/crm-reset-maintenance";
+import { addWorkspaceNote,attachWorkspaceBusiness } from "@/services/BusinessWorkspaceService";
+import { ensureBusinessForAgency,lockBusinessIdentities,writeSharedBusiness } from "@/services/BusinessIdentityService";
 
 export async function getAgencyDetailAction(id: string) {
-  const session = await auth();
-  if (!session?.user) throw new Error("Yetkisiz");
+  const actor=await requireAgencyActor();
+  await requireAgencyMembership(actor,id);
   return AgencyService.getById(id);
 }
 
@@ -23,16 +27,17 @@ export async function createActivityAction(data: {
   assignedToId?: string;
   callStatus?: CallStatus;
 }) {
-  const session = await auth();
-  if (!session?.user) throw new Error("Yetkisiz");
+  const actor=await requireAgencyActor("canEdit");
+  await requireAgencyMembership(actor,data.agencyId);
+  await requireCrmWrites();
 
   const result = await ActivityService.createActivity(
     data.agencyId,
     data.type,
     data.content,
     data.dueDate ? new Date(data.dueDate) : undefined,
-    (session.user as any).id,
-    data.assignedToId || (session.user as any).id,
+    actor.id,
+    data.assignedToId || actor.id,
     data.callStatus
   );
 
@@ -41,53 +46,46 @@ export async function createActivityAction(data: {
 }
 
 export async function completeTaskAction(taskId: string, agencyId: string, completionNote?: string) {
-  const session = await auth();
-  if (!session?.user) throw new Error("Yetkisiz");
-
-  await ActivityService.completeTask(taskId, completionNote);
+  const actor=await requireAgencyActor("canEdit");
+  await requireAgencyMembership(actor,agencyId);
+  await requireCrmWrites();
+  const result=await prisma.activity.updateMany({where:{id:taskId,agencyId,status:"PENDING"},data:{status:"COMPLETED",completionNote:completionNote||null}});
+  if (!result.count) throw new Error("Görev bulunamadı.");
   revalidatePath(`/agents/${agencyId}`);
 }
 
 export async function addNoteAction(agencyId: string, content: string) {
-  const session = await auth();
-  if (!session?.user) throw new Error("Yetkisiz");
-
-  // Create a MANUAL_NOTE conversation
-  const conversation = await ConversationService.createConversation({
-    channelType: "MANUAL_NOTE",
-    agencyId,
-    createdByUserId: (session.user as any).id,
-  });
-
-  await ConversationService.createMessage(conversation.id, {
-    content,
-    senderType: "agent",
-    senderName: session.user.name || "Personel",
-  });
-
+  const actor=await requireAgencyActor("canEdit");
+  const membership=await requireAgencyMembership(actor,agencyId);
+  await requireCrmWrites();
+  if (!membership.categoryId) throw new Error("Önce kategoriye ekleyin.");
+  const conversation=await addWorkspaceNote(actor,agencyId,membership.categoryId,content);
   revalidatePath(`/agents/${agencyId}`);
   return conversation;
 }
 
 export async function updateAgencyStatusAction(id: string, status: string) {
-  const session = await auth();
-  if (!session?.user) throw new Error("Yetkisiz");
+  const actor=await requireAgencyActor("canEdit");
+  await requireAgencyMembership(actor,id);
+  await requireCrmWrites();
 
+  if (!Object.hasOwn(AgencyStatus,status)||status==="DELETED") throw new Error("Geçerli durum seçin.");
   await prisma.agency.update({
     where: { id },
-    data: { status: status as any },
+    data: { status: status as AgencyStatus },
   });
 
   revalidatePath(`/agents/${id}`);
 }
 
 export async function updateAgencyAuthorizedPersonAction(id: string, name: string | null) {
-  const session = await auth();
-  if (!session?.user) throw new Error("Yetkisiz");
-
-  await prisma.agency.update({
-    where: { id },
-    data: { authorizedPerson: name },
+  const actor=await requireAgencyActor("canEdit");
+  await requireAgencyMembership(actor,id);
+  await requireCrmWrites();
+  await prisma.$transaction(async tx=>{
+    await lockBusinessIdentities(tx);
+    const business=await ensureBusinessForAgency(tx,id);
+    await writeSharedBusiness(tx,{...business,authorizedPerson:name?.trim()||null});
   });
 
   revalidatePath(`/agents/${id}`);
@@ -95,8 +93,7 @@ export async function updateAgencyAuthorizedPersonAction(id: string, name: strin
 
 
 export async function getActiveUsersForAssignAction() {
-  const session = await auth();
-  if (!session?.user) throw new Error("Yetkisiz");
+  await requireAgencyActor("canEdit");
 
   return prisma.user.findMany({
     where: { isActive: true },
@@ -132,14 +129,14 @@ export async function createAgencyConversationAction(data: {
       agencyId: data.agencyId,
       contactName: data.contactName || undefined,
       contactPhone: data.contactPhone || undefined,
-      createdByUserId: (session.user as any).id,
+      createdByUserId: session.user.id,
     });
 
     revalidatePath(`/agents/${data.agencyId}`);
     return { success: true, conversation };
-  } catch (err: any) {
+  } catch (err) {
     console.error("[AgencyDetail] createAgencyConversationAction error:", err);
-    return { success: false, error: err.message || "Konuşma oluşturulamadı" };
+    return { success: false, error: err instanceof Error ? err.message : "Konuşma oluşturulamadı" };
   }
 }
 
@@ -167,10 +164,10 @@ export async function addAgencyMessageAction(
         try {
           const { InstagramService } = await import("@/services/InstagramService");
           await InstagramService.sendMessage(conversation.contactPhone, content);
-        } catch (error: any) {
+        } catch (error) {
           console.error("[AgencyDetail] Instagram send failed:", error);
           // Instagram API hata mesajını aynen göster
-          const apiError = error.message || "Bilinmeyen Instagram API hatası";
+          const apiError = error instanceof Error ? error.message : "Bilinmeyen Instagram API hatası";
           return {
             success: false,
             error: `Instagram API Hatası: ${apiError}`,
@@ -202,9 +199,9 @@ export async function addAgencyMessageAction(
     revalidatePath("/inbox");
 
     return { success: true, message };
-  } catch (err: any) {
+  } catch (err) {
     console.error("[AgencyDetail] addAgencyMessageAction error:", err);
-    return { success: false, error: err.message || "Mesaj gönderilemedi" };
+    return { success: false, error: err instanceof Error ? err.message : "Mesaj gönderilemedi" };
   }
 }
 
@@ -247,10 +244,11 @@ export async function getAgencyConversationsAction(agencyId: string) {
 // ─── Kategori Tanıtım Gönderim Aksiyonları ───
 
 export async function updateAgencyCategoryAction(id: string, categoryId: string | null) {
-  await prisma.agency.update({
-    where: { id },
-    data: { categoryId: categoryId && categoryId !== "none" ? categoryId : null }
-  });
+  const actor=await requireAgencyActor("canEdit");
+  const membership=await requireAgencyMembership(actor,id);
+  await requireCrmWrites();
+  if (!categoryId || categoryId==="none") throw new Error("Kategoriden çıkarmak için listedeki ilgili işlemi kullanın.");
+  await attachWorkspaceBusiness(actor,membership.businessId||id,categoryId);
   revalidatePath(`/agents/${id}`);
   revalidatePath("/agents");
 }

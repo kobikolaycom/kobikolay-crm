@@ -12,7 +12,12 @@ import { wakeWorker } from "@/lib/bulk/wake";
 import { accountLimit, dayStart } from "@/lib/bulk/policy";
 import { checkDomain } from "@/lib/bulk/dns";
 import { z } from "zod";
+import { agencyActor,agencyCategory,AgencyAccessError } from "@/lib/agency-access";
+import { resolveSelection } from "@/services/agency-selection";
+import type { Prisma } from "@prisma/client";
+import { requireCrmWrites } from "@/lib/crm-reset-maintenance";
 export const dynamic = "force-dynamic";
+export const maxDuration = 300;
 async function identity() {
   const id = (await auth())?.user?.id;
   if (!id) return null;
@@ -197,21 +202,34 @@ export async function POST(req: Request) {
     if (["preview", "confirm"].includes(data.action)) {
       if (!u.all && !u.ids.includes(data.categoryId))
         return new Response(null, { status: 403 });
+      if (typeof data.categoryId !== "string" || !data.categoryId || data.categoryId === "all")
+        throw new BulkError("Gönderim yapılacak kategoriyi seçin.");
+      const actor = data.workspaceSelection ? await agencyActor(u.id) : null;
+      if (data.workspaceSelection && (!actor?.canView || !actor.canMail))
+        throw new AgencyAccessError(403,"Gönderim yetkisi gerekli.");
+      if (actor) await agencyCategory(actor,data.categoryId);
+      const resolveIds = actor ? async (tx: Prisma.TransactionClient) =>
+        (await resolveSelection(actor,data.categoryId,data.workspaceSelection,tx)).ids : undefined;
       if (data.action === "preview") {
-        const { content, subject, ...p } = await inspectSelection(
+        const approved=resolveIds ? {...data,ids:await resolveIds(prisma)} : data;
+        const p = await inspectSelection(
           prisma,
-          data,
+          approved,
           u.id,
         );
         return Response.json({
-          ...p,
+          categoryName:p.categoryName,templateName:p.templateName,senderLabel:p.senderLabel,signature:p.signature,
+          schedule:p.schedule,today:p.today,backlog:p.backlog,limitReached:p.limitReached,
+          recipientCount:p.recipients.length,warningCount:p.warnings.length,
+          recipients:p.recipients.slice(0,100),warnings:p.warnings.slice(0,100),
           enabled:
             productionReleased() &&
             !(await prisma.bulkPolicy.findUniqueOrThrow({ where: { id: 1 } }))
               .paused,
         });
       }
-      const id = await confirmRun(data, u.id, data.id, data.signature);
+      await requireCrmWrites();
+      const id = await confirmRun(data, u.id, data.id, data.signature,resolveIds);
       await wakeWorker();
       return Response.json({ id });
     }
@@ -259,6 +277,7 @@ export async function POST(req: Request) {
     else return new Response(null, { status: 400 });
     return Response.json({ ok: true });
   } catch (e) {
+    if (e instanceof AgencyAccessError) return Response.json({error:e.message},{status:e.status});
     return Response.json(
       {
         error:

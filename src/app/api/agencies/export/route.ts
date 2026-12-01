@@ -1,59 +1,69 @@
-import { NextRequest, NextResponse } from "next/server";
-import { auth } from "@/auth";
+import * as XLSX from "xlsx";
 import prisma from "@/lib/prisma";
-import { AgencyService } from "@/services/AgencyService";
-import { getAgencyDateError, parseAgencyListParams } from "@/lib/agency-list-params";
-import { businessExportValues, exportBusinessWorkbook } from "@/lib/business-excel";
+import { requireAgencyActor,agencyCategory,AgencyAccessError } from "@/lib/agency-access";
+import { agencyApiError } from "@/lib/agency-api";
+import { parseAgencyListParams,validateAgencyScope,stageLabels } from "@/lib/agency-list-params";
+import { businessExportValues,exportBusinessWorkbook } from "@/lib/business-excel";
+import { exportCategoryAgencies } from "@/services/agency-list";
+import { resolveSelection } from "@/services/agency-selection";
+import { callLabels,mailStateLabels,engagementLabels,turkeyDate } from "@/lib/agency-labels";
+import { z } from "zod";
 
-export const maxDuration = 300;
+export const maxDuration=300;
+function stage(value:string|null) { return value ? stageLabels[value as keyof typeof stageLabels] || "Belirlenmedi" : "Belirlenmedi"; }
 
-export async function GET(request: NextRequest) {
-  const session = await auth();
-  if (!session?.user) {
-    return NextResponse.json({ error: "Oturum açmanız gerekiyor." }, { status: 401 });
+async function exportList(categoryId:string,params:URLSearchParams,selection?:unknown) {
+  const actor=await requireAgencyActor("canExport");
+  const category=categoryId==="all"?null:await agencyCategory(actor,categoryId);
+  const filters=parseAgencyListParams(params,categoryId);
+  const error=validateAgencyScope(filters);
+  if (error) throw new AgencyAccessError(400,error);
+  const rows=await prisma.$transaction(async tx=>{
+    const selected=selection!==undefined ? await resolveSelection(actor,categoryId,selection,tx) : null;
+    return exportCategoryAgencies({...filters,allowedCategoryIds:actor.allowedCategoryIds},tx,selected?.ids);
+  },{isolationLevel:"RepeatableRead",timeout:180000});
+  let workbook:XLSX.WorkBook;
+  if (category) {
+    workbook=XLSX.read(exportBusinessWorkbook(category.formType,rows.map(row=>businessExportValues(category.formType,row))),{type:"buffer"});
+    const process=XLSX.utils.aoa_to_sheet([
+      ["İşletme adı","Kategori","Temsilci","Satış aşaması","Mail durumu","Etkileşim","Son gönderim","Son kampanya","Arama durumu","Son arama","Sonraki takip","Sonraki işlem"],
+      ...rows.map(row=>[row.companyName,category.name,row.representativeName||"Atanmamış",stage(row.salesStage),
+        mailStateLabels[row.mailStatus||"none"]||row.mailStatus||"—",engagementLabels[row.mailInteraction||"no_mail"]||"—",
+        turkeyDate(row.mailDate),row.campaignName||"",callLabels[row.callStatus||"none"]||"—",turkeyDate(row.callDate),
+        turkeyDate(row.followUp),row.nextAction||""]),
+    ]);
+    XLSX.utils.book_append_sheet(workbook,process,"Kategori süreci");
+  } else {
+    workbook=XLSX.utils.book_new();
+    const sheet=XLSX.utils.aoa_to_sheet([
+      ["İşletme adı","Belge no","Sektör","Yetkili kişi","İl","İlçe","Adres","Telefon","E-posta","Kategoriler"],
+      ...rows.map(row=>[row.companyName,row.documentNo||"",row.sector||"",row.authorizedPerson||"",
+        row.contacts.map(c=>c.province||"").join("\n"),row.contacts.map(c=>c.district||"").join("\n"),
+        row.contacts.map(c=>c.address||"").join("\n"),row.contacts.map(c=>c.phone||"").join("\n"),
+        row.contacts.map(c=>c.email||"").join("\n"),row.memberships.map(c=>c.name).join(", ")]),
+    ]);
+    sheet["!cols"]=[42,20,24,28,20,20,45,24,36,48].map(wch=>({wch}));
+    XLSX.utils.book_append_sheet(workbook,sheet,"Veri");
   }
+  const bytes=XLSX.write(workbook,{type:"buffer",bookType:"xlsx",compression:true}) as Buffer;
+  const slug=(category?.slug||"tum-isletmeler").replace(/[^a-z0-9_-]/gi,"-");
+  return new Response(new Uint8Array(bytes),{headers:{"Content-Type":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "Content-Disposition":'attachment; filename="isletmeler-'+slug+'.xlsx"',"Cache-Control":"private, no-store","X-Export-Row-Count":String(rows.length)}});
+}
 
-  const { role, permissions, isActive } = session.user;
-  const canExport = role === "Super Admin" || permissions?.includes("*") || permissions?.includes("agents:export");
-  if (isActive === false || !canExport) {
-    return NextResponse.json({ error: "Excel indirme yetkiniz yok." }, { status: 403 });
-  }
-
-  const params = request.nextUrl.searchParams;
-  const categoryId = params.get("categoryId")?.trim();
-  if (!categoryId || categoryId === "all" || categoryId === "none") {
-    return NextResponse.json({ error: "Excel indirmek için bir kategori seçin." }, { status: 400 });
-  }
-
+export async function GET(request:Request) {
   try {
-    const filters = parseAgencyListParams(params, categoryId);
-    const dateError = getAgencyDateError(filters.dateFrom, filters.dateTo);
-    if (dateError) return NextResponse.json({ error: dateError }, { status: 400 });
-
-    const result = await prisma.$transaction(async (tx) => {
-      const category = await tx.businessCategory.findUnique({ where: { id: categoryId }, select: { slug: true, formType: true } });
-      if (!category) return null;
-      if (category.formType !== "SHORT") filters.sector = "";
-      const agencies = await AgencyService.listForExport(filters, tx);
-      return { ...category, agencies };
-    }, { isolationLevel: "RepeatableRead", timeout: 180_000 });
-    if (!result) {
-      return NextResponse.json({ error: "Kategori bulunamadı." }, { status: 404 });
-    }
-
-    const file = exportBusinessWorkbook(result.formType,
-      result.agencies.map(agency => businessExportValues(result.formType, agency)));
-    const scope = result.slug.replace(/[^a-z0-9_-]/gi, "-") || "kategori";
-    const date = new Date().toISOString().slice(0, 10);
-    return new Response(new Uint8Array(file), {
-      headers: {
-        "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        "Content-Disposition": `attachment; filename="isletmeler-${scope}-${date}.xlsx"`,
-        "Cache-Control": "private, no-store",
-      },
-    });
-  } catch (error) {
-    console.error("[Agencies] Excel export failed", error);
-    return NextResponse.json({ error: "Excel dosyası oluşturulamadı." }, { status: 500 });
-  }
+    const params=new URL(request.url).searchParams;
+    const categoryId=params.get("categoryId")?.trim();
+    if (!categoryId) throw new AgencyAccessError(400,"Excel için bir kategori veya Tüm işletmeler seçin.");
+    return await exportList(categoryId,params);
+  } catch(error) { return agencyApiError(error); }
+}
+export async function POST(request:Request) {
+  try {
+    const {categoryId,query,selection}=z.object({categoryId:z.string().min(1),query:z.string().max(12000),selection:z.unknown().optional()}).parse(await request.json());
+    const params=new URLSearchParams(query);
+    if (params.get("categoryId")!==categoryId) throw new AgencyAccessError(400,"Kategori seçimi değişti.");
+    return await exportList(categoryId,params,selection);
+  } catch(error) { return agencyApiError(error); }
 }

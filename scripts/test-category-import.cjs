@@ -55,7 +55,7 @@ async function run() {
   });
   assert.equal((await (await request("/api/auth/session")).json()).user.id, user.id);
 
-  // Start from the old database constraint. It must reject the second upload.
+  // Same workbook, independent category histories, one common identity.
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
     ["Firma Adı *", "TÜRSAB / Belge No *", "Yetkili Kişi", "Telefon *", "E-posta *", "Adres", "İl", "İlçe", "Web Sitesi", "BTK Bölgesi"],
@@ -65,14 +65,18 @@ async function run() {
   ]), "Veri");
   const bytes = XLSX.write(workbook, { type: "buffer", bookType: "xlsx" });
   async function upload(id, fileBytes = bytes) {
-    const body = new FormData();
-    body.append("categoryId", id);
-    body.append("file", new Blob([fileBytes]), "fixture.xlsx");
-    const response = await request("/api/agencies/import", { method: "POST", body });
-    assert.equal(response.status, 200);
-    const lines = (await response.text()).trim().split("\n").map(JSON.parse);
-    const result = lines.at(-1);
-    assert.equal(result.type, "done", JSON.stringify(result));
+    async function send(action,signature) {
+      const body=new FormData();
+      body.set("categoryId",id);body.set("action",action);
+      body.set("file",new Blob([fileBytes]),"fixture.xlsx");
+      if(signature)body.set("signature",signature);
+      const response=await request("/api/agencies/import",{method:"POST",body});
+      const result=await response.json();
+      assert.equal(response.status,200,JSON.stringify(result));
+      return result;
+    }
+    const preview=await send("preview");
+    const result=await send("commit",preview.signature);
     assert.equal(result.examplesSkipped, 1);
     return result;
   }
@@ -87,37 +91,30 @@ async function run() {
     agencyId: original.id, creatorId: user.id, assignedToId: user.id, type: "CALL_LOG",
     content: "Existing fixture activity",
   } });
-  const blocked = await upload(categories[1].id);
-  assert.equal(blocked.created, 0);
-  assert.equal(blocked.success, false);
-  assert.equal(await db.agency.count({ where: { categoryId: categories[1].id } }), 0);
-  console.log("Old global uniqueness reproduces the reported failure.");
-
-  for (let i = 0; i < 2; i++) {
-    execFileSync("node_modules/.bin/prisma", ["db", "execute", "--schema", "prisma/schema.prisma",
-      "--file", "prisma/migrations/20261130_category_document_numbers/migration.sql"], { stdio: "inherit" });
-  }
-
   for (const category of categories.slice(1)) {
     const result = await upload(category.id);
     assert.equal(result.created, 2);
+    assert.equal(result.createdBusinesses,0);
+    assert.equal(result.linkedBusinesses,2);
     assert.equal(result.success, true);
     const duplicate = await upload(category.id);
     assert.equal(duplicate.created, 0);
-    assert.equal(duplicate.success, false);
-    assert.ok(duplicate.errors.every(error => error.includes("seçili kategoride")));
+    assert.equal(duplicate.success, true);
+    assert.equal(duplicate.existingBusinesses,2);
     const rows = await db.agency.findMany({
       where: { categoryId: category.id },
       include: { contacts: true, activities: true, mailLogs: true },
     });
     assert.equal(rows.length, 2);
     assert.equal(rows.find(row => row.documentNo === "0012345").contacts[0].email, original.contacts[0].email);
+    assert.equal(rows.find(row => row.documentNo === "0012345").businessId,original.businessId);
     assert.ok(rows.every(row => row.representativeId === null && !row.activities.length && !row.mailLogs.length));
     const html = await (await request("/agents?categoryId=" + category.id)).text();
     assert.ok(html.includes("Şeker Turizm") && html.includes("Çığ Turizm"));
   }
   assert.equal(await db.agency.count({ where: { categoryId: { in: categories.map(c => c.id) } } }), 6);
   assert.equal(await db.agency.count({ where: { documentNo: "0012345" } }), 3);
+  assert.equal(await db.business.count({where:{documentNo:{in:["0012345","0012346"]}}}),2);
   const preserved = await db.agency.findUniqueOrThrow({
     where: { id: original.id }, include: { contacts: true, activities: true },
   });
@@ -131,7 +128,7 @@ async function run() {
   assert.equal(shortTemplate.status, 200);
   const shortBook = XLSX.read(Buffer.from(await shortTemplate.arrayBuffer()));
   const shortRows = XLSX.utils.sheet_to_json(shortBook.Sheets.Veri, { header: 1 });
-  assert.deepEqual(shortRows[0], ["İşletme adı *", "Adres", "Telefon *", "E-posta *", "Yetkili kişi adı", "Sektör"]);
+  assert.deepEqual(shortRows[0], ["İşletme adı *", "Adres", "Telefon *", "E-posta *", "Yetkili kişi adı", "Sektör", "İl"]);
   shortBook.Sheets.Veri = XLSX.utils.aoa_to_sheet([
     ...shortRows,
     ["Sağlık Firması 1", "", "02121111111", "health@example.test", "", " Sağlık "],
@@ -155,7 +152,7 @@ async function run() {
   assert.deepEqual(filtered[0], shortRows[0]);
   assert.deepEqual(filtered.slice(1).map(row => row[0]).sort(), ["Sağlık Firması 1", "Sağlık Firması 2"]);
   assert.equal((await exportRows("fixture-short")).length, 6);
-  const travel = await exportRows(categories[0].id, "SAĞLIK");
+  const travel = await exportRows(categories[0].id);
   assert.equal(travel.length, 3);
   assert.ok(!travel[0].includes("Sektör"));
   const filteredResponse = await request("/agents?categoryId=fixture-short&sector=SA%C4%9ELIK");

@@ -39,6 +39,7 @@ model User {
   sentMailLogs            MailLog[]       @relation("SentMailLogs")
   representativeAgencies  Agency[]       @relation("RepresentativeAgencies")
   reportExports           ReportExport[]
+  agencyListPreferences   Json?          @map("agency_list_preferences")
   role                    Role           @relation(fields: [roleId], references: [id])
 
   @@map("users")
@@ -52,6 +53,9 @@ model Agency {
   website          String?
   authorizedPerson String?        @map("authorized_person")
   sector           String?
+  businessId       String?        @map("business_id")
+  business         Business?      @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  salesStage       SalesStage?    @map("sales_stage")
   status           AgencyStatus   @default(PASSIVE)
   isUnsubscribed   Boolean        @default(false) @map("is_unsubscribed")
   unsubscribeToken String?        @unique @default(uuid()) @map("unsubscribe_token")
@@ -72,8 +76,40 @@ model Agency {
   category         BusinessCategory? @relation(fields: [categoryId], references: [id])
 
   @@unique([categoryId, documentNo], map: "agencies_category_id_document_no_key")
+  @@unique([businessId, categoryId], map: "agencies_business_category_key")
   @@index([categoryId, status, representativeId], map: "agencies_report_scope_idx")
   @@map("agencies")
+}
+
+// The existing Agency IDs remain the category memberships. Common information
+// lives here; legacy readers receive synchronized Agency/Contact projections.
+model Business {
+  id               String   @id @default(cuid())
+  companyName      String   @map("company_name")
+  documentNo       String?  @map("document_no")
+  authorizedPerson String?  @map("authorized_person")
+  website          String?
+  btkZone          String?  @map("btk_zone")
+  sector           String?
+  contacts         Json     @default("[]")
+  matchKey         String?  @map("match_key")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @default(now()) @updatedAt @map("updated_at")
+  memberships      Agency[]
+
+  @@index([documentNo], map: "businesses_document_idx")
+  @@index([matchKey], map: "businesses_match_idx")
+  @@map("businesses")
+}
+
+enum SalesStage {
+  NEW
+  CONTACTED
+  INTERESTED
+  DEMO_PLANNED
+  OFFERED
+  CUSTOMER
+  NEGATIVE
 }
 
 model BusinessCategory {

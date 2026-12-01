@@ -283,6 +283,7 @@ export async function confirmRun(
   actor: string,
   id: string,
   signature: string,
+  resolveIds?: (tx: Prisma.TransactionClient) => Promise<string[]>,
 ) {
   if (!productionReleased())
     throw new BulkError("Toplu gönderim güvenlik kilidi etkin.");
@@ -299,7 +300,8 @@ export async function confirmRun(
       if (prior?.ownerId === actor) return id;
       if ((await tx.bulkPolicy.findUniqueOrThrow({ where: { id: 1 } })).paused)
         throw new BulkError("Toplu gönderim duraklatıldı.");
-      const p = await inspectSelection(tx, input, actor);
+      const approved = resolveIds ? { ...input, ids: await resolveIds(tx) } : input;
+      const p = await inspectSelection(tx, approved, actor);
       if (
         !p.recipients.length ||
         !timingSafeEqual(Buffer.from(signature), Buffer.from(p.signature))
@@ -341,6 +343,6 @@ export async function confirmRun(
       });
       return id;
     },
-    { timeout: 30000 },
+    { timeout: 120000 },
   );
 }
