@@ -27,6 +27,32 @@ export type BulkSelection = {
   accountIds: string[];
   ids: string[];
 };
+// Legacy campaigns stored the actual address in their recipient snapshot.
+// A company's current contact address may have changed since that delivery.
+export async function usedTemplateAddresses(
+  db: Prisma.TransactionClient, templateId: string, emails: string[], currentJobId?: string,
+) {
+  const addresses = [...new Set(emails.filter(Boolean))];
+  if (!addresses.length) return new Set<string>();
+  const history = await db.$queryRaw<{ email: string }[]>`
+    SELECT lower(btrim(j.email)) AS email FROM bulk_jobs j
+    WHERE j."templateId" = ${templateId} AND lower(btrim(j.email)) = ANY(${addresses}::text[])
+      AND j.state NOT IN ('SKIPPED', 'CANCELLED')
+      ${currentJobId ? Prisma.sql`AND j.id <> ${currentJobId} AND j.state <> 'QUEUED'` : Prisma.empty}
+    UNION
+    SELECT lower(btrim(recipient->>'email')) FROM campaigns c
+    CROSS JOIN LATERAL jsonb_array_elements(
+      CASE WHEN jsonb_typeof(c.recipients) = 'array' THEN c.recipients ELSE '[]'::jsonb END
+    ) recipient
+    WHERE c.template_id = ${templateId} AND lower(btrim(recipient->>'email')) = ANY(${addresses}::text[])
+      AND EXISTS (SELECT 1 FROM campaign_logs l WHERE l.campaign_id = c.id
+        AND l.agency_id = recipient->>'id' AND l.status = 'SENT')
+  `;
+  return new Set(history.map(row => row.email));
+}
+
+export const repeatedAddressReason = "Bu şablon aynı e-posta adresi için seçildi, kuyruğa alındı veya gönderildi.";
+
 export async function inspectSelection(
   db: Prisma.TransactionClient,
   input: BulkSelection,
@@ -86,7 +112,8 @@ export async function inspectSelection(
   const emails = rows.flatMap((a) =>
     a.contacts.map((c) => c.email?.trim().toLowerCase() || ""),
   );
-  const [blocks, prior, earlier] = await Promise.all([
+  const [addresses, blocks, prior, earlier] = await Promise.all([
+    usedTemplateAddresses(db, templateId, emails),
     db.bulkSuppression.findMany({
       where: { email: { in: emails } },
       select: { email: true },
@@ -122,9 +149,12 @@ export async function inspectSelection(
         ? "Abonelikten çıktı"
         : excluded.has(email)
           ? "Adres engel listesinde"
-          : recipientProblem(text, a, email);
+          : recipientProblem(text, a, email) || (addresses.has(email) ? repeatedAddressReason : null);
     if (reason) warnings.push({ name: a.companyName, reason });
-    else recipients.push({ id: a.id, email, companyName: a.companyName });
+    else {
+      addresses.add(email);
+      recipients.push({ id: a.id, email, companyName: a.companyName });
+    }
   }
   const attemptedAt = { gte: dayStart(now) };
   const [all, categoryCounts, groups, pending, senders] = await Promise.all([

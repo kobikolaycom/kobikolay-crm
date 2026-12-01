@@ -329,6 +329,59 @@ async function main() {
   assert.equal(outdated.state, "SKIPPED");
   assert.equal(recipientAttempts, beforeTypeCheck);
   console.log("Desteklenmeyen şablon türü önizleme ve kuyrukta reddedildi PASS");
+
+  const sharedTemplate = await prisma.emailTemplate.create({
+    data: { categoryId: category.id, category: "promotion_intro", name: "Aynı adres", content: "Merhaba" },
+  });
+  const firms = businesses.slice(1, 5);
+  const address = "ortak@example.invalid";
+  for (const [index,firm] of firms.entries()) {
+    await prisma.contact.updateMany({ where: { agencyId: firm.id }, data: { email: index ? address : " ORTAK@EXAMPLE.INVALID " } });
+  }
+  const sharedSelection = { ...eligible, templateId: sharedTemplate.id, ids: firms.slice(0,2).map(f => f.id) };
+  const sharedPreview = await inspectSelection(prisma, sharedSelection, actor.id);
+  assert.equal(sharedPreview.validEmailCount, 2);
+  assert.equal(sharedPreview.recipients.length, 1);
+  assert.match(sharedPreview.warnings[0].reason, /aynı e-posta adresi/);
+  const confirmations = await Promise.all(firms.slice(0,2).map(async firm => {
+    const selection = { ...sharedSelection, ids: [firm.id] };
+    const snapshot = await inspectSelection(prisma, selection, actor.id);
+    return () => confirmRun(selection, actor.id, uuid(), snapshot.signature);
+  }));
+  const concurrent = await Promise.allSettled(confirmations.map(confirm => confirm()));
+  assert.equal(concurrent.filter(result => result.status === "fulfilled").length, 1);
+  const claimed = await prisma.bulkJob.findFirstOrThrow({ where: { templateId: sharedTemplate.id } });
+  // A duplicate from an older deployment is already queued, with mixed-case spacing.
+  await prisma.bulkJob.create({ data: {
+    runId: claimed.runId, categoryId: category.id, templateId: sharedTemplate.id, agencyId: firms[2].id,
+    companyName: firms[2].companyName, email: " ORTAK@EXAMPLE.INVALID ",
+  } });
+  now = new Date("2027-02-04T10:00:00+03:00");
+  const sharedAttempts = recipientAttempts;
+  await tick();
+  await changePause(actor.id, false);
+  await next();
+  await tick();
+  assert.equal(recipientAttempts, sharedAttempts + 1);
+  const jobs = await prisma.bulkJob.findMany({ where: { templateId: sharedTemplate.id } });
+  assert.deepEqual(jobs.map(j => j.state).sort(), ["SENT","SKIPPED"]);
+  assert.match(jobs.find(j => j.state === "SKIPPED").detail, /aynı e-posta adresi/);
+  const historyPreview = await inspectSelection(prisma, {...sharedSelection, ids:[firms[3].id]}, actor.id);
+  assert.equal(historyPreview.recipients.length, 0);
+
+  const legacyAddress = "old@example.invalid";
+  const legacy = await prisma.campaign.create({ data: {
+    name:"Eski gönderim", subject:"Geçmiş", content:"Geçmiş", templateId:sharedTemplate.id,
+    recipients:[{id:firms[0].id,email:" OLD@EXAMPLE.INVALID "}],
+  }});
+  await prisma.contact.updateMany({ where:{ agencyId:firms[3].id }, data:{ email:legacyAddress } });
+  const historyInput = { ...sharedSelection, ids:[firms[3].id] };
+  assert.equal((await inspectSelection(prisma, historyInput, actor.id)).recipients.length, 1);
+  await prisma.campaignLog.create({ data:{
+    campaignId:legacy.id, agencyId:firms[0].id, status:"SENT", sentAt:now,
+  }});
+  assert.equal((await inspectSelection(prisma, historyInput, actor.id)).recipients.length, 0);
+  console.log("Tek seçim, eşzamanlı onay, eski kuyruk ve eski kampanyada şablon/adres tekrarı engellendi PASS");
 }
 main()
   .catch((e) => {

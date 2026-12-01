@@ -1,6 +1,6 @@
 import prisma from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
-import { BulkError, lockPolicy, productionReleased, releaseBlockReason } from "./BulkMailing";
+import { BulkError, lockPolicy, productionReleased, releaseBlockReason, repeatedAddressReason, usedTemplateAddresses } from "./BulkMailing";
 import {
   accountLimit,
   categoryLimit,
@@ -238,7 +238,8 @@ export async function workOne(
   if (!productionReleased()) return null;
   const claim = await reserve(clock());
   if (!claim.job) return claim.delay ?? null;
-  const { job, accountId } = claim;
+  const { accountId } = claim;
+  const job = { ...claim.job, email: claim.job.email.trim().toLowerCase() };
   // Keep the claim committed even if the function dies after SMTP acceptance.
   // A duplicate callback must never transmit an indeterminate delivery again.
   const sender = await prisma.smtpAccount.findUnique({
@@ -263,7 +264,8 @@ export async function workOne(
         });
         return p.paused ? null : 60;
       }
-      const [account, business, blocked, owner, template] = await Promise.all([
+      const [usedAddresses, account, business, blocked, owner, template] = await Promise.all([
+        usedTemplateAddresses(tx, job.templateId, [job.email], job.id),
         tx.smtpAccount.findFirst({ where: { id: accountId, active: true } }),
         tx.agency.findFirst({
           where: {
@@ -305,6 +307,8 @@ export async function workOne(
         )
       )
         detail = "Alıcı, şablon veya ret kaydı değişti.";
+      else if (usedAddresses.has(job.email))
+        detail = repeatedAddressReason;
       else
         detail =
           recipientProblem(
