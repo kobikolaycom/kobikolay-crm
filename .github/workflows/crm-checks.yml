@@ -45,3 +45,12 @@ jobs:
         run: |
           npx --no-install prisma db push --skip-generate
           node --import tsx scripts/test-bulk-mailing.cjs
+      - name: Verify the daily manager report against local PostgreSQL
+        env:
+          DATABASE_URL: postgresql://crm_fixture:fixture_only@127.0.0.1:5432/daily_report_fixture
+          DIRECT_URL: postgresql://crm_fixture:fixture_only@127.0.0.1:5432/daily_report_fixture
+          PGPASSWORD: fixture_only
+        run: |
+          createdb -h 127.0.0.1 -U crm_fixture daily_report_fixture
+          npx --no-install prisma db push --skip-generate
+          node scripts/test-daily-report-data.cjs

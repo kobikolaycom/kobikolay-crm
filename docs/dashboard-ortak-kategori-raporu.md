@@ -17,7 +17,7 @@ Tarih: 30.11.2026. Kategori seçilmemişken rapor verisi veya Excel düğmesi re
 | `src/app/(authenticated)/settings/roles/`, `src/app/(authenticated)/settings/users/` | Rolün raporlarda tüm kategorilere veya seçili kategorilere erişimi. Yetkisiz rol/personel yönetimi sunucuda reddedilir. Super Admin her kategoriye erişir. |
 | `src/components/mailings/DeliveryHistory.tsx`, `src/app/(authenticated)/offers/page.tsx` | Genel SMTP teslimat geçmişi yalnızca mailing/teklif merkezinde kalır. İşlem geçmişine işletmeye bağlı müşteri maili kayıtları dahil edilir. |
 | `prisma/schema.prisma`, `prisma/migrations/20261130_category_reports/`, `prisma/deploy.sh` | Rol kapsamı alanları, geçici özel rapor dosya tablosu, 13 indeks ve üretim öncesi şifreli geri okunabilir PostgreSQL yedeği. Mevcut rol ve işletme kayıtları değişmez. |
-| `src/app/api/cron/report/route.ts` | Var olan günlük rapor görevi, süresi dolan üretilmiş Excel dosyalarını da temizler; cron saatleri ve gönderim akışı değişmez. |
+| `src/app/api/cron/report/route.ts` | Günlük rapor görevi, süresi dolan Excel dosyalarının temizliğini de tetikler. |
 | `tests/category-report-params.test.cjs`, `scripts/{seed-category-report-fixture,test-category-report-sql}.cjs`, `scripts/test-category-report-ui.py` | Birim, gerçek PostgreSQL sorgu ölçümleri, izole tarayıcı ve XLSX testleri. |
 
 ## Kategori kapsamına alınan veya kaldırılan global göstergeler

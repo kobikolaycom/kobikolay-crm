@@ -8,6 +8,7 @@ test("report scheduling runs only with a configured and matching secret", async 
     "next/server": { NextResponse: Response },
     "@/services/ReportService": { ReportService: {} },
     "@/services/report-export": {},
+    "@/services/daily-report-delivery": {},
     "@/lib/crm-reset-maintenance": { crmResetPaused: async () => { checks++; return true; } },
   });
   const request = headers => ({ headers: new Headers(headers), nextUrl: new URL("http://localhost/?type=daily") });
@@ -25,4 +26,32 @@ test("report scheduling runs only with a configured and matching secret", async 
     if (previous === undefined) delete process.env.CRON_SECRET;
     else process.env.CRON_SECRET = previous;
   }
+});
+
+test("a demo request cannot turn into a normal periodic distribution", async t => {
+  const previous=process.env.CRON_SECRET;
+  t.after(()=>{if(previous===undefined) delete process.env.CRON_SECRET; else process.env.CRON_SECRET=previous;});
+  process.env.CRON_SECRET="isolated-explicit-test";
+  const calls=[];
+  const { GET }=load("app/api/cron/report/route.ts",{
+    "next/server":{NextResponse:Response},
+    "@/lib/crm-reset-maintenance":{crmResetPaused:async()=>false},
+    "@/services/report-export":{removeExpiredReportExports:async()=>{}},
+    "@/services/daily-report-delivery":{
+      sendDailyReportTest:async email=>{calls.push(["daily-test",email]);return {success:true};},
+      scheduleDailyReports:async()=>calls.push(["schedule"]),
+    },
+    "@/services/ReportService":{ReportService:{
+      sendDemoReport:async(type,email)=>{calls.push([type,email]);return {success:true};},
+      sendWeeklyReport:async()=>{calls.push(["weekly-real"]);return {success:true};},
+    }},
+  });
+  const run=query=>GET({headers:new Headers({authorization:"Bearer "+process.env.CRON_SECRET}),nextUrl:new URL("http://localhost/?"+query)});
+  assert.equal((await run("type=weekly&test=true")).status,400);
+  assert.equal((await run("type=monthly&test=true")).status,400);
+  assert.equal((await run("type=daily&test=true")).status,200);
+  assert.equal((await run("type=weekly&test=true&email=admin@example.invalid")).status,200);
+  assert.equal((await run("type=daily")).status,200);
+  assert.equal((await run("type=weekly")).status,200);
+  assert.deepEqual(calls,[["daily-test",undefined],["weekly","admin@example.invalid"],["schedule"],["weekly-real"]]);
 });

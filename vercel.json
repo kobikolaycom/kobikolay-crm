@@ -4,7 +4,7 @@
   "crons": [
     {
       "path": "/api/cron/report?type=daily",
-      "schedule": "59 20 * * *"
+      "schedule": "0 21 * * *"
     },
     {
       "path": "/api/cron/report?type=weekly",
@@ -25,6 +25,14 @@
         {
           "type": "queue/v2beta",
           "topic": "crm-bulk-dispatch"
+        }
+      ]
+    },
+    "src/app/api/cron/report/deliver/route.ts": {
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "crm-daily-report"
         }
       ]
     }

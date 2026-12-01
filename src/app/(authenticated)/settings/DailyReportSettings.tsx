@@ -1,0 +1,76 @@
+"use client";
+
+import { useState, useTransition } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import type { DailyReportSettings as Settings } from "@/services/daily-report-settings";
+import { saveDailyReportSettingsAction, sendDailyReportTestAction } from "./daily-report-actions";
+
+export function DailyReportSettings({ settings }: { settings: Settings }) {
+  const [saved, setSaved] = useState(settings);
+  const [email, setEmail] = useState(settings.email);
+  const [time, setTime] = useState(settings.time);
+  const [retryScheduling, setRetryScheduling] = useState(false);
+  const [message, setMessage] = useState("");
+  const [pending, startTransition] = useTransition();
+  const dirty = email.trim() !== saved.email || time !== saved.time;
+
+  function save() {
+    startTransition(async () => {
+      setMessage("");
+      try {
+        const result = await saveDailyReportSettingsAction({ email, time });
+        if (result.saved) {
+          setSaved(result.saved);
+          setEmail(result.saved.email);
+          setTime(result.saved.time);
+          setRetryScheduling(Boolean(result.error));
+        }
+        setMessage(result.error || "Günlük rapor ayarları kaydedildi.");
+      } catch {
+        setMessage("Rapor ayarları kaydedilemedi. Tekrar deneyin.");
+      }
+    });
+  }
+
+  function sendTest() {
+    startTransition(async () => {
+      setMessage("");
+      try {
+        const result = await sendDailyReportTestAction();
+        setMessage(result.success ? "Test raporu kayıtlı yönetici adresine gönderildi." : result.error || "Test raporu gönderilemedi.");
+      } catch {
+        setMessage("Test raporu gönderilemedi. SMTP bağlantısını kontrol edin.");
+      }
+    });
+  }
+
+  return (
+    <section className="glass-card rounded-2xl p-6 border shadow-sm space-y-4" aria-labelledby="daily-report-heading">
+      <h2 id="daily-report-heading" className="font-semibold">Günlük yönetici raporu</h2>
+      <p className="text-sm text-muted-foreground">Tüm kategorilerin günlük özeti yalnızca aşağıdaki adrese gönderilir.</p>
+      <form onSubmit={event => { event.preventDefault(); save(); }} className="space-y-4">
+        <div className="flex flex-wrap gap-4">
+          <div className="w-full sm:max-w-sm space-y-2">
+            <Label htmlFor="daily-report-email">Yönetici e-posta adresi</Label>
+            <Input id="daily-report-email" type="email" maxLength={254} required disabled={pending}
+              value={email} onChange={event => setEmail(event.target.value)} />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="daily-report-time">Gönderim saati (Türkiye)</Label>
+            <Input id="daily-report-time" type="time" required disabled={pending}
+              value={time} onChange={event => setTime(event.target.value)} />
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-3">
+          <Button type="submit" disabled={pending || !email.trim() || !time}>
+            {retryScheduling && !dirty ? "Planlamayı tekrar dene" : "Günlük rapor ayarlarını kaydet"}
+          </Button>
+          <Button type="button" variant="outline" disabled={pending || dirty || !saved.email} onClick={sendTest}>Kayıtlı adrese test raporu gönder</Button>
+        </div>
+        {message && <p role="status" className="text-sm">{message}</p>}
+      </form>
+    </section>
+  );
+}

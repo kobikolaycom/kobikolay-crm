@@ -26,6 +26,7 @@ function captureDeployment(environment, failure = "") {
 
 const checks = ["test", "run lint -- --max-warnings=0 .", "run typecheck", "run build"];
 const expectedCommands = checks.map(check => "npm " + check);
+const backupCommand = "node scripts/verify-business-migration-backup.cjs";
 
 test("preview and unrecognized environments run all release checks without database operations", () => {
   for (const environment of ["preview", "development", ""]) {
@@ -39,8 +40,10 @@ test("production migrations follow successful release checks, including current 
   const { code, calls } = captureDeployment("production");
   assert.equal(code, 0);
   assert.deepEqual(calls.slice(0, checks.length), expectedCommands);
-  assert.ok(calls[checks.length].startsWith("npx "));
-  assert.ok(calls.at(-1).includes("20261202_short_business_instagram/migration.sql"));
+  assert.equal(calls[checks.length], backupCommand);
+  assert.ok(calls[checks.length + 1].startsWith("npx "));
+  assert.ok(calls.at(-2).includes("20261202_short_business_instagram/migration.sql"));
+  assert.equal(calls.at(-1), backupCommand + " --verify-schema");
   assert.ok(!calls.some(call => call.includes("reset-crm-data")));
 });
 
@@ -49,5 +52,77 @@ test("a failed release check stops the production build before any migration", (
     const { code, calls } = captureDeployment("production", check);
     assert.notEqual(code, 0);
     assert.deepEqual(calls, expectedCommands.slice(0, index + 1));
+  }
+});
+
+test("failed production backup prevents even the first migration from running", () => {
+  const { code, calls } = captureDeployment("production", backupCommand.slice("node ".length));
+  assert.notEqual(code, 0);
+  assert.deepEqual(calls, [...expectedCommands, backupCommand]);
+});
+
+const { guardBusinessMigrations } = require("../scripts/verify-business-migration-backup.cjs");
+const direct = "postgresql://fixture@127.0.0.1/example";
+const production = { VERCEL_ENV: "production", DIRECT_URL: direct, DATABASE_URL: direct, CRM_YENI_DATABASE_URL_UNPOOLED: direct };
+
+function simulatedSchema(index, column) {
+  const calls = [];
+  const dependencies = {
+    PrismaClient: class {
+      constructor({ datasourceUrl }) { calls.push(["connect", datasourceUrl]); }
+      async $queryRaw(parts) {
+        assert.match(parts[0], /^\s*SELECT /);
+        calls.push(["inspect"]);
+        return [{ identity_index: index, instagram_column: column }];
+      }
+      async $disconnect() { calls.push(["disconnect"]); }
+    },
+    async privateBackup(db, save, verify, folder) {
+      assert.ok(db instanceof dependencies.PrismaClient);
+      assert.equal(verify, dependencies.readBackup);
+      calls.push(["private", folder]);
+      await save("test-dump");
+      await verify("test-readback", ["--file=/dev/null"]);
+    },
+    async backup(file, target) { calls.push(["dump", file, target]); },
+    async readBackup(file, flags) { calls.push(["verify", file, flags]); },
+  };
+  return { calls, dependencies };
+}
+
+test("no backup on a local or preview deployment or when both production objects already exist", async () => {
+  for (const VERCEL_ENV of [undefined, "development", "preview"]) {
+    const f = simulatedSchema("missing", "missing");
+    await guardBusinessMigrations({ VERCEL_ENV }, false, f.dependencies);
+    assert.deepEqual(f.calls, []);
+  }
+  const f = simulatedSchema("ready", "ready");
+  await guardBusinessMigrations(production, false, f.dependencies);
+  assert.deepEqual(f.calls, [["connect", direct], ["inspect"], ["disconnect"]]);
+});
+
+test("preflight never backs up a different target, and archives each first-install combination", async () => {
+  const rejected = simulatedSchema("missing", "missing");
+  await assert.rejects(guardBusinessMigrations({ ...production, DATABASE_URL: "different" }, false, rejected.dependencies));
+  assert.deepEqual(rejected.calls, []);
+  for (const [index, column] of [["missing", "missing"], ["missing", "ready"], ["ready", "missing"]]) {
+    const f = simulatedSchema(index, column);
+    await guardBusinessMigrations(production, false, f.dependencies);
+    assert.deepEqual(f.calls, [
+      ["connect", direct], ["inspect"], ["private", "migrations/business-identity-and-instagram"],
+      ["dump", "test-dump", direct], ["verify", "test-readback", ["--file=/dev/null"]], ["disconnect"],
+    ]);
+  }
+});
+
+test("a failed private readback, unexpected schema or incomplete installation fails the release", async () => {
+  const damaged = simulatedSchema("missing", "missing");
+  damaged.dependencies.readBackup = async () => { throw Error("fixture archive verification failure"); };
+  await assert.rejects(guardBusinessMigrations(production, false, damaged.dependencies), /verification failure/);
+  assert.deepEqual(damaged.calls.at(-1), ["disconnect"]);
+  for (const [index, mode] of [["unexpected", false], ["missing", true]]) {
+    const f = simulatedSchema(index, "ready");
+    await assert.rejects(guardBusinessMigrations(production, mode, f.dependencies));
+    assert.deepEqual(f.calls, [["connect", direct], ["inspect"], ["disconnect"]]);
   }
 });

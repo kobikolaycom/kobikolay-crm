@@ -1,12 +1,15 @@
 import { messagingEnabled } from "@/lib/messaging";
 import prisma from "@/lib/prisma";
 import { MailService } from "./MailService";
+import { processDailyReport, sendDailyReportTest } from "./daily-report-delivery";
 import { REPORT_BUSINESS_CATEGORY_SETTING, SystemSettingService } from "./SystemSettingService";
 import { escapeHtml, errorMessage } from "@/lib/utils";
 
 // ═══════════════════════════════════════════════════════
 // TYPES
 // ═══════════════════════════════════════════════════════
+
+type PeriodicReport = "weekly" | "monthly";
 
 interface UserStats {
   userId: string;
@@ -26,7 +29,6 @@ interface UserStats {
   tasksCreated: number;
   notesAdded: number;
   overdueTaskCount: number;
-  score: number;
 }
 
 interface HotLead {
@@ -52,7 +54,7 @@ interface UnansweredMessage {
 interface ReportData {
   businessCategoryName: string | null;
   period: { start: Date; end: Date };
-  type: "daily" | "weekly" | "monthly";
+  type: PeriodicReport;
   totalMailsSent: number;
   totalMailsOpened: number;
   totalMailsClicked: number;
@@ -76,19 +78,6 @@ interface ReportData {
   };
 }
 
-// Score weights
-const SCORE = {
-  MAIL_SENT: 1,
-  MAIL_OPENED: 2,
-  MAIL_CLICKED: 5,
-  CALL_REACHED: 3,
-  CALL_NOANSWER: 1,
-  TASK_COMPLETED: 3,
-  NOTE_ADDED: 1,
-  MESSAGE_SENT: 2,
-  OVERDUE_TASK: -2,
-};
-
 // ═══════════════════════════════════════════════════════
 // SERVICE
 // ═══════════════════════════════════════════════════════
@@ -98,7 +87,7 @@ export class ReportService {
   // ─── MAIN ENTRY POINTS ───
 
   static async sendDailyReport(): Promise<{ success: boolean; error?: string }> {
-    return this.sendReport("daily");
+    return processDailyReport();
   }
 
   static async sendWeeklyReport(): Promise<{ success: boolean; error?: string }> {
@@ -111,7 +100,7 @@ export class ReportService {
 
   // ─── CORE SEND LOGIC ───
 
-  private static async sendReport(type: "daily" | "weekly" | "monthly"): Promise<{ success: boolean; error?: string }> {
+  private static async sendReport(type: PeriodicReport): Promise<{ success: boolean; error?: string }> {
     try {
       const recipients = await this.getRecipients();
       if (recipients.length === 0) {
@@ -141,7 +130,8 @@ export class ReportService {
 
   // ─── DEMO REPORT (with fake data) ───
 
-  static async sendDemoReport(type: "daily" | "weekly" | "monthly", recipientEmail: string): Promise<{ success: boolean; error?: string }> {
+  static async sendDemoReport(type: "daily" | PeriodicReport, recipientEmail: string): Promise<{ success: boolean; error?: string }> {
+    if (type === "daily") return sendDailyReportTest(recipientEmail);
     try {
       const category = await this.getBusinessCategory();
       const data = this.getDemoData(type, category?.name ?? null);
@@ -180,14 +170,10 @@ export class ReportService {
 
   // ─── PERIOD CALCULATION ───
 
-  private static getPeriod(type: "daily" | "weekly" | "monthly"): { start: Date; end: Date } {
+  private static getPeriod(type: PeriodicReport): { start: Date; end: Date } {
     const now = new Date();
     const end = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
 
-    if (type === "daily") {
-      const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
-      return { start, end };
-    }
     if (type === "weekly") {
       const start = new Date(end);
       start.setDate(start.getDate() - 6);
@@ -201,10 +187,9 @@ export class ReportService {
 
   // ─── SUBJECT ───
 
-  private static getSubject(type: "daily" | "weekly" | "monthly", date: Date): string {
+  private static getSubject(type: PeriodicReport, date: Date): string {
     const dateStr = date.toLocaleDateString("tr-TR", { day: "numeric", month: "long", year: "numeric" });
     const map = {
-      daily: `📊 KobiKolay Günlük Rapor — ${dateStr}`,
       weekly: `📊 KobiKolay Haftalık Rapor — ${dateStr}`,
       monthly: `📊 KobiKolay Aylık Rapor — ${date.toLocaleDateString("tr-TR", { month: "long", year: "numeric" })}`,
     };
@@ -215,13 +200,14 @@ export class ReportService {
   // DATA COLLECTION
   // ═══════════════════════════════════════════════════════
 
-  private static async collectData(start: Date, end: Date, type: "daily" | "weekly" | "monthly"): Promise<ReportData> {
+  private static async collectData(start: Date, end: Date, type: PeriodicReport): Promise<ReportData> {
     const dateFilter = { gte: start, lte: end };
 
     // Get all active users
     const users = await prisma.user.findMany({
       where: { isActive: true },
       select: { id: true, name: true },
+      orderBy: [{ name: "asc" }, { id: "asc" }],
     });
 
     // ─── Per-user stats ───
@@ -295,17 +281,6 @@ export class ReportService {
       const messagesInstagram = messages.filter((m) => m.conversation.channelType === "INSTAGRAM").length;
       const messagesMessenger = messages.filter((m) => m.conversation.channelType === "MESSENGER").length;
 
-      const score =
-        mailsSent * SCORE.MAIL_SENT +
-        mailsOpened * SCORE.MAIL_OPENED +
-        mailsClicked * SCORE.MAIL_CLICKED +
-        callsReached * SCORE.CALL_REACHED +
-        callsNoAnswer * SCORE.CALL_NOANSWER +
-        tasksCompleted * SCORE.TASK_COMPLETED +
-        notesAdded * SCORE.NOTE_ADDED +
-        (messagesWhatsapp + messagesInstagram + messagesMessenger) * SCORE.MESSAGE_SENT +
-        overdueTaskCount * SCORE.OVERDUE_TASK;
-
       userStats.push({
         userId: user.id,
         userName: user.name || "İsimsiz",
@@ -324,12 +299,8 @@ export class ReportService {
         tasksCreated,
         notesAdded,
         overdueTaskCount,
-        score,
       });
     }
-
-    // Sort by score descending
-    userStats.sort((a, b) => b.score - a.score);
 
     // ─── Aggregates ───
     const totalMailsSent = userStats.reduce((s, u) => s + u.mailsSent, 0);
@@ -423,31 +394,28 @@ export class ReportService {
     }
 
     // ─── Period Comparison (weekly/monthly) ───
-    let prevPeriod = undefined;
-    if (type === "weekly" || type === "monthly") {
-      const periodLength = end.getTime() - start.getTime();
-      const prevStart = new Date(start.getTime() - periodLength);
-      const prevEnd = new Date(start.getTime() - 1);
+    const periodLength = end.getTime() - start.getTime();
+    const prevStart = new Date(start.getTime() - periodLength);
+    const prevEnd = new Date(start.getTime() - 1);
 
-      const [prevMails, prevCalls, prevTasks, prevNewAgencies] = await Promise.all([
-        prisma.mailLog.count({ where: { sentAt: { gte: prevStart, lte: prevEnd }, status: "SENT" } }),
-        prisma.activity.count({ where: { type: "CALL_LOG", createdAt: { gte: prevStart, lte: prevEnd } } }),
-        prisma.activity.count({ where: { type: "TASK_ASSIGNMENT", status: "COMPLETED", updatedAt: { gte: prevStart, lte: prevEnd } } }),
-        prisma.agency.count({ where: { createdAt: { gte: prevStart, lte: prevEnd } } }),
-      ]);
+    const [prevMails, prevCalls, prevTasks, prevNewAgencies] = await Promise.all([
+      prisma.mailLog.count({ where: { sentAt: { gte: prevStart, lte: prevEnd }, status: "SENT" } }),
+      prisma.activity.count({ where: { type: "CALL_LOG", createdAt: { gte: prevStart, lte: prevEnd } } }),
+      prisma.activity.count({ where: { type: "TASK_ASSIGNMENT", status: "COMPLETED", updatedAt: { gte: prevStart, lte: prevEnd } } }),
+      prisma.agency.count({ where: { createdAt: { gte: prevStart, lte: prevEnd } } }),
+    ]);
 
-      const prevMailsOpened = await prisma.mailLog.count({
-        where: { sentAt: { gte: prevStart, lte: prevEnd }, status: "SENT", openedAt: { not: null } },
-      });
+    const prevMailsOpened = await prisma.mailLog.count({
+      where: { sentAt: { gte: prevStart, lte: prevEnd }, status: "SENT", openedAt: { not: null } },
+    });
 
-      prevPeriod = {
-        mailsSent: prevMails,
-        mailsOpened: prevMailsOpened,
-        calls: prevCalls,
-        tasksCompleted: prevTasks,
-        newAgencies: prevNewAgencies,
-      };
-    }
+    const prevPeriod = {
+      mailsSent: prevMails,
+      mailsOpened: prevMailsOpened,
+      calls: prevCalls,
+      tasksCompleted: prevTasks,
+      newAgencies: prevNewAgencies,
+    };
 
     return {
       businessCategoryName: category?.name ?? null,
@@ -474,9 +442,9 @@ export class ReportService {
   // DEMO DATA
   // ═══════════════════════════════════════════════════════
 
-  private static getDemoData(type: "daily" | "weekly" | "monthly", businessCategoryName: string | null): ReportData {
+  private static getDemoData(type: PeriodicReport, businessCategoryName: string | null): ReportData {
     const now = new Date();
-    const mult = type === "daily" ? 1 : type === "weekly" ? 5 : 20;
+    const mult = type === "weekly" ? 5 : 20;
 
     const users: UserStats[] = [
       {
@@ -485,7 +453,6 @@ export class ReportService {
         callsTotal: 8 * mult, callsReached: 6 * mult, callsNoAnswer: 1 * mult, callsBusy: 1 * mult,
         messagesTotal: 5 * mult, messagesWhatsapp: 3 * mult, messagesInstagram: 1 * mult, messagesMessenger: 1 * mult,
         tasksCompleted: 4 * mult, tasksCreated: 2 * mult, notesAdded: 3 * mult, overdueTaskCount: 0,
-        score: 142 * mult,
       },
       {
         userId: "2", userName: "Özdemir Bey",
@@ -493,7 +460,6 @@ export class ReportService {
         callsTotal: 4 * mult, callsReached: 2 * mult, callsNoAnswer: 2 * mult, callsBusy: 0,
         messagesTotal: 3 * mult, messagesWhatsapp: 2 * mult, messagesInstagram: 1 * mult, messagesMessenger: 0,
         tasksCompleted: 2 * mult, tasksCreated: 1 * mult, notesAdded: 1 * mult, overdueTaskCount: 2,
-        score: 78 * mult,
       },
       {
         userId: "3", userName: "Ayşe Korkmaz",
@@ -501,11 +467,8 @@ export class ReportService {
         callsTotal: 6 * mult, callsReached: 5 * mult, callsNoAnswer: 1 * mult, callsBusy: 0,
         messagesTotal: 7 * mult, messagesWhatsapp: 4 * mult, messagesInstagram: 2 * mult, messagesMessenger: 1 * mult,
         tasksCompleted: 5 * mult, tasksCreated: 3 * mult, notesAdded: 4 * mult, overdueTaskCount: 1,
-        score: 125 * mult,
       },
     ];
-
-    users.sort((a, b) => b.score - a.score);
 
     const totalMailsSent = users.reduce((s, u) => s + u.mailsSent, 0);
     const totalMailsOpened = users.reduce((s, u) => s + u.mailsOpened, 0);
@@ -540,15 +503,13 @@ export class ReportService {
       ] : [],
     };
 
-    if (type !== "daily") {
-      data.prevPeriod = {
-        mailsSent: Math.round(totalMailsSent * 0.82),
-        mailsOpened: Math.round(totalMailsOpened * 0.85),
-        calls: Math.round(data.totalCalls * 0.9),
-        tasksCompleted: Math.round(data.totalTasksCompleted * 1.15),
-        newAgencies: Math.round(data.newAgencies * 0.6),
-      };
-    }
+    data.prevPeriod = {
+      mailsSent: Math.round(totalMailsSent * 0.82),
+      mailsOpened: Math.round(totalMailsOpened * 0.85),
+      calls: Math.round(data.totalCalls * 0.9),
+      tasksCompleted: Math.round(data.totalTasksCompleted * 1.15),
+      newAgencies: Math.round(data.newAgencies * 0.6),
+    };
 
     return data;
   }
@@ -558,13 +519,10 @@ export class ReportService {
   // ═══════════════════════════════════════════════════════
 
   private static renderHTML(data: ReportData): string {
-    const typeLabel = data.type === "daily" ? "Günlük" : data.type === "weekly" ? "Haftalık" : "Aylık";
+    const typeLabel = data.type === "weekly" ? "Haftalık" : "Aylık";
     const dateStr = data.period.end.toLocaleDateString("tr-TR", { day: "numeric", month: "long", year: "numeric" });
-    const periodStr = data.type === "daily"
-      ? dateStr
-      : `${data.period.start.toLocaleDateString("tr-TR", { day: "numeric", month: "short" })} — ${dateStr}`;
+    const periodStr = `${data.period.start.toLocaleDateString("tr-TR", { day: "numeric", month: "short" })} — ${dateStr}`;
 
-    const medal = (i: number) => i === 0 ? "🥇" : i === 1 ? "🥈" : i === 2 ? "🥉" : `${i + 1}.`;
     const pct = (a: number, b: number) => b > 0 ? Math.round((a / b) * 100) : 0;
     const trend = (curr: number, prev: number) => {
       if (prev === 0) return '<span style="color:#6b7280;">—</span>';
@@ -662,12 +620,12 @@ export class ReportService {
     </tr>`;
 
     for (const u of data.userStats) {
-      if (u.mailsSent === 0 && data.type === "daily") continue;
+
       const openPct = pct(u.mailsOpened, u.mailsSent);
       const clickPct = pct(u.mailsClicked, u.mailsOpened);
       html += `
     <tr>
-      <td style="${s.tdBold}">${u.userName}</td>
+      <td style="${s.tdBold}">${escapeHtml(u.userName)}</td>
       <td style="${s.td}">${u.mailsSent}</td>
       <td style="${s.td}">${u.mailsOpened}</td>
       <td style="${s.td}"><span style="${s.badge(openPct >= 50 ? '#dcfce7' : '#fef9c3', openPct >= 50 ? '#16a34a' : '#ca8a04')}">%${openPct}</span></td>
@@ -704,10 +662,10 @@ export class ReportService {
     </tr>`;
 
     for (const u of data.userStats) {
-      if (u.callsTotal === 0 && data.type === "daily") continue;
+
       html += `
     <tr>
-      <td style="${s.tdBold}">${u.userName}</td>
+      <td style="${s.tdBold}">${escapeHtml(u.userName)}</td>
       <td style="${s.td}">${u.callsTotal}</td>
       <td style="${s.td}"><span style="${s.badge('#dcfce7', '#16a34a')}">${u.callsReached}</span></td>
       <td style="${s.td}"><span style="${s.badge('#fef9c3', '#ca8a04')}">${u.callsNoAnswer}</span></td>
@@ -734,10 +692,10 @@ export class ReportService {
       </tr>`;
 
       for (const u of data.userStats) {
-        if (u.messagesTotal === 0 && data.type === "daily") continue;
+
         html += `
       <tr>
-        <td style="${s.tdBold}">${u.userName}</td>
+        <td style="${s.tdBold}">${escapeHtml(u.userName)}</td>
         <td style="${s.td}">${u.messagesWhatsapp}</td>
         <td style="${s.td}">${u.messagesInstagram}</td>
         <td style="${s.td}">${u.messagesMessenger}</td>
@@ -766,46 +724,13 @@ export class ReportService {
     for (const u of data.userStats) {
       html += `
     <tr>
-      <td style="${s.tdBold}">${u.userName}</td>
+      <td style="${s.tdBold}">${escapeHtml(u.userName)}</td>
       <td style="${s.td}">${u.tasksCompleted}</td>
       <td style="${s.td}">${u.tasksCreated}</td>
       <td style="${s.td}">${u.notesAdded}</td>
       <td style="${s.td}">${u.overdueTaskCount > 0 ? `<span style="${s.badge('#fee2e2', '#dc2626')}">${u.overdueTaskCount} 🔴</span>` : '<span style="color:#22c55e;">0 ✓</span>'}</td>
     </tr>`;
     }
-
-    html += `</table></div>`;
-
-    // ═══ BÖLÜM 3: PERSONEL SKOR KARTI ═══
-    html += `
-<div style="${s.card}">
-  <div style="background:linear-gradient(135deg,#0f172a,#334155);padding:20px 24px;">
-    <h2 style="${s.cardHeaderText}">🏆 Personel Skor Kartı</h2>
-  </div>
-  <table width="100%" cellpadding="0" cellspacing="0">
-    <tr style="background:#f8fafc;">
-      <th style="${s.th}">#</th>
-      <th style="${s.th}">Personel</th>
-      <th style="${s.th}">📧</th>
-      <th style="${s.th}">📞</th>
-      ${messagingEnabled ? `<th style="${s.th}">💬</th>` : ""}
-      <th style="${s.th}">✅</th>
-      <th style="${s.th}">Puan</th>
-    </tr>`;
-
-    data.userStats.forEach((u, i) => {
-      const rowBg = i === 0 ? 'background:#fefce8;' : '';
-      html += `
-    <tr style="${rowBg}">
-      <td style="${s.td};font-size:16px;">${medal(i)}</td>
-      <td style="${s.tdBold}">${u.userName}</td>
-      <td style="${s.td}">${u.mailsSent}</td>
-      <td style="${s.td}">${u.callsTotal}</td>
-      ${messagingEnabled ? `<td style="${s.td}">${u.messagesTotal}</td>` : ""}
-      <td style="${s.td}">${u.tasksCompleted}</td>
-      <td style="${s.td}"><span style="${s.badge('#0f172a', '#ffffff')};font-size:14px;">${u.score}</span></td>
-    </tr>`;
-    });
 
     html += `</table></div>`;
 

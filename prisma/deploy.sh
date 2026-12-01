@@ -22,7 +22,9 @@ if [ "${VERCEL_ENV:-}" != production ]; then
   exit 0
 fi
 
-# Production uses the fresh CRM database selected above.
+# All migration clients and the full backup must target the same direct CRM connection.
+export DATABASE_URL="$DIRECT_URL"
+node scripts/verify-business-migration-backup.cjs
 npx --no-install prisma db execute --schema prisma/schema.prisma --file prisma/migrations/20261130_category_logo/migration.sql
 node scripts/apply-bulk-schema.cjs
 node prisma/migrations/20261130_category_reports/apply.cjs
@@ -32,3 +34,4 @@ npx --no-install prisma db execute --schema prisma/schema.prisma --file prisma/m
 npx --no-install prisma db execute --schema prisma/schema.prisma --file prisma/migrations/20261202_business_identity_lookup/migration.sql
 npx --no-install prisma db execute --schema prisma/schema.prisma --file prisma/migrations/20261201_business_discovery/migration.sql
 npx --no-install prisma db execute --schema prisma/schema.prisma --file prisma/migrations/20261202_short_business_instagram/migration.sql
+node scripts/verify-business-migration-backup.cjs --verify-schema

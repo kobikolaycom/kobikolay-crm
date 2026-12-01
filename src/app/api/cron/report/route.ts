@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
+import { scheduleDailyReports, sendDailyReportTest } from "@/services/daily-report-delivery";
 import { ReportService } from "@/services/ReportService";
 import { crmResetPaused } from "@/lib/crm-reset-maintenance";
 import { removeExpiredReportExports } from "@/services/report-export";
@@ -15,10 +16,15 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Yetkisiz istek." }, { status: 401 });
   }
 
-  const isTest = request.nextUrl.searchParams.get("test") === "true";
+  const testMode = request.nextUrl.searchParams.get("test");
+  if (testMode !== null && testMode !== "true" && testMode !== "false")
+    return NextResponse.json({ error: "Test seçimi geçersiz." }, { status: 400 });
+  const isTest = testMode === "true";
   const testEmail = request.nextUrl.searchParams.get("email");
   const type = request.nextUrl.searchParams.get("type") as "daily" | "weekly" | "monthly";
 
+  if (!isTest && testEmail !== null)
+    return NextResponse.json({ error: "Alıcı adresi yalnızca test isteğinde kullanılabilir." }, { status: 400 });
   if (!type || !["daily", "weekly", "monthly"].includes(type)) {
     return NextResponse.json({ error: "Invalid type. Use: daily, weekly, monthly" }, { status: 400 });
   }
@@ -28,13 +34,23 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Invalid email format" }, { status: 400 });
   }
 
+  if (isTest && type !== "daily" && !testEmail) {
+    return NextResponse.json({ error: "Test alıcısı gerekli." }, { status: 400 });
+  }
+
   try {
     if (await crmResetPaused()) return NextResponse.json({ message: "CRM data reset in progress; report skipped." });
-    if (type === "daily" && !isTest) await removeExpiredReportExports().catch(() => console.warn("Expired report export cleanup will be retried."));
     let result;
-
-    if (isTest && testEmail) {
-      result = await ReportService.sendDemoReport(type, testEmail);
+    if (type === "daily") {
+      if (isTest) {
+        result = await sendDailyReportTest(testEmail ?? undefined);
+      } else {
+        await removeExpiredReportExports().catch(() => console.warn("Süresi dolan rapor dosyaları sonraki çalışmada temizlenecek."));
+        await scheduleDailyReports(new Date(), "cron");
+        return NextResponse.json({ success: true, message: "Günlük rapor zamanlaması kontrol edildi." });
+      }
+    } else if (isTest) {
+      result = await ReportService.sendDemoReport(type, testEmail!);
     } else if (type === "monthly") {
       const now = new Date();
       const tomorrow = new Date(now);
@@ -43,10 +59,8 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({ message: "Not the last day of month, skipping." });
       }
       result = await ReportService.sendMonthlyReport();
-    } else if (type === "weekly") {
-      result = await ReportService.sendWeeklyReport();
     } else {
-      result = await ReportService.sendDailyReport();
+      result = await ReportService.sendWeeklyReport();
     }
 
     if (result.success) {

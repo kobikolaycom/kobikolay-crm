@@ -228,7 +228,7 @@ export function UsersClient({ users, roles }: UsersClientProps) {
                     startTransition(async () => {
                       try {
                         await toggleReportRecipientAction(user.id);
-                        toast.success(user.receivesReports ? "Rapor gönderimi kapatıldı" : "Rapor gönderimi açıldı");
+                        toast.success(user.receivesReports ? "Haftalık ve aylık rapor gönderimi kapatıldı" : "Haftalık ve aylık rapor gönderimi açıldı");
                         router.refresh();
                       } catch (e) { toast.error(errorMessage(e, "İşlem başarısız")); }
                     });
@@ -241,7 +241,7 @@ export function UsersClient({ users, roles }: UsersClientProps) {
                   }`}
                 >
                   <BarChart3 size={12} />
-                  {user.receivesReports ? "Rapor Aktif" : "Rapor Kapalı"}
+                  {user.receivesReports ? "Haftalık / aylık rapor açık" : "Haftalık / aylık rapor kapalı"}
                 </button>
               </div>
               <div className="flex items-center justify-end gap-1 border-t pt-3">
@@ -278,7 +278,7 @@ export function UsersClient({ users, roles }: UsersClientProps) {
                 <th className="text-left px-6 py-3 font-semibold text-slate-600">Rol</th>
                 <th className="text-left px-6 py-3 font-semibold text-slate-600">Durum</th>
                 <th className="text-left px-6 py-3 font-semibold text-slate-600">Kayıt Tarihi</th>
-                <th className="text-left px-6 py-3 font-semibold text-slate-600">📊 Rapor</th>
+                <th className="text-left px-6 py-3 font-semibold text-slate-600">Haftalık / aylık rapor</th>
                 <th className="text-right px-6 py-3 font-semibold text-slate-600">İşlemler</th>
               </tr>
             </thead>
@@ -336,7 +336,7 @@ export function UsersClient({ users, roles }: UsersClientProps) {
                           startTransition(async () => {
                             try {
                               await toggleReportRecipientAction(user.id);
-                              toast.success(user.receivesReports ? "Rapor gönderimi kapatıldı" : "Rapor gönderimi açıldı");
+                              toast.success(user.receivesReports ? "Haftalık ve aylık rapor gönderimi kapatıldı" : "Haftalık ve aylık rapor gönderimi açıldı");
                               router.refresh();
                             } catch (e) { toast.error(errorMessage(e, "İşlem başarısız")); }
                           });
@@ -347,7 +347,7 @@ export function UsersClient({ users, roles }: UsersClientProps) {
                             ? "bg-emerald-100 text-emerald-700 hover:bg-emerald-200"
                             : "bg-slate-100 text-slate-400 hover:bg-slate-200"
                         }`}
-                        title={user.receivesReports ? "Rapor alıyor — kapatmak için tıklayın" : "Rapor almıyor — açmak için tıklayın"}
+                        title={user.receivesReports ? "Haftalık ve aylık rapor alıyor. Kapatmak için tıklayın." : "Haftalık ve aylık rapor almıyor. Açmak için tıklayın."}
                       >
                         <BarChart3 size={12} />
                         {user.receivesReports ? "Aktif" : "Kapalı"}
