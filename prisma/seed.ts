@@ -4,41 +4,36 @@ import bcrypt from "bcryptjs";
 const prisma = new PrismaClient();
 
 async function main() {
-  // 1. Create Super Admin Role
-  const superAdminRole = await prisma.role.upsert({
-    where: { name: "Super Admin" },
-    update: {
-      permissions: ["*"], // Grant all permissions
-    },
-    create: {
-      name: "Super Admin",
-      description: "Tüm yetkilere sahip kurucu rolü.",
-      permissions: ["*"],
-    },
-  });
+  // Bootstrap a single administrator only when this database has no users.
+  await prisma.$transaction(async (tx) => {
+    if (await tx.user.findFirst({ select: { id: true } })) return;
+    const email = process.env.CRM_INITIAL_ADMIN_EMAIL?.trim().toLowerCase();
+    const password = process.env.CRM_INITIAL_ADMIN_PASSWORD;
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      throw new Error("İlk yönetici için CRM_INITIAL_ADMIN_EMAIL tanımlanmalıdır.");
+    }
+    if (!password || password.length < 12 || Buffer.byteLength(password, "utf8") > 72) {
+      throw new Error("CRM_INITIAL_ADMIN_PASSWORD en az 12 karakter olmalı ve 72 baytı geçmemelidir.");
+    }
+    const role = await tx.role.upsert({
+      where: { name: "Super Admin" },
+      update: {},
+      create: {
+        name: "Super Admin",
+        description: "Tüm yetkilere sahip kurucu rolü.",
+        permissions: ["*"],
+      },
+    });
+    await tx.user.create({
+      data: {
+        name: "Yönetici",
+        email,
+        password: await bcrypt.hash(password, 12),
+        roleId: role.id,
+      },
+    });
+  }, { isolationLevel: "Serializable" });
 
-  console.log("✅ Super Admin role created/verified.");
-
-  // 2. Create Initial Admin User
-  const hashedPassword = await bcrypt.hash("Amazon.90", 10);
-  
-  const adminUser = await prisma.user.upsert({
-    where: { email: "admin@kobikolay.com" },
-    update: {
-      roleId: superAdminRole.id,
-      isActive: true,
-    },
-    create: {
-      email: "admin@kobikolay.com",
-      name: "Özdemir Bey",
-      password: hashedPassword,
-      roleId: superAdminRole.id,
-      isActive: true,
-    },
-  });
-
-  console.log(`✅ Admin user seeded: ${adminUser.email}`);
-  
   // 3. Create basic roles for demonstration
   const salesManagerRole = await prisma.role.upsert({
     where: { name: "Satış Şefi" },
