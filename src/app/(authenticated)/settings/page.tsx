@@ -17,12 +17,12 @@ export default async function SettingsPage() {
   const testMode = isAdmin && (await SystemSettingService.get("system", "testMode")) === "true";
 
   return (
-    <div className="space-y-8 animate-in fade-in duration-500 p-6 lg:p-8">
+    <div className="min-w-0 space-y-5 xl:space-y-8 p-4 md:p-6 xl:p-8">
       <PageHeader
         title="Sistem Ayarları"
         description="KobiKolay CRM platformunun genel ayarlarını ve API anahtarlarını yönetin."
       />
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 xl:gap-6">
         <Link href="/settings/corporate" className="glass-card rounded-2xl p-6 border shadow-sm flex gap-4 hover:border-primary/50 hover:bg-primary/[0.02] transition-all cursor-pointer">
           <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center text-primary shrink-0">
             <Paintbrush />

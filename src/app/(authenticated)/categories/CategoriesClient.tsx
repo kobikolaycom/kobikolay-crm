@@ -1,7 +1,7 @@
 "use client";
 
 import { errorMessage } from "@/lib/utils";
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { Plus, Edit2, Trash2, Building2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,7 +9,8 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { ResponsiveSelect } from "@/components/ui/responsive-select";
+import { useLockedTransition } from "@/components/ui/use-locked-transition";
 import { createCategoryAction, updateCategoryAction, deleteCategoryAction, migrateAgenciesAction } from "./actions";
 import { businessForms, businessFormTypes, isBusinessFormType, type BusinessFormType } from "@/lib/business-forms";
 import type { categoryManagementPermissions } from "@/lib/agency-access";
@@ -27,7 +28,7 @@ export function CategoriesClient({ initialCategories: categories, permissions, u
   unassignedCount: number | null;
   permissions: ReturnType<typeof categoryManagementPermissions>;
 }) {
-  const [isPending, startTransition] = useTransition();
+  const { pending: isPending, run: startTransition, lock } = useLockedTransition(() => toast.error("Bağlantı yok. Girdiğiniz bilgiler korundu. Tekrar deneyin."));
 
   // Modals state
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -41,6 +42,8 @@ export function CategoriesClient({ initialCategories: categories, permissions, u
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [formType, setFormType] = useState("");
+
+  const openCreate = () => { setName(""); setDescription(""); setFormType(""); setShowCreateModal(true); };
 
   const handleCreate = () => {
     if (!name.trim()) return toast.error("Kategori adı zorunludur.");
@@ -102,7 +105,7 @@ export function CategoriesClient({ initialCategories: categories, permissions, u
   };
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-4 xl:space-y-6">
       <div className="flex flex-col items-start gap-3 bg-white p-4 rounded-xl shadow-sm border sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
         <div className="flex items-center gap-3 text-slate-700">
           <div className="bg-primary/10 p-2 rounded-lg text-primary">
@@ -114,11 +117,11 @@ export function CategoriesClient({ initialCategories: categories, permissions, u
           </div>
         </div>
         
-        <div className="flex max-w-full flex-wrap gap-2">
+        <div className="hidden max-w-full flex-wrap gap-2 xl:flex">
           {permissions.migrate && <Button variant="outline" className="border-blue-200 text-blue-700 hover:bg-blue-50" onClick={() => setShowMigrateModal(true)}>
             Eski Kayıtları Aktar
           </Button>}
-          {permissions.create && <Button onClick={() => { setName(""); setDescription(""); setFormType(""); setShowCreateModal(true); }}>
+          {permissions.create && <Button onClick={openCreate}>
             <Plus size={16} className="mr-2" />
             Yeni Ekle
           </Button>}
@@ -126,14 +129,14 @@ export function CategoriesClient({ initialCategories: categories, permissions, u
 
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+      <div className="grid min-w-0 grid-cols-1 gap-3 md:grid-cols-2 md:gap-4 xl:grid-cols-3 xl:gap-6">
         {!categories.length && <p className="text-sm text-muted-foreground">Henüz işletme kategorisi oluşturulmadı.</p>}
         {categories.map((cat) => (
-          <div key={cat.id} className="bg-white p-5 rounded-xl border shadow-sm flex flex-col justify-between group hover:shadow-md transition-all">
+          <div key={cat.id} className="min-w-0 bg-white p-4 xl:p-5 rounded-xl border shadow-sm flex flex-col justify-between group hover:shadow-md transition-shadow">
             <div>
-              <div className="flex justify-between items-start mb-2">
-                <h4 className="min-w-0 break-words font-bold text-lg text-slate-800">{cat.name}</h4>
-                <div className="flex shrink-0 gap-1 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 transition-opacity">
+              <div className="flex justify-between items-start gap-2 mb-2">
+                <h4 className="min-w-0 break-words font-bold text-lg text-slate-800 [overflow-wrap:anywhere]">{cat.name}</h4>
+                <div className="flex shrink-0 gap-1">
                   {permissions.edit && <Button
                     aria-label={cat.name + " kategorisini düzenle"}
                     variant="ghost" 
@@ -162,7 +165,7 @@ export function CategoriesClient({ initialCategories: categories, permissions, u
                   </Button>}
                 </div>
               </div>
-              <p className="text-sm text-slate-500 line-clamp-2">
+              <p className="break-words text-sm text-slate-500 line-clamp-2 [overflow-wrap:anywhere]">
                 {cat.description || "Açıklama bulunmuyor."}
               </p>
               <p className="mt-2 text-sm font-medium">{businessForms[cat.formType].label}</p>
@@ -174,8 +177,13 @@ export function CategoriesClient({ initialCategories: categories, permissions, u
         ))}
       </div>
 
+      {(permissions.create || permissions.migrate) && <div className="crm-page-actions flex flex-wrap gap-2 xl:hidden">
+        {permissions.migrate && <Button variant="outline" className="flex-1 whitespace-normal border-blue-200 text-blue-700" onClick={() => setShowMigrateModal(true)}>Eski Kayıtları Aktar</Button>}
+        {permissions.create && <Button className="flex-1 gap-2" onClick={openCreate}><Plus size={16}/> Yeni Ekle</Button>}
+      </div>}
+
       {/* Create Modal */}
-      <Dialog open={showCreateModal} onOpenChange={setShowCreateModal}>
+      <Dialog open={showCreateModal} onOpenChange={open => { if (!lock.current) setShowCreateModal(open); }}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Yeni Kategori Ekle</DialogTitle>
@@ -187,11 +195,8 @@ export function CategoriesClient({ initialCategories: categories, permissions, u
             </div>
             <div className="space-y-2">
               <Label htmlFor="category-form-type">Form tipi *</Label>
-              <select id="category-form-type" required className="w-full rounded-md border p-2 text-sm"
-                value={formType} onChange={e => setFormType(e.target.value)}>
-                <option value="">Form tipi seçin</option>
-                {businessFormTypes.map(type => <option key={type} value={type}>{businessForms[type].label}</option>)}
-              </select>
+              <ResponsiveSelect id="category-form-type" label="Form tipi" required layerClassName="z-[70]" className="w-full rounded-md border p-2 text-sm"
+                value={formType} onChange={setFormType} choices={[{value:"",label:"Form tipi seçin"},...businessFormTypes.map(type=>({value:type,label:businessForms[type].label}))]} />
               <p className="text-xs text-muted-foreground">Kategori kaydedildikten sonra form tipi değiştirilemez.</p>
             </div>
             <div className="space-y-2">
@@ -200,22 +205,22 @@ export function CategoriesClient({ initialCategories: categories, permissions, u
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setShowCreateModal(false)}>İptal</Button>
-            <Button onClick={handleCreate} disabled={isPending || !name.trim() || !isBusinessFormType(formType)}>Kaydet</Button>
+            <Button disabled={isPending} variant="outline" onClick={() => setShowCreateModal(false)}>İptal</Button>
+            <Button onClick={handleCreate} disabled={isPending || !name.trim() || !isBusinessFormType(formType)}>{isPending?"Kaydediliyor…":"Kaydet"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
       {/* Edit Modal */}
-      <Dialog open={showEditModal} onOpenChange={setShowEditModal}>
+      <Dialog open={showEditModal} onOpenChange={open => { if (!lock.current) setShowEditModal(open); }}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Kategoriyi Düzenle</DialogTitle>
           </DialogHeader>
           <div className="space-y-4 py-4">
             <div className="space-y-2">
-              <Label>Kategori Adı *</Label>
-              <Input value={name} onChange={(e) => setName(e.target.value)} />
+              <Label htmlFor="edit-category-name">Kategori Adı *</Label>
+              <Input id="edit-category-name" value={name} onChange={(e) => setName(e.target.value)} />
             </div>
             {selectedCategory && <div className="space-y-2">
               <Label htmlFor="saved-category-form-type">Form tipi</Label>
@@ -228,14 +233,14 @@ export function CategoriesClient({ initialCategories: categories, permissions, u
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setShowEditModal(false)}>İptal</Button>
+            <Button disabled={isPending} variant="outline" onClick={() => setShowEditModal(false)}>İptal</Button>
             <Button onClick={handleEdit} disabled={isPending}>Güncelle</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
       {/* Delete Modal */}
-      <Dialog open={showDeleteModal} onOpenChange={setShowDeleteModal}>
+      <Dialog open={showDeleteModal} onOpenChange={open => { if (!lock.current) setShowDeleteModal(open); }}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Kategoriyi Sil</DialogTitle>
@@ -244,14 +249,14 @@ export function CategoriesClient({ initialCategories: categories, permissions, u
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setShowDeleteModal(false)}>İptal</Button>
+            <Button disabled={isPending} variant="outline" onClick={() => setShowDeleteModal(false)}>İptal</Button>
             <Button variant="destructive" onClick={handleDelete} disabled={isPending}>Sil</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
     
       {/* Migrate Modal */}
-      <Dialog open={showMigrateModal} onOpenChange={setShowMigrateModal}>
+      <Dialog open={showMigrateModal} onOpenChange={open => { if (!lock.current) setShowMigrateModal(open); }}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Eski Kayıtları Aktar</DialogTitle>
@@ -260,20 +265,11 @@ export function CategoriesClient({ initialCategories: categories, permissions, u
             </DialogDescription>
           </DialogHeader>
           <div className="py-4">
-            <Label className="mb-2 block">Hedef Kategori</Label>
-            <Select value={migrateTargetId} onValueChange={setMigrateTargetId}>
-              <SelectTrigger>
-                <SelectValue placeholder="Kategori Seçin" />
-              </SelectTrigger>
-              <SelectContent>
-                {categories.map(c => (
-                  <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <Label htmlFor="migrate-target-category" className="mb-2 block">Hedef Kategori</Label>
+            <ResponsiveSelect id="migrate-target-category" label="Hedef Kategori" layerClassName="z-[70]" value={migrateTargetId} onChange={setMigrateTargetId} className="w-full rounded-md border p-2 text-sm" choices={[{value:"",label:"Kategori Seçin"},...categories.map(c=>({value:c.id,label:c.name}))]} />
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setShowMigrateModal(false)}>İptal</Button>
+            <Button disabled={isPending} variant="outline" onClick={() => setShowMigrateModal(false)}>İptal</Button>
             <Button onClick={handleMigrate} disabled={isPending || !migrateTargetId}>Aktarımı Başlat</Button>
           </DialogFooter>
         </DialogContent>

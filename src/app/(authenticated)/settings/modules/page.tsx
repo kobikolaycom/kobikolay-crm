@@ -9,7 +9,7 @@ export default async function ModulesPage() {
   const modules = await SystemModuleService.list(false);
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-5 p-4 md:p-6 xl:p-0">
       <PageHeader
         title="Sistem Modülleri"
         description="CRM'de sunulan modüller ve fiyatlandırma."

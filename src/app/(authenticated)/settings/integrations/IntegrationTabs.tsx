@@ -5,6 +5,8 @@ import { usePathname, useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { ResponsiveSelect } from "@/components/ui/responsive-select";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { fields, integrationPath, securityOptions, tabs, untested, validate, type Fields, type Integration, type TestState } from "@/lib/integrations/fields";
 
@@ -26,9 +28,9 @@ function statusText(state: TestState) {
   return "Bağlı değil";
 }
 function Status({ state }: { state: TestState }) {
-  return <div className="text-sm"><strong>{statusText(state)}</strong>
-    <span className="ml-3 text-muted-foreground">Son test: {state.testedAt ? new Date(state.testedAt).toLocaleString("tr-TR", { timeZone: "Europe/Istanbul" }) : "Henüz test edilmedi"}</span>
-    {state.testError && <p className="text-red-700 mt-1">{state.testError}</p>}
+  return <div className="min-w-0 flex flex-wrap items-center gap-2 text-sm"><strong className={"rounded-full px-2.5 py-1 text-xs "+(state.testStatus==="connected"?"bg-emerald-50 text-emerald-800":state.testError?"bg-red-50 text-red-800":"bg-slate-100 text-slate-700")}>{statusText(state)}</strong>
+    <span className="text-muted-foreground text-xs">Son test: {state.testedAt ? new Date(state.testedAt).toLocaleString("tr-TR", { timeZone: "Europe/Istanbul" }) : "Henüz test edilmedi"}</span>
+    {state.testError && <p className="w-full text-red-700 mt-1 break-words">{state.testError}</p>}
   </div>;
 }
 function url(tab: Integration) { return integrationPath + "/" + tabs.find(t => t.id === tab)!.slug; }
@@ -43,11 +45,14 @@ export function IntegrationTabs() {
   const [editor, setEditor] = useState<Editor | null>(null);
   const [baseline, setBaseline] = useState("");
   const [pending, setPending] = useState(false);
+  const [loading,setLoading]=useState(true);
   const [errors, setErrors] = useState<Fields>({});
   const [notice, setNotice] = useState("");
   const [target, setTarget] = useState<Target | null>(null);
   const [deleting, setDeleting] = useState<Account | null>(null);
   const sequence = useRef(0);
+  const lock=useRef(false);
+  const formRef=useRef<HTMLFormElement>(null);
   const dirty = !!editor && JSON.stringify(editor.values) !== baseline;
 
   function openEditor(next: Editor | null) {
@@ -66,7 +71,7 @@ export function IntegrationTabs() {
       } else openEditor({ version: data.version, values: data.values, secrets: data.savedSecrets, test: data.test });
     }).catch(() => {
       if (!signal?.aborted && ticket === sequence.current) setNotice("Entegrasyon ayarları yüklenemedi.");
-    });
+    }).finally(()=>{if(!signal?.aborted&&ticket===sequence.current)setLoading(false);});
   }, []);
   useEffect(() => {
     const controller = new AbortController();
@@ -102,7 +107,7 @@ export function IntegrationTabs() {
         if (!pending) setTarget({ tab: routeTab });
       } else {
         setTab(routeTab);
-        setNotice(""); setAccounts([]); openEditor(null);
+        setLoading(true);setNotice(""); setAccounts([]); openEditor(null);
       }
     }
   }
@@ -111,9 +116,14 @@ export function IntegrationTabs() {
   }, [routeTab, tab, dirty, pending]);
   function navigate(dest: Target) {
     setTarget(null); setNotice("");
-    if ("editor" in dest) { openEditor(dest.editor); return; }
+    if ("editor" in dest) {
+      openEditor(dest.editor);
+      if(window.matchMedia("(max-width: 1279px)").matches)requestAnimationFrame(()=>formRef.current?.scrollIntoView({block:"start"}));
+      return;
+    }
     if ("href" in dest) { openEditor(null); router.push(dest.href); return; }
     openEditor(null);
+    setLoading(true);
     setAccounts([]);
     window.history.pushState(null, "", url(dest.tab));
     setTab(dest.tab);
@@ -128,11 +138,12 @@ export function IntegrationTabs() {
     setErrors(e => ({ ...e, [key]: "" })); setNotice("");
   }
   async function submit(action: "save" | "test") {
-    if (!editor || pending) return false;
+    if (!editor || pending || lock.current) return false;
+    if(!navigator.onLine){setNotice("Bağlantı yok. Ayarlarınız korundu. Tekrar deneyin.");setTarget(null);return false;}
     const issues = validate(tab, editor.values, editor.secrets);
     setErrors(issues);
     if (Object.keys(issues).length) { setTarget(null); return false; }
-    setPending(true); setNotice("");
+    lock.current=true;setPending(true); setNotice("");
     try {
       const res = await fetch("/api/settings/integrations", { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ tab, action, id: editor.id, values: editor.values, active: editor.values.active !== "false", version: editor.version }),
@@ -141,71 +152,77 @@ export function IntegrationTabs() {
       if (!res.ok) {
         setErrors(result.errors || {}); setNotice(result.error || "İşaretli alanları kontrol edin."); setTarget(null); return false;
       }
-      if (action === "save" || !dirty) await load(tab, result.id || editor.id);
+      if (action === "save" || !dirty) { setLoading(true); await load(tab, result.id || editor.id); }
       else setEditor({ ...editor, version: result.version ?? editor.version, test: result.test });
       setNotice(action === "save" ? "Kaydedildi." : "Bağlantı testi tamamlandı.");
       if (action === "save") router.refresh();
       return true;
-    } catch { setNotice("İstek tamamlanamadı."); setTarget(null); return false; }
-    finally { setPending(false); }
+    } catch { setNotice("İstek tamamlanamadı. Girdiğiniz bilgiler korundu. Tekrar deneyin."); setTarget(null); return false; }
+    finally { lock.current=false;setPending(false); }
   }
   async function remove() {
-    if (!deleting) return;
-    setPending(true);
+    if (!deleting||lock.current) return;
+    if(!navigator.onLine){setNotice("Bağlantı yok. Hesap silinemedi. Tekrar deneyin.");setDeleting(null);return;}
+    lock.current=true;setPending(true);
     try {
       const res = await fetch("/api/settings/integrations", { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ tab: "smtp", action: "delete", id: deleting.id }),
       });
       const data = await res.json();
-      if (res.ok) { await load("smtp"); router.refresh(); }
+      if (res.ok) { setLoading(true); await load("smtp"); router.refresh(); }
       setNotice(res.ok ? "Hesap silindi." : data.error);
     } catch { setNotice("Hesap silinemedi."); }
-    finally { setDeleting(null); setPending(false); }
+    finally { lock.current=false;setDeleting(null); setPending(false); }
   }
-  return <div className="space-y-5">
-    <nav aria-label="Entegrasyonlar" className="flex gap-2 flex-wrap border-b pb-3">
+  return <div className="min-w-0 space-y-5">
+    <nav aria-label="Entegrasyonlar" className="grid grid-cols-2 xl:flex gap-2 flex-wrap border-b pb-3">
       {tabs.map(t => <a key={t.id} href={url(t.id)} aria-current={t.id === tab ? "page" : undefined}
-        className={t.id === tab ? "px-3 py-2 rounded-lg bg-primary text-primary-foreground" : "px-3 py-2 rounded-lg hover:bg-muted"}
+        className={"min-w-0 flex items-center justify-center text-center xl:text-left break-words px-3 py-2 rounded-lg text-sm xl:text-base "+(t.id === tab ? "bg-primary text-primary-foreground" : "border xl:border-0 bg-white xl:bg-transparent hover:bg-muted")}
         onClick={e => { if (!e.metaKey && !e.ctrlKey) { e.preventDefault(); if (t.id !== tab) ask({ tab: t.id }); } }}>{t.name}</a>)}
     </nav>
-    <section className="space-y-4">
+    <section className="min-w-0 space-y-4" aria-busy={loading}>
       {tab === "smtp" && <>
-        <div className="flex items-center justify-between"><h2 className="font-semibold">SMTP hesapları</h2>
-          <Button disabled={pending} onClick={() => ask({ editor: newAccount() })}>Hesap ekle</Button></div>
-        {!accounts.length && <p className="text-muted-foreground text-sm">Kayıtlı SMTP hesabı yok.</p>}
-        {accounts.map(a => <div key={a.id} className="border rounded-xl p-4 space-y-2">
-          <strong>{a.name}</strong> · {a.fromEmail} · {a.active ? "Aktif" : "Pasif"}
+        <div className="flex flex-wrap gap-2 items-center justify-between"><h2 className="font-semibold">SMTP hesapları</h2>
+          <Button disabled={pending||loading} onClick={() => ask({ editor: newAccount() })}>Hesap ekle</Button></div>
+        {!loading&&!accounts.length && <p className="text-muted-foreground text-sm">Kayıtlı SMTP hesabı yok.</p>}
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-1">
+        {accounts.map(a => <div key={a.id} className="min-w-0 bg-white border rounded-xl p-4 space-y-3">
+          <div className="flex flex-wrap gap-2 items-center"><strong className="break-words min-w-0">{a.name}</strong><span className={"text-xs rounded-full px-2 py-1 "+(a.active?"bg-emerald-50 text-emerald-800":"bg-slate-100 text-slate-600")}>{a.active ? "Aktif" : "Pasif"}</span></div>
+          <p className="text-sm text-slate-600 break-all">{a.fromEmail}</p>
           <Status state={a} />
-          <div className="flex gap-2"><Button variant="outline" disabled={pending} onClick={() => ask({ editor: fromAccount(a) })}>Düzenle / test et</Button>
-            <Button variant="outline" disabled={pending || dirty} onClick={() => setDeleting(a)}>Sil</Button></div>
+          <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={pending} onClick={() => ask({ editor: fromAccount(a) })}>Düzenle / test et</Button>
+            <Button variant="outline" className="text-red-700" disabled={pending || dirty} onClick={() => setDeleting(a)}>Sil</Button></div>
         </div>)}
+        </div>
       </>}
-      {editor && <form noValidate onSubmit={e => { e.preventDefault(); void submit("save"); }} className="max-w-3xl space-y-5 bg-white border rounded-xl p-5">
+      {loading&&!editor&&!accounts.length&&<div role="status" className="space-y-3 rounded-xl border bg-white p-4"><span className="text-sm text-slate-600">Entegrasyon bilgileri yükleniyor…</span><Skeleton className="h-12 w-full"/><Skeleton className="h-12 w-full"/></div>}
+      {editor && <form ref={formRef} noValidate onSubmit={e => { e.preventDefault(); void submit("save"); }} className="crm-integration-form min-w-0 max-w-3xl space-y-5 bg-white border rounded-xl p-4 xl:p-5">
         <h2 className="font-semibold">{tab === "smtp" ? (editor.id ? "SMTP hesabını düzenle" : "Yeni SMTP hesabı") : tabs.find(t => t.id === tab)!.name}</h2>
         <Status state={editor.test} />
-        <fieldset disabled={pending} className="grid gap-4 sm:grid-cols-2">
-          {fields[tab].map(f => <div key={f.key} className="space-y-1">
+        <fieldset disabled={pending} className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2">
+          {fields[tab].map(f => <div key={f.key} className="min-w-0 space-y-1.5">
             <Label htmlFor={"field-" + f.key}>{f.label}</Label>
-            {f.type === "select" ? <select id={"field-" + f.key} className="w-full border rounded-md p-2" value={editor.values[f.key] || ""} onChange={e => field(f.key, e.target.value)}>
-              {Object.entries(securityOptions).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
-            </select> : <Input id={"field-" + f.key} type={f.type || "text"} value={editor.values[f.key] || ""} autoComplete={f.type === "password" ? "new-password" : "off"}
+            {f.type === "select" ? <ResponsiveSelect id={"field-" + f.key} label={f.label} disabled={pending} hasError={!!errors[f.key]} describedBy={"help-"+f.key} className="w-full h-10 border rounded-md p-2" value={editor.values[f.key] || ""} onChange={value=>field(f.key,value)}
+              choices={Object.entries(securityOptions).map(([value,label])=>({value,label}))}/> : <Input id={"field-" + f.key} type={f.type || "text"} value={editor.values[f.key] || ""} autoComplete={f.type === "password" ? "new-password" : "off"}
               placeholder={editor.secrets.includes(f.key) ? "••••••••" : undefined} onChange={e => field(f.key, e.target.value)}
               aria-invalid={!!errors[f.key]} aria-describedby={"help-" + f.key} />}
             <p className="text-xs text-muted-foreground" id={"help-" + f.key}>{f.help}</p>
             {errors[f.key] && <p role="alert" className="text-xs text-red-700">{errors[f.key]}</p>}
           </div>)}
           {tab === "smtp" && <div><Label htmlFor="smtp-active">Durum</Label>
-            <select className="block w-full rounded-md border p-2" id="smtp-active" value={editor.values.active} onChange={e => field("active", e.target.value)}>
-              <option value="true">Aktif</option><option value="false">Pasif</option></select>
+            <ResponsiveSelect className="w-full h-10 rounded-md border p-2" id="smtp-active" label="Durum" disabled={pending} value={editor.values.active} onChange={value=>field("active",value)}
+              choices={[{value:"true",label:"Aktif"},{value:"false",label:"Pasif"}]}/>
             <p className="text-xs text-muted-foreground">Mailing’de yalnızca aktif hesaplar seçilebilir.</p></div>}
         </fieldset>
         {(tab === "meta" || tab === "whatsapp") && <div className="text-xs"><strong>Webhook adresi</strong>
-          <p className="select-all">{window.location.origin}/api/webhooks/{tab === "meta" ? "instagram" : "whatsapp"}</p></div>}
-        {tab === "meta_capi" && editor.values.datasetId && <p className="text-xs select-all">API uç noktası · https://graph.facebook.com/v25.0/{editor.values.datasetId}/events</p>}
-        <div className="flex gap-2"><Button type="button" variant="outline" disabled={pending} onClick={() => void submit("test")}>Bağlantıyı test et</Button>
-          <Button type="submit" disabled={pending}>Kaydet</Button></div>
+          <p className="select-all break-all">{window.location.origin}/api/webhooks/{tab === "meta" ? "instagram" : "whatsapp"}</p></div>}
+        {tab === "meta_capi" && editor.values.datasetId && <p className="text-xs select-all break-all">API uç noktası · https://graph.facebook.com/v25.0/{editor.values.datasetId}/events</p>}
+        <div className="crm-dialog-actions flex gap-2 border-t pt-3">
+          {notice&&<p role="status" className="w-full min-w-0 text-sm break-words">{notice}</p>}
+          <Button type="button" variant="outline" disabled={pending} onClick={() => void submit("test")}>Bağlantıyı test et</Button>
+          <Button type="submit" disabled={pending}>{pending?"İşleniyor…":"Kaydet"}</Button></div>
       </form>}
-      {notice && <p role="status">{notice}</p>}
+      {!editor&&notice && <div role="status" className="flex flex-wrap items-center gap-2 text-sm"><span>{notice}</span>{!loading&&<Button variant="outline" onClick={()=>{setLoading(true);void load(tab);}}>Tekrar yükle</Button>}</div>}
     </section>
     <Dialog open={!!target} onOpenChange={open => { if (!open && !pending) setTarget(null); }}><DialogContent>
       <DialogHeader><DialogTitle>Kaydedilmemiş değişiklikler var</DialogTitle></DialogHeader>

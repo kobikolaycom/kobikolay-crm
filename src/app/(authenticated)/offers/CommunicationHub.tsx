@@ -97,9 +97,9 @@ export default function CommunicationHub({ initialEntries }: { initialEntries: H
   return (
     <div className="space-y-4">
       {/* Tabs + Search */}
-      <div className="flex items-center justify-between gap-4">
+      <div className="flex min-w-0 flex-col xl:flex-row xl:items-center justify-between gap-3">
         <Tabs value={activeTab} onValueChange={setActiveTab} className="flex-1">
-          <TabsList>
+          <TabsList className="h-auto w-full flex-wrap xl:w-auto xl:h-10">
             <TabsTrigger value="all">Tümü ({entries.length})</TabsTrigger>
             <TabsTrigger value="mass">
               Toplu ({entries.filter((e) => e.isMassOperation).length})
@@ -109,7 +109,7 @@ export default function CommunicationHub({ initialEntries }: { initialEntries: H
             </TabsTrigger>
           </TabsList>
         </Tabs>
-        <div className="relative w-64">
+        <div className="relative w-full xl:w-64">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" size={16} />
           <Input
             placeholder="Ara..."
@@ -144,7 +144,7 @@ export default function CommunicationHub({ initialEntries }: { initialEntries: H
                     {statusBadge(entry.status)}
                   </div>
                 </div>
-                <Button variant="ghost" size="icon" className="shrink-0 h-8 w-8 rounded-lg opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity">
+                <Button variant="ghost" size="icon" aria-label="Gönderim detayını aç" onClick={()=>setSelectedEntry(entry)} className="shrink-0 h-8 w-8 rounded-lg opacity-100 xl:opacity-0 xl:group-hover:opacity-100 xl:group-focus-within:opacity-100 transition-opacity">
                   <Eye size={14} />
                 </Button>
               </div>
@@ -192,7 +192,7 @@ export default function CommunicationHub({ initialEntries }: { initialEntries: H
                 </DialogDescription>
               </DialogHeader>
 
-              <div className="flex-1 overflow-y-auto space-y-4 py-4">
+                <div className="min-h-0 min-w-0 flex-1 overflow-y-auto space-y-4 py-4 break-words">
                 <div className="flex items-center gap-2 flex-wrap">
                   {typeBadge(selectedEntry.type, selectedEntry.isMassOperation)}
                   {statusBadge(selectedEntry.status)}

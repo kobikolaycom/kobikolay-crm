@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { ArrowDown,ArrowUp,ArrowUpDown,ChevronLeft,ChevronRight,Ellipsis,Mail,PanelRightOpen,Trash2,Unlink,UsersRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { DropdownMenu,DropdownMenuContent,DropdownMenuItem,DropdownMenuSeparator,DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { ActionMenu } from "@/components/ui/action-menu";
 import { agencyPageSizes,stageLabels,type AgencyListParams } from "@/lib/agency-list-params";
 import { columnLabels,type AgencyColumn } from "@/lib/agency-workspace-preferences";
 import { agencyStatusLabels,callLabels,engagementLabels,mailStateLabels,turkeyDate } from "@/lib/agency-labels";
@@ -79,10 +79,15 @@ export function AgencyTable({rows,columns,density,filters,total,page,pending,per
       }
     }
   }
-  return <section aria-label="İşletme listesi" className="min-w-0 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm md:flex md:h-full md:min-h-0 md:flex-col">
-    <div className="relative min-h-[180px] md:flex md:min-h-0 md:flex-1 md:flex-col">
+  return <section aria-label="İşletme listesi" className="crm-agency-table min-w-0 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm xl:flex xl:h-full xl:min-h-0 xl:flex-col">
+    <div className="relative min-h-[180px] xl:flex xl:min-h-0 xl:flex-1 xl:flex-col">
       {pending&&<div className="absolute top-0 left-0 z-40 h-0.5 bg-blue-500 w-full animate-pulse" role="status" aria-label="Liste güncelleniyor"/>}
-      <div data-testid="agency-table-scroll" className="overflow-auto max-h-[max(280px,calc(100dvh-235px))] md:max-h-none md:min-h-0 md:flex-1" aria-busy={pending}>
+      <div className="flex xl:hidden min-w-0 flex-wrap items-center justify-between gap-2 mb-3 px-1">
+        <label className="flex items-center gap-1.5 text-sm text-slate-700"><Checkbox aria-label="Bu sayfadaki işletmeleri seç" checked={pageChecked} disabled={!rows.length||pending||!canSelect} onCheckedChange={onPageToggle}/>Sayfayı seç</label>
+        <ActionMenu title="Kayıtları sırala" trigger={<Button size="sm" variant="outline" disabled={pending} aria-label="Kayıtları sırala" className="gap-2"><ArrowUpDown className="size-4"/>Sırala</Button>}
+          items={Object.entries(sortKeys).map(([column,key])=>({label:columnLabels[column as AgencyColumn],selected:filters.sortBy===key,icon:filters.sortBy===key?(filters.sortOrder==="asc"?<ArrowUp className="size-4"/>:<ArrowDown className="size-4"/>):<ArrowUpDown className="size-4"/>,onSelect:()=>onSort(key)}))}/>
+      </div>
+      <div data-testid="agency-table-scroll" className="crm-agency-scroll overflow-auto max-h-[max(280px,calc(100dvh-235px))] xl:max-h-none xl:min-h-0 xl:flex-1" aria-busy={pending}>
         <table className="w-full border-separate border-spacing-0 text-[13px] leading-5 table-fixed" style={{minWidth:totalWidth}}>
           <colgroup><col style={{width:40}}/>{columns.map(key=><col key={key} style={{width:widths[key]}}/>)}<col style={{width:48}}/></colgroup>
           <thead className="sticky top-0 z-30 bg-slate-50 text-xs font-semibold text-slate-600">
@@ -105,19 +110,18 @@ export function AgencyTable({rows,columns,density,filters,total,page,pending,per
               const checked=isSelected(row.id);
               const sticky=checked?"bg-blue-50 group-hover:bg-blue-100":"bg-white group-hover:bg-slate-50";
               return <tr key={row.id} data-row-id={row.id} data-selected={checked} className={cn("group",checked?"bg-blue-50 hover:bg-blue-100":"hover:bg-slate-50")}>
-                <td className={cn("sticky left-0 z-10 border-b border-slate-100 text-center",sticky)}><Checkbox aria-label={row.companyName+" seç"} checked={checked} onCheckedChange={()=>onToggle(row.id)} disabled={pending||!canSelect}/></td>
-                {columns.map(key=><td key={key} className={cn("border-b border-slate-100 px-3 align-middle overflow-hidden",density==="compact"?"h-12 py-1":"h-[58px] py-2",
+                <td data-field="selection" className={cn("sticky left-0 z-10 border-b border-slate-100 text-center",sticky)}><Checkbox aria-label={row.companyName+" seç"} checked={checked} onCheckedChange={()=>onToggle(row.id)} disabled={pending||!canSelect}/></td>
+                {columns.map(key=><td key={key} data-field={key} data-label={columnLabels[key]} className={cn("border-b border-slate-100 px-3 align-middle overflow-hidden",density==="compact"?"h-12 py-1":"h-[58px] py-2",
                   key==="business"&&"sm:sticky sm:left-10 sm:z-10 border-r border-r-slate-100",key==="business"&&sticky)}>{content(key,row)}</td>)}
-                <td className={cn("border-b border-slate-100 text-center sm:sticky sm:right-0 sm:z-10 border-l border-l-slate-100",sticky)}>
-                  <DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="size-8 text-slate-600" aria-label={row.companyName+" işlemleri"}><Ellipsis className="size-4"/></Button></DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="min-w-48">
-                      <DropdownMenuItem onSelect={()=>onOpen(row)}><PanelRightOpen className="mr-2 size-4"/>Detayı aç</DropdownMenuItem>
-                      {permissions.canMail&&<DropdownMenuItem onSelect={()=>onMail(row)}><Mail className="mr-2 size-4"/>Mail gönder</DropdownMenuItem>}
-                      {permissions.canEdit&&<DropdownMenuItem onSelect={()=>onBulk("assign",row)}><UsersRound className="mr-2 size-4"/>Temsilci ata</DropdownMenuItem>}
-                      {permissions.canDelete&&<><DropdownMenuSeparator/><DropdownMenuItem onSelect={()=>onBulk("remove",row)}><Unlink className="mr-2 size-4"/>Kategoriden çıkar</DropdownMenuItem>
-                        <DropdownMenuItem className="text-red-700" onSelect={()=>onBulk("delete",row)}><Trash2 className="mr-2 size-4"/>İşletmeyi tamamen sil</DropdownMenuItem></>}
-                    </DropdownMenuContent>
-                  </DropdownMenu>
+                <td data-field="actions" className={cn("border-b border-slate-100 text-center sm:sticky sm:right-0 sm:z-10 border-l border-l-slate-100",sticky)}>
+                  <ActionMenu title={row.companyName}
+                    trigger={<Button variant="ghost" size="icon" className="size-8 text-slate-600" aria-label={row.companyName+" işlemleri"}><Ellipsis className="size-4"/></Button>}
+                    items={[
+                      {label:"Detayı aç",icon:<PanelRightOpen className="size-4"/>,onSelect:()=>onOpen(row)},
+                      ...(permissions.canMail?[{label:"Mail gönder",icon:<Mail className="size-4"/>,onSelect:()=>onMail(row)}]:[]),
+                      ...(permissions.canEdit?[{label:"Temsilci ata",icon:<UsersRound className="size-4"/>,onSelect:()=>onBulk("assign",row)}]:[]),
+                      ...(permissions.canDelete?[{label:"Kategoriden çıkar",icon:<Unlink className="size-4"/>,separator:true,onSelect:()=>onBulk("remove",row)},{label:"İşletmeyi tamamen sil",icon:<Trash2 className="size-4"/>,destructive:true,onSelect:()=>onBulk("delete",row)}]:[]),
+                    ]}/>
                 </td>
               </tr>;
             })}
@@ -130,7 +134,7 @@ export function AgencyTable({rows,columns,density,filters,total,page,pending,per
         </div>}
       </div>
     </div>
-    <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-3 sm:px-4 py-2.5 text-xs text-slate-500">
+    <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-3 sm:px-4 py-3 text-xs text-slate-500">
       <span aria-live="polite" data-testid="record-range">{total?fmt((page-1)*filters.take+1)+"–"+fmt(Math.min(page*filters.take,total)):"0"} / {fmt(total)} kayıt</span>
       <div className="flex flex-wrap items-center gap-2">
         <label className="flex items-center gap-2 whitespace-nowrap">Sayfa başına <select className={cn(selectClass,"h-8 w-auto")} value={filters.take} disabled={pending} onChange={e=>onSize(Number(e.target.value))}>{agencyPageSizes.map(size=><option key={size} value={size}>{size}</option>)}</select></label>

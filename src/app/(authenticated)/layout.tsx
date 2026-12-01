@@ -31,10 +31,10 @@ export default async function AuthenticatedLayout({
   ]);
 
   return (
-    <ReportCategoryProvider><div className="flex h-screen bg-slate-50">
+    <ReportCategoryProvider><div className="crm-shell flex bg-slate-50">
       <Sidebar logoUrl={logoSetting?.value || null} categories={categories} canDiscover={actor.canView && actor.canImport} />
       <AutoLogout />
-      <main className="min-w-0 flex-1 overflow-y-auto pt-14 md:pt-0">
+      <main className="crm-main min-w-0 flex-1 overflow-y-auto">
         {children}
       </main>
     </div></ReportCategoryProvider>

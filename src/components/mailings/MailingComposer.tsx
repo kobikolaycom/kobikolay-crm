@@ -7,9 +7,12 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertCircle,ArrowUpRight,Building2,Check,CheckCircle2,ChevronDown,Eye,Info,Layers,Loader2,Mail,MailPlus,Plus,RefreshCw,Send,Settings,ShieldCheck,UsersRound,X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Dialog,DialogClose,DialogDescription,DialogOverlay,DialogPortal,DialogTitle } from "@/components/ui/dialog";
+import { Dialog,DialogClose,DialogContent,DialogDescription,DialogHeader,DialogOverlay,DialogPortal,DialogTitle,DialogTrigger } from "@/components/ui/dialog";
 import { DropdownMenu,DropdownMenuContent,DropdownMenuItem,DropdownMenuLabel,DropdownMenuSeparator,DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Label } from "@/components/ui/label";
+import { Checkbox } from "@/components/ui/checkbox";
+import { ResponsiveSelect } from "@/components/ui/responsive-select";
+import { useCompactLayout } from "@/components/layout/MobileViewport";
 import { smtpPath } from "@/lib/integrations/fields";
 import { cn } from "@/lib/utils";
 import type { MailingProgress } from "@/services/MailingService";
@@ -67,17 +70,31 @@ function CategoryCard({category}:{category:MailingContext["category"]}){
 }
 function SenderSelect({accounts,selected,disabled,onChange}:{accounts:MailingContext["accounts"];selected:string[];disabled:boolean;onChange:(ids:string[])=>void}){
   const chosen=accounts.filter(a=>selected.includes(a.id));
-  return <DropdownMenu modal={false}>
-    <DropdownMenuTrigger asChild>
-      <Button id="mail-sender" aria-label="Gönderici Hesabı" aria-describedby="mail-sender-value" variant="outline" disabled={disabled||!accounts.length}
+  const compact=useCompactLayout();
+  const trigger=<Button id="mail-sender" aria-label="Gönderici Hesabı" aria-describedby="mail-sender-value" variant="outline" disabled={disabled||!accounts.length}
         className={cn(selectStyle,"justify-between gap-3 font-normal hover:bg-slate-50 active:scale-100 disabled:opacity-100")}>
         {chosen.length===1?<span className="flex min-w-0 items-center gap-2"><span className="truncate font-medium">{chosen[0].name}</span><span className="hidden min-w-0 truncate text-xs text-slate-500 min-[480px]:inline">· {chosen[0].fromEmail}</span></span>
           :chosen.length>1?<span className="min-w-0 truncate font-medium">{mailingNumber(chosen.length)} gönderici hesabı seçildi</span>
           :<span className="truncate text-slate-500">{accounts.length?"Gönderici hesabı seçin":"Aktif hesap bulunamadı"}</span>}
         <span id="mail-sender-value" className="sr-only">{chosen.length?chosen.map(a=>a.name+" · "+a.fromEmail).join(", "):accounts.length?"Hesap seçilmedi":"Aktif hesap bulunamadı"}</span>
         <ChevronDown className="size-4 shrink-0 text-slate-400" aria-hidden="true"/>
-      </Button>
-    </DropdownMenuTrigger>
+      </Button>;
+  if(compact)return <Dialog>
+    <DialogTrigger asChild>{trigger}</DialogTrigger>
+    <DialogContent layerClassName="z-[70]">
+      <DialogHeader><DialogTitle>Gönderici hesabı</DialogTitle><DialogDescription>Aktif gönderici hesaplarını seçin.</DialogDescription></DialogHeader>
+      <div className="max-h-[52dvh] overflow-y-auto space-y-2">
+        {accounts.map(account=><label key={account.id} className="flex items-center gap-2 rounded-xl border bg-slate-50 p-2">
+          <Checkbox aria-label={account.name+" seç"} checked={selected.includes(account.id)} onCheckedChange={checked=>onChange(accounts.filter(a=>a.id===account.id?checked===true:selected.includes(a.id)).map(a=>a.id))}/>
+          <span className="min-w-0 flex-1"><span className="block break-words font-medium text-sm">{account.name}</span><span className="block break-all text-xs text-slate-500">{account.fromEmail}</span></span>
+          <span className="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-xs text-emerald-700">Aktif</span>
+        </label>)}
+      </div>
+      <DialogClose asChild><Button className="w-full">Tamam</Button></DialogClose>
+    </DialogContent>
+  </Dialog>;
+  return <DropdownMenu modal={false}>
+    <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
     <DropdownMenuContent align="start" sideOffset={6} className="z-[80] max-h-[min(320px,var(--radix-dropdown-menu-content-available-height))] w-[var(--radix-dropdown-menu-trigger-width)] max-w-[calc(100vw-32px)] overflow-y-auto rounded-xl border-slate-200 bg-white p-1.5 shadow-lg">
       <DropdownMenuLabel className="px-3 py-2 text-xs font-medium text-slate-500">Aktif gönderici hesapları</DropdownMenuLabel>
       {accounts.map(account=><MenuPrimitive.CheckboxItem key={account.id} textValue={account.name+" "+account.fromEmail} checked={selected.includes(account.id)}
@@ -178,9 +195,10 @@ export function MailingComposer({categoryId,ids,workspaceSelection,runId,onClose
   }
   async function work(kind:WorkKind,task:()=>Promise<void>){
     if(lock.current)return;
+    if(!navigator.onLine){setError("Bağlantı yok. Seçimleriniz korundu. Tekrar deneyin.");return;}
     lock.current=true;setBusy(kind);setError("");
     try{await task();}
-    catch(e){if(mounted.current)setError(e instanceof Error?e.message:"İşlem tamamlanamadı.");}
+    catch(e){if(mounted.current)setError(e instanceof TypeError?"Sunucudan yanıt alınamadı. Gönderim durumunu kontrol edip tekrar deneyin.":e instanceof Error?e.message:"İşlem tamamlanamadı.");}
     finally{lock.current=false;if(mounted.current)setBusy(null);}
   }
   function inspect(){
@@ -207,13 +225,13 @@ export function MailingComposer({categoryId,ids,workspaceSelection,runId,onClose
   return <Dialog open onOpenChange={open=>{if(!open&&!lock.current)onClose();}}>
     <DialogPortal>
       <DialogOverlay className="z-[60] bg-slate-900/35 backdrop-blur-[3px]"/>
-      <DialogPrimitive.Content ref={contentRef} className="fixed left-1/2 top-1/2 z-[60] flex max-h-[calc(100dvh_-_24px)] w-[calc(100%_-_24px)] max-w-[780px] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white text-slate-900 shadow-[0_24px_72px_-24px_rgba(15,23,42,0.35)] outline-none sm:max-h-[calc(100dvh_-_40px)] sm:w-[calc(100%_-_40px)]"
+      <DialogPrimitive.Content ref={contentRef} className="crm-mailing-dialog fixed xl:left-1/2 xl:top-1/2 z-[60] flex max-h-[calc(100dvh_-_24px)] w-[calc(100%_-_24px)] max-w-[780px] xl:-translate-x-1/2 xl:-translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white text-slate-900 shadow-[0_24px_72px_-24px_rgba(15,23,42,0.35)] outline-none sm:max-h-[calc(100dvh_-_40px)] sm:w-[calc(100%_-_40px)]"
         data-testid="mailing-composer"
         onOpenAutoFocus={event=>{opener.current=document.activeElement instanceof HTMLElement?document.activeElement:null;event.preventDefault();contentRef.current?.focus({preventScroll:true});}}
         onCloseAutoFocus={event=>{if(opener.current?.isConnected){event.preventDefault();opener.current.focus({preventScroll:true});}}}
         onEscapeKeyDown={event=>{if(lock.current)event.preventDefault();}}
         onPointerDownOutside={event=>{if(lock.current)event.preventDefault();}}>
-        <header className="grid shrink-0 grid-cols-[44px_minmax(0,1fr)_36px] items-center gap-x-3 gap-y-2.5 border-b border-slate-200 px-5 py-5 sm:flex sm:items-start sm:gap-4 sm:px-7 sm:py-6">
+        <header className="crm-mailing-header grid shrink-0 grid-cols-[44px_minmax(0,1fr)_44px] items-center gap-x-3 gap-y-2.5 border-b border-slate-200 px-4 py-4 sm:flex sm:items-start sm:gap-4 sm:px-7 sm:py-6">
           <div className="col-start-1 row-start-1 flex size-11 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-600 sm:size-12">
             {run?<Mail className="size-6" aria-hidden="true"/>:<MailPlus className="size-6" aria-hidden="true"/>}
           </div>
@@ -225,7 +243,7 @@ export function MailingComposer({categoryId,ids,workspaceSelection,runId,onClose
             className="col-start-3 row-start-1 -mr-1 -mt-1 size-9 shrink-0 rounded-[10px] text-slate-500 hover:bg-slate-100 hover:text-slate-900 active:scale-100"><X className="size-5"/></Button></DialogClose>
         </header>
 
-        <div className="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain px-5 py-5 sm:px-7 sm:py-6" aria-busy={!!busy||refreshing}>
+        <div className="crm-mailing-body min-h-0 min-w-0 flex-1 space-y-5 xl:space-y-6 overflow-y-auto overscroll-contain px-4 py-4 sm:px-7 sm:py-6" aria-busy={!!busy||refreshing}>
           {loadError&&<div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
             <span className="flex min-w-0 items-start gap-2 break-words"><AlertCircle className="mt-0.5 size-4 shrink-0"/>{loadError}</span>
             <Button variant="outline" size="sm" disabled={disabled} onClick={()=>refreshRef.current()} className="gap-1.5 border-red-200 bg-white shadow-none"><RefreshCw className={cn("size-4",refreshing&&"animate-spin")}/>Tekrar dene</Button>
@@ -235,13 +253,9 @@ export function MailingComposer({categoryId,ids,workspaceSelection,runId,onClose
             <CategoryCard category={context.category}/>
             <section className="space-y-3" aria-label="E-posta şablonu seçimi">
               <Label htmlFor="mail-template" className="flex items-center gap-2 text-sm font-semibold text-slate-800"><Layers className="size-[18px] text-slate-500" aria-hidden="true"/>E-posta Şablonu <span aria-hidden="true" className="text-red-500">*</span></Label>
-              <div className="relative">
-                <select id="mail-template" required aria-required="true" className={cn(selectStyle,"appearance-none pr-10")} value={templateId} disabled={disabled||!context.templates.length} onChange={e=>updateSelection({templateId:e.target.value})}>
-                  {!templateId&&<option value="">{context.templates.length?"E-posta şablonu seçin":"Şablon bulunamadı"}</option>}
-                  {context.templates.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}
-                </select>
-                <ChevronDown className="pointer-events-none absolute right-4 top-4 size-4 text-slate-400" aria-hidden="true"/>
-              </div>
+              <ResponsiveSelect id="mail-template" label="E-posta Şablonu" required className={selectStyle} value={templateId} disabled={disabled||!context.templates.length}
+                layerClassName="z-[70]" onChange={templateId=>updateSelection({templateId})}
+                choices={[...(!templateId?[{value:"",label:context.templates.length?"E-posta şablonu seçin":"Şablon bulunamadı"}]:[]),...context.templates.map(t=>({value:t.id,label:t.name}))]}/>
               {!context.templates.length?<SetupWarning actions={<>
                 <SetupLink href={setupUrl("create")}><Plus className="size-4 shrink-0" aria-hidden="true"/>Şablon oluştur</SetupLink>
                 <SetupLink href={setupUrl("assign")} secondary><Layers className="size-4 shrink-0" aria-hidden="true"/>Mevcut şablonu ata</SetupLink>
@@ -283,7 +297,7 @@ export function MailingComposer({categoryId,ids,workspaceSelection,runId,onClose
           </>}
         </div>
 
-        <footer className="shrink-0 space-y-3 border-t border-slate-200 bg-white px-5 py-4 sm:px-7 sm:py-5">
+        <footer className="crm-mailing-footer shrink-0 space-y-3 border-t border-slate-200 bg-white px-4 py-3 sm:px-7 sm:py-5">
           {error&&<div role="alert" className="flex max-h-24 items-start gap-2 overflow-y-auto rounded-lg border border-red-200 bg-red-50 p-3 text-sm leading-relaxed text-red-800"><AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true"/><p className="min-w-0 break-words">{error}</p></div>}
           {run?<div className="flex flex-wrap justify-end gap-3">
             <Button asChild variant="outline" className={buttonOutline}><Link href="/offers">Mailing geçmişi</Link></Button>

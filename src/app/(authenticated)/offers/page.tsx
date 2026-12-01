@@ -29,13 +29,13 @@ export default async function OffersPage({ searchParams }: { searchParams: Promi
   ]);
 
   return (
-    <div className="space-y-6 p-6 lg:p-8">
+    <div className="crm-offers-page flex min-w-0 flex-col gap-5 xl:gap-6 p-4 md:p-6 xl:p-8">
       <PageHeader
         title="Teklif & Tanıtım Merkezi"
         description="Tüm gönderilmiş teklifleri ve tanıtım e-postalarını tek panelden izleyin."
       />
-      {canReadMail && <section className="bg-white rounded-xl border p-5 space-y-3"><h2 className="font-semibold">Mailing geçmişi</h2>
-        {bulk.map(run => <div key={run.id} className="border-t pt-2 text-sm">
+      {canReadMail && <section className="min-w-0 bg-white rounded-xl border p-4 xl:p-5 space-y-3"><h2 className="font-semibold">Mailing geçmişi</h2>
+        {bulk.map(run => <div key={run.id} className="border-t pt-2 text-sm break-words">
           <strong>{run.templateName}</strong> · {run.categoryName} · {run.senders}<br />
           {run.createdAt.toLocaleString("tr-TR", { timeZone: "Europe/Istanbul" })} · {run.total} alıcı · {run.sent} gönderildi · {run.pending} bekliyor · {run.problems} hata, ret veya atlama
         </div>)}

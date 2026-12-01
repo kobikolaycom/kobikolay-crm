@@ -5,7 +5,8 @@ import Link from "next/link";
 import { Bookmark,Check,ChevronDown,Columns3,Download,FileSpreadsheet,Filter,Mail,Plus,Search,Trash2,Unlink,Upload,UserRoundPlus,X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { DropdownMenu,DropdownMenuContent,DropdownMenuItem,DropdownMenuSeparator,DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu,DropdownMenuContent,DropdownMenuItem,DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { ActionMenu } from "@/components/ui/action-menu";
 import { MailingComposer } from "@/components/mailings/MailingComposer";
 import { AgencyTable } from "@/components/agencies/AgencyTable";
 import { AgencyFilterDialog,ColumnDialog,SavedViewsDialog,activeFilter,filterLabels,filterValueLabel } from "@/components/agencies/AgencyFilters";
@@ -33,8 +34,10 @@ export function AgentsTableClient({list,categories,filters,options,users,permiss
   const [panel,setPanel]=useState<{row:AgencyListRow;opener?:HTMLElement}|null>(null);
   const [mailing,setMailing]=useState<{categoryId:string;selection:AgencySelection}|null>(null);
   const [notice,setNotice]=useState("");
+  const [networkError,setNetworkError]=useState("");
   const [selection,setSelection]=useState<SelectionState>({scope:"",mode:"ids",members:new Set()});
   const queryRef=useRef(currentParams.toString());
+  const failedNavigation=useRef<{params:URLSearchParams;replace:boolean}|null>(null);
   useEffect(()=>{queryRef.current=currentParams.toString();},[currentParams]);
   const searchTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
   const wantedSearch=useRef<string|null>(null);
@@ -50,6 +53,7 @@ export function AgentsTableClient({list,categories,filters,options,users,permiss
       if(rect.right>viewport.right)nav.scrollLeft+=rect.right-viewport.right+8;
       if(rect.left<viewport.left)nav.scrollLeft-=viewport.left-rect.left+8;
     }
+    if(window.matchMedia("(max-width: 1279px)").matches)tableContainer.current?.closest(".crm-main")?.scrollTo({top:0});
   },[categoryId]);
   const categoryName=categories.find(c=>c.id===categoryId)?.name||"Kategori";
   const queryParams=new URLSearchParams(currentParams.toString());queryParams.set("categoryId",categoryId);
@@ -75,6 +79,12 @@ export function AgentsTableClient({list,categories,filters,options,users,permiss
   // pages or ordering does not discard it, but changing the result scope does.
   function cancelSearch(){if(searchTimer.current){clearTimeout(searchTimer.current);searchTimer.current=null;}wantedSearch.current=null;}
   function navigate(params:URLSearchParams,replace=false){
+    if(!navigator.onLine){
+      failedNavigation.current={params:new URLSearchParams(params),replace};
+      setNetworkError("Bağlantı yok. Seçimleriniz ve aramanız korundu. Tekrar deneyin.");
+      return;
+    }
+    failedNavigation.current=null;setNetworkError("");
     cancelSearch();
     if(!params.has("categoryId"))params.set("categoryId",categoryId);
     if(selectionFingerprint(params)!==scope)clearSelection();
@@ -111,12 +121,15 @@ export function AgentsTableClient({list,categories,filters,options,users,permiss
   function single(row:AgencyListRow):SelectionTarget{return {count:1,selection:{mode:"ids",ids:[row.id],query:scope}};}
   function mutateList(){
     clearSelection();
-    const scroller=tableContainer.current?.querySelector('[data-testid="agency-table-scroll"]');
+    const scroller=listScroller();
     if(scroller)scrollTop.current=scroller.scrollTop;
     startTransition(()=>router.refresh());
   }
+  function listScroller(){
+    return window.matchMedia("(max-width: 1279px)").matches?tableContainer.current?.closest(".crm-main"):tableContainer.current?.querySelector('[data-testid="agency-table-scroll"]');
+  }
   useEffect(()=>{
-    if(!pending&&scrollTop.current!==null){const element=tableContainer.current?.querySelector('[data-testid="agency-table-scroll"]');if(element)element.scrollTop=scrollTop.current;scrollTop.current=null;}
+    if(!pending&&scrollTop.current!==null){const element=window.matchMedia("(max-width: 1279px)").matches?tableContainer.current?.closest(".crm-main"):tableContainer.current?.querySelector('[data-testid="agency-table-scroll"]');if(element)element.scrollTop=scrollTop.current;scrollTop.current=null;}
   },[pending,list.data]);
   async function savePreferences(next:AgencyPreferences){const saved=await workspaceRequest<AgencyPreferences>({action:"preferences",preferences:next});setPreferences(saved);}
   function closeImport(){
@@ -125,54 +138,59 @@ export function AgentsTableClient({list,categories,filters,options,users,permiss
     importTarget.current="";
   }
   const canSelect=permissions.canEdit||permissions.canExport||permissions.canDelete||permissions.canMail;
-  return <div className="min-w-0 flex flex-col gap-3 px-3 py-4 sm:px-5 lg:px-6 lg:py-5 text-slate-900 md:h-dvh md:overflow-hidden">
-    <header className="flex shrink-0 flex-wrap items-center justify-between gap-3">
-      <div className="flex items-baseline flex-wrap gap-x-3 gap-y-1"><h1 className="text-2xl tracking-tight font-semibold">İşletmeler</h1><span className="text-sm text-slate-500 tabular-nums" aria-live="polite" data-testid="record-count">{fmt(list.total)} kayıt</span></div>
-      <div className="flex gap-2">
-        {(permissions.canImport||permissions.canExport)&&<DropdownMenu>
-          <DropdownMenuTrigger asChild><Button variant="outline" size="sm" disabled={pending}><FileSpreadsheet className="size-4 mr-2"/>Excel işlemleri<ChevronDown className="size-3.5 ml-2"/></Button></DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="min-w-48">
-            {permissions.canImport&&<DropdownMenuItem disabled={!categories.length} onSelect={()=>{importTarget.current="";setDialog({type:"import"});}}><Upload className="size-4 mr-2"/>İçe aktar</DropdownMenuItem>}
-            {permissions.canExport&&<DropdownMenuItem onSelect={()=>setDialog({type:"export",preferSelected:false,target})}><Download className="size-4 mr-2"/>Dışa aktar</DropdownMenuItem>}
-            {permissions.canImport&&<><DropdownMenuSeparator/><DropdownMenuItem disabled={!categories.length} onSelect={()=>setDialog({type:"template"})}><FileSpreadsheet className="size-4 mr-2"/>Şablon indir</DropdownMenuItem></>}
-          </DropdownMenuContent>
-        </DropdownMenu>}
+  return <div className="crm-agency-page min-w-0 flex flex-col gap-3 px-3 py-4 sm:px-5 xl:px-6 xl:py-5 text-slate-900 xl:h-full xl:overflow-hidden">
+    <header className="crm-agency-header flex shrink-0 flex-wrap items-center justify-between gap-3">
+      <div className="flex items-baseline flex-wrap gap-x-3 gap-y-1"><h1 className="text-xl xl:text-2xl tracking-tight font-semibold">İşletmeler</h1><span className="text-sm text-slate-500 tabular-nums" aria-live="polite" data-testid="record-count">{fmt(list.total)} kayıt</span></div>
+      <div className="crm-agency-primary-actions crm-page-actions flex gap-2">
+        {(permissions.canImport||permissions.canExport)&&<ActionMenu title="Excel işlemleri"
+          trigger={<Button variant="outline" size="sm" disabled={pending}><FileSpreadsheet className="size-4 mr-2"/>Excel işlemleri<ChevronDown className="size-3.5 ml-2"/></Button>}
+          items={[
+            ...(permissions.canImport?[{label:"İçe aktar",icon:<Upload className="size-4 shrink-0"/>,disabled:!categories.length,onSelect:()=>{importTarget.current="";setDialog({type:"import"});}}]:[]),
+            ...(permissions.canExport?[{label:"Dışa aktar",icon:<Download className="size-4 shrink-0"/>,onSelect:()=>setDialog({type:"export",preferSelected:false,target})}]:[]),
+            ...(permissions.canImport?[{label:"Şablon indir",icon:<FileSpreadsheet className="size-4 shrink-0"/>,separator:true,disabled:!categories.length,onSelect:()=>setDialog({type:"template"})}]:[]),
+          ]}/>}
         {permissions.canEdit&&<Button className="bg-blue-600 hover:bg-blue-700 text-white" size="sm" disabled={!categories.length||pending} onClick={()=>setDialog({type:"new"})}><Plus className="size-4 mr-1.5"/>Yeni işletme</Button>}
       </div>
     </header>
-    <nav aria-label="İşletme kategorileri" className="flex shrink-0 items-center overflow-x-auto border-b border-slate-200 gap-1">
+    <nav aria-label="İşletme kategorileri" className="hidden xl:flex shrink-0 items-center overflow-x-auto border-b border-slate-200 gap-1">
       {categories.map(category=><button key={category.id} type="button" ref={categoryId===category.id?activeCategoryRef:undefined} aria-current={categoryId===category.id?"page":undefined} title={category.name}
         onClick={()=>chooseCategory(category.id)} className={cn("max-w-[290px] shrink-0 truncate px-3.5 py-2.5 text-sm font-medium border-b-2 whitespace-nowrap rounded-t",categoryId===category.id?"border-blue-600 text-blue-700 bg-blue-50/60":"border-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900",focusClass)}>{category.name}</button>)}
     </nav>
+    {categories.length>0&&<div className="xl:hidden">
+      <ActionMenu title="İşletme kategorisi" trigger={<Button variant="outline" aria-label="İşletme kategorisi seç" disabled={pending} className="w-full justify-between min-h-11 h-auto py-3 gap-2 text-left bg-white">
+          <span className="min-w-0 break-words font-medium">{categoryName}</span><ChevronDown className="size-4 shrink-0"/>
+        </Button>} items={categories.map(category=>({label:category.name,selected:categoryId===category.id,onSelect:()=>chooseCategory(category.id)}))}/>
+    </div>}
     {!categories.length&&<p className="text-sm text-slate-600">Henüz erişebildiğiniz kategori yok. {permissions.canEdit&&<Link className="text-blue-700 underline" href="/categories">Kategorilere git</Link>}</p>}
-    <div className="flex shrink-0 flex-wrap items-center gap-2.5">
-      <div className="flex flex-wrap gap-0.5 rounded-lg border border-slate-200 bg-white p-0.5" aria-label="Çalışma görünümü">
+    <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-2.5">
+      <div className="flex w-full xl:w-auto flex-wrap gap-1 rounded-lg border border-slate-200 bg-white p-1 xl:p-0.5" aria-label="Çalışma görünümü">
         {agencyViews.map(view=><button key={view} type="button" aria-pressed={view===filters.view} onClick={()=>patch({view},false)}
-          className={cn("rounded-md px-3 py-1.5 text-[13px] font-medium whitespace-nowrap",view===filters.view?"bg-blue-50 text-blue-700":"text-slate-600 hover:bg-slate-50",focusClass)}>{viewLabels[view]}</button>)}
+          className={cn("flex-1 xl:flex-none rounded-md px-2 xl:px-3 py-1.5 text-[13px] font-medium",view===filters.view?"bg-blue-50 text-blue-700":"text-slate-600 hover:bg-slate-50",focusClass)}>{viewLabels[view]}</button>)}
       </div>
-      <div className="relative flex-1 min-w-[min(100%,260px)] max-w-[600px]">
-        <Search className="pointer-events-none absolute left-3 top-2.5 size-4 text-slate-400"/>
-        <Input className="h-9 pl-9 pr-9 bg-white border-slate-200 text-[13px]" aria-label="İşletme ara" placeholder="İşletme, belge no, yetkili, e-posta veya telefon ara…" value={search} onChange={e=>onSearch(e.target.value)} maxLength={300}/>
-        {search&&<button title="Aramayı temizle" aria-label="Aramayı temizle" className={cn("absolute right-2 top-1.5 rounded-md p-1 text-slate-500 hover:bg-slate-100",focusClass)} onClick={()=>{setSearch("");cancelSearch();patch({search:""},true,true);}}><X className="size-4"/></button>}
+      <div className="relative flex-1 basis-full xl:basis-auto min-w-[min(100%,260px)] xl:max-w-[600px]">
+        <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 size-4 text-slate-400"/>
+        <Input className="h-11 xl:h-9 pl-9 pr-12 xl:pr-9 bg-white border-slate-200 text-[13px]" aria-label="İşletme ara" placeholder="İşletme, belge no, yetkili, e-posta veya telefon ara…" value={search} onChange={e=>onSearch(e.target.value)} maxLength={300}/>
+        {search&&<button title="Aramayı temizle" aria-label="Aramayı temizle" className={cn("absolute right-0 xl:right-2 top-1/2 -translate-y-1/2 grid place-items-center rounded-md p-1 text-slate-500 hover:bg-slate-100",focusClass)} onClick={()=>{setSearch("");cancelSearch();patch({search:""},true,true);}}><X className="size-4"/></button>}
       </div>
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="grid w-full grid-cols-2 xl:flex xl:w-auto flex-wrap items-center gap-2">
         <Button variant="outline" size="sm" onClick={()=>setDialog({type:"filters"})} disabled={pending}><Filter className="size-4 mr-1.5"/>Filtreler{active.length>0&&<span className="ml-1.5 rounded-full px-1.5 text-xs bg-blue-100 text-blue-800">{active.length}</span>}</Button>
         <Button variant="outline" size="sm" onClick={()=>setDialog({type:"columns"})} disabled={pending}><Columns3 className="size-4 mr-1.5"/>Sütunlar</Button>
-        <Button variant="outline" size="sm" onClick={()=>setDialog({type:"views"})} disabled={pending}><Bookmark className="size-4 mr-1.5"/>Kaydedilmiş görünümler</Button>
+        <Button variant="outline" size="sm" className="col-span-2" onClick={()=>setDialog({type:"views"})} disabled={pending}><Bookmark className="size-4 mr-1.5"/>Kaydedilmiş görünümler</Button>
       </div>
     </div>
+    {networkError&&<div role="alert" className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-sm text-amber-900 flex flex-wrap items-center gap-2"><span className="min-w-0 flex-1">{networkError}</span><Button variant="outline" disabled={pending} onClick={()=>{const failed=failedNavigation.current;if(failed)navigate(failed.params,failed.replace);}}>Tekrar dene</Button></div>}
     {hasFilters&&<div className="flex shrink-0 flex-wrap items-center gap-1.5 text-xs" aria-label="Aktif filtreler">
       {filters.search&&<button className="flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1.5 text-slate-700 hover:bg-slate-200" onClick={()=>patch({search:""})} aria-label="Arama filtresini kaldır">Arama: <span className="max-w-[200px] truncate">{filters.search}</span><X className="size-3.5"/></button>}
       {active.map(key=><button key={key} onClick={()=>patch({[key]:"",...(key==="btkZone"?{province:"",district:""}:key==="province"?{district:""}:{})})} aria-label={filterLabels[key]+" filtresini kaldır"} className="flex items-center gap-1 rounded-full bg-blue-50 px-2.5 py-1.5 text-blue-800 hover:bg-blue-100"><span>{filterValueLabel(options,key,filters[key])}</span><X className="size-3"/></button>)}
       <button className="px-2 py-1 text-slate-600 hover:text-blue-700 underline underline-offset-2" onClick={clearFilters}>Filtreleri temizle</button>
     </div>}
-    {target&&canSelect&&<div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2.5" aria-label="Toplu işlemler">
+    {target&&canSelect&&<div className="crm-agency-bulk-actions crm-page-actions flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2.5" aria-label="Toplu işlemler">
       <div className="min-w-0 text-xs text-blue-900">
         <div className="font-semibold text-sm tabular-nums" data-testid="selection-count">{fmt(target.count)} seçili <span className="font-normal">· {categoryName}</span></div>
         <p>{validSelection.mode==="filtered"?"Filtreye uyan kayıtlar seçili"+(validSelection.members.size?" ("+fmt(validSelection.members.size)+" hariç)":""):"Seçim sayfalar arasında korunur."}</p>
         {validSelection.mode==="ids"&&list.total>selectionCount&&<button className={cn("font-medium underline underline-offset-2 mt-0.5",focusClass)} disabled={pending} onClick={()=>setSelection({scope,mode:"filtered",members:new Set()})}>Filtreye uyan tüm {fmt(list.total)} kaydı seç</button>}
       </div>
-      <div className="flex items-center flex-wrap gap-1.5">
+      <div className="hidden xl:flex items-center flex-wrap gap-1.5">
         {permissions.canMail&&<Button size="sm" variant="outline" disabled={pending} onClick={()=>setMailing({categoryId,selection:target.selection})}><Mail className="size-4 mr-1.5"/>Mailing</Button>}
         {permissions.canEdit&&<><Button size="sm" variant="outline" disabled={pending} onClick={()=>setDialog({type:"bulk",kind:"assign",target})}><UserRoundPlus className="size-4 mr-1.5"/>Temsilci ata</Button><Button size="sm" variant="outline" disabled={pending} onClick={()=>setDialog({type:"bulk",kind:"stage",target})}>Satış aşaması</Button></>}
         {permissions.canExport&&<Button size="sm" variant="outline" disabled={pending} onClick={()=>setDialog({type:"export",preferSelected:true,target})}><Download className="size-4 mr-1.5"/>Dışa aktar</Button>}
@@ -183,9 +201,20 @@ export function AgentsTableClient({list,categories,filters,options,users,permiss
         </DropdownMenu>}
         <Button size="icon" variant="ghost" className="size-8" aria-label="Seçimi temizle" onClick={clearSelection}><X className="size-4"/></Button>
       </div>
+      <div className="xl:hidden flex items-center w-full flex-wrap gap-2">
+        {permissions.canMail&&<Button size="sm" className="flex-1 gap-1.5" disabled={pending} onClick={()=>setMailing({categoryId,selection:target.selection})}><Mail className="size-4"/>Mailing</Button>}
+        {(permissions.canEdit||permissions.canDelete||permissions.canExport)&&<ActionMenu title="Seçili işletmeler"
+          trigger={<Button size="sm" variant="outline" className="flex-1 gap-1.5" disabled={pending}>İşlemler<ChevronDown className="size-4"/></Button>}
+          items={[
+            ...(permissions.canEdit?[{label:"Temsilci ata",icon:<UserRoundPlus className="size-4"/>,onSelect:()=>setDialog({type:"bulk",kind:"assign",target})},{label:"Satış aşaması",onSelect:()=>setDialog({type:"bulk",kind:"stage",target})}]:[]),
+            ...(permissions.canExport?[{label:"Dışa aktar",icon:<Download className="size-4"/>,onSelect:()=>setDialog({type:"export",preferSelected:true,target})}]:[]),
+            ...(permissions.canDelete?[{label:bulkLabels.remove,icon:<Unlink className="size-4"/>,separator:true,onSelect:()=>setDialog({type:"bulk",kind:"remove",target})},{label:bulkLabels.delete,icon:<Trash2 className="size-4"/>,destructive:true,onSelect:()=>setDialog({type:"bulk",kind:"delete",target})}]:[]),
+          ]}/>}
+        <Button size="icon" variant="ghost" aria-label="Seçimi temizle" onClick={clearSelection}><X className="size-5"/></Button>
+      </div>
     </div>}
     {notice&&<div role="status" className="flex justify-between items-center gap-2 rounded-md bg-emerald-50 text-emerald-800 px-3 py-2 text-sm"><span className="flex items-center gap-2"><Check className="size-4"/>{notice}</span><button className="p-1 rounded" aria-label="Bildirimi kapat" onClick={()=>setNotice("")}><X className="size-4"/></button></div>}
-    <div ref={tableContainer} className="md:flex-1 md:min-h-0">
+    <div ref={tableContainer} className="min-w-0 xl:flex-1 xl:min-h-0">
       <AgencyTable rows={list.data} total={list.total} page={list.currentPage} columns={columns} density={preferences.density} filters={filters} pending={pending}
         permissions={permissions} isSelected={isSelected} onToggle={id=>toggle([id],!isSelected(id))}
         onPageToggle={()=>toggle(list.data.map(row=>row.id),!list.data.every(row=>isSelected(row.id)))}

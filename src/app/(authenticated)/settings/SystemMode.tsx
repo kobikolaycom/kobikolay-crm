@@ -1,6 +1,6 @@
 "use client";
 import { messagingEnabled } from "@/lib/messaging";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -9,7 +9,11 @@ import { Server, RefreshCw, AlertCircle } from "lucide-react";
 export function SystemMode({ initial, allowMessageCleanup }: { initial: boolean; allowMessageCleanup: boolean }) {
   const [testMode, setTestMode] = useState(initial);
   const [isTestModePending, setIsTestModePending] = useState(false);
+  const modeLock=useRef(false);
   const handleToggleTestMode = async (checked: boolean) => {
+    if(modeLock.current)return;
+    if(!navigator.onLine){toast.error("Bağlantı yok. Tekrar deneyin.");return;}
+    modeLock.current=true;
     setIsTestModePending(true);
     try {
       const response = await fetch("/api/settings/integrations", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tab: "system", enabled: checked }) });
@@ -19,6 +23,7 @@ export function SystemMode({ initial, allowMessageCleanup }: { initial: boolean;
     } catch {
       toast.error("İşlem gerçekleştirilemedi");
     } finally {
+      modeLock.current=false;
       setIsTestModePending(false);
     }
   };
@@ -57,17 +62,17 @@ export function SystemMode({ initial, allowMessageCleanup }: { initial: boolean;
   return (<>
       {/* Test Mode Toggle - Only for Super Admin */}
       {(
-        <div className="bg-gradient-to-r from-violet-50 to-indigo-50 dark:from-slate-900 dark:to-slate-800 rounded-2xl border border-indigo-100 dark:border-slate-700 shadow-sm overflow-hidden p-6">
+        <div className="min-w-0 bg-gradient-to-r from-violet-50 to-indigo-50 dark:from-slate-900 dark:to-slate-800 rounded-2xl border border-indigo-100 dark:border-slate-700 shadow-sm overflow-hidden p-4 xl:p-6">
           <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-            <div className="flex items-start gap-4">
+            <div className="flex min-w-0 items-start gap-3">
               <div className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 shadow-sm transition-all duration-300 ${testMode ? 'bg-amber-500 text-white animate-pulse' : 'bg-indigo-600 text-white'}`}>
                 {testMode ? <RefreshCw size={24} /> : <Server size={24} />}
               </div>
-              <div>
-                <h3 className="font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2 text-lg">
+              <div className="min-w-0">
+                <h3 className="font-bold text-slate-800 dark:text-slate-100 flex flex-wrap items-center gap-2 text-base xl:text-lg">
                   Sistem Çalışma Modu (İşletme Silme Kilidi)
                   {testMode ? (
-                    <Badge className="bg-amber-500 hover:bg-amber-600 border-none text-white text-[10px] font-bold px-2 py-0.5 rounded-full animate-bounce">TEST / SEED MODU</Badge>
+                    <Badge className="bg-amber-500 hover:bg-amber-600 border-none text-white text-[10px] font-bold px-2 py-0.5 rounded-full">TEST / SEED MODU</Badge>
                   ) : (
                     <Badge className="bg-indigo-600 hover:bg-indigo-700 border-none text-white text-[10px] font-bold px-2 py-0.5 rounded-full">CANLI KORUMA MODU</Badge>
                   )}
@@ -88,11 +93,12 @@ export function SystemMode({ initial, allowMessageCleanup }: { initial: boolean;
               <button
                 disabled={isTestModePending}
                 onClick={() => handleToggleTestMode(!testMode)}
-                className={`relative inline-flex h-7 w-14 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-300 ease-in-out focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-opacity-75 ${
+                role="switch" aria-checked={testMode} aria-label="Test modu"
+                className={`relative inline-flex items-center h-7 w-14 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-300 ease-in-out focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-opacity-75 ${
                   testMode ? 'bg-amber-500 animate-pulse' : 'bg-slate-300 dark:bg-slate-700'
                 }`}
               >
-                <span className="sr-only">Toggle Test Mode</span>
+                <span className="sr-only">Test modu</span>
                 <span
                   aria-hidden="true"
                   className={`pointer-events-none inline-block h-6 w-6 transform rounded-full bg-white shadow-lg ring-0 transition-transform duration-300 ease-in-out ${

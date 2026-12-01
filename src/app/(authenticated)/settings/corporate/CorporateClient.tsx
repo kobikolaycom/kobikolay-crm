@@ -2,7 +2,8 @@
 
 import Image from "next/image";
 import { errorMessage } from "@/lib/utils";
-import { useState, useRef, useTransition } from "react";
+import { useState, useRef } from "react";
+import { useLockedTransition } from "@/components/ui/use-locked-transition";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
@@ -16,7 +17,7 @@ interface CorporateClientProps {
 
 export function CorporateClient({ logoUrl: initialLogoUrl, category }: CorporateClientProps) {
   const [logoUrl, setLogoUrl] = useState<string | null>(initialLogoUrl);
-  const [isPending, startTransition] = useTransition();
+  const {pending:isPending,run:startTransition}=useLockedTransition(()=>toast.error("Bağlantı yok. Seçtiğiniz dosya korundu. Tekrar deneyin."));
   const [preview, setPreview] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -69,6 +70,7 @@ export function CorporateClient({ logoUrl: initialLogoUrl, category }: Corporate
   };
 
   const handleDelete = () => {
+    if(!window.confirm("Bu logonun kaldırılmasını onaylıyor musunuz?"))return;
     startTransition(async () => {
       try {
         const result = await deleteLogoAction(category?.id);
@@ -90,7 +92,7 @@ export function CorporateClient({ logoUrl: initialLogoUrl, category }: Corporate
       {/* Logo Card */}
       <div className="bg-white rounded-2xl border shadow-sm overflow-hidden">
         <div className="bg-gradient-to-r from-indigo-500 via-purple-500 to-pink-500 px-6 py-4">
-          <h3 className="text-white font-bold text-lg flex items-center gap-2">
+          <h3 className="text-white font-bold text-lg flex items-center gap-2 break-words">
             <ImageIcon aria-hidden="true" size={20} /> {category ? category.name : "Kurumsal Logo"}
           </h3>
           <p className="text-white/70 text-sm mt-0.5">
@@ -98,10 +100,10 @@ export function CorporateClient({ logoUrl: initialLogoUrl, category }: Corporate
           </p>
         </div>
 
-        <div className="p-6 space-y-6">
+        <div className="p-4 xl:p-6 space-y-4 xl:space-y-6">
           {/* Current Logo */}
           <div className="flex flex-col items-center gap-4">
-            <div className="w-full max-w-sm bg-slate-50 border-2 border-dashed rounded-2xl p-8 flex flex-col items-center justify-center min-h-[200px]">
+            <div className="w-full max-w-sm bg-slate-50 border-2 border-dashed rounded-2xl p-4 xl:p-8 flex flex-col items-center justify-center min-h-[180px] xl:min-h-[200px]">
               {preview ? (
                 <>
                   <Image unoptimized width={280} height={128} src={preview} alt="Önizleme" className="h-auto w-auto max-h-32 max-w-[min(280px,100%)] object-contain" />

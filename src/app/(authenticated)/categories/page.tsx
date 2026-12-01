@@ -16,7 +16,7 @@ export default async function CategoriesPage() {
   ]);
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-500 p-6 lg:p-8">
+    <div className="min-w-0 space-y-4 p-4 md:p-6 xl:space-y-6 xl:p-8">
       <PageHeader 
         title="Kategoriler" 
         description="Sistemdeki işletme kategorilerini (Acenteler, Oteller vb.) yönetin." 

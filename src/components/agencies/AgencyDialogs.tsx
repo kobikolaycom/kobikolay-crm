@@ -1,28 +1,29 @@
 "use client";
 import { importSizeMessage } from "@/lib/excel-transfer";
-import { useRef,useState } from "react";
-import { Download,Upload,AlertCircle,CheckCircle2 } from "lucide-react";
+import { useEffect,useRef,useState } from "react";
+import { Download,Upload,AlertCircle,CheckCircle2,FileSpreadsheet,X,Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog,DialogContent,DialogDescription,DialogHeader,DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { ResponsiveSelect } from "@/components/ui/responsive-select";
 import { businessForms,type BusinessFormType,type BusinessFormValues } from "@/lib/business-forms";
 import { stageLabels,type AgencySelection } from "@/lib/agency-list-params";
 import { bulkLabels,errorText,fmt,readResponse,selectClass,workspaceRequest,type BulkKind,type SelectionTarget,type WorkspaceCategory,type WorkspaceUser } from "./workspace-types";
 
 export function BusinessFields({type,values,onChange,disabled,partialContact=false}:{type:BusinessFormType;values:BusinessFormValues;onChange:(v:BusinessFormValues)=>void;disabled?:boolean;partialContact?:boolean}){
-  return <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">{businessForms[type].fields.map(field=>{
+  return <div className="grid grid-cols-1 md:grid-cols-2 gap-3">{businessForms[type].fields.map(field=>{
     const required=field.required&&!(type==="SHORT"&&partialContact&&(field.key==="phone"||field.key==="email"));
-    return <label key={field.key} className={"grid gap-1.5 text-sm font-medium text-slate-700 "+(field.fullWidth?"sm:col-span-2":"")}>
+    return <label key={field.key} className={"grid min-w-0 gap-1.5 text-sm font-medium text-slate-700 "+(field.fullWidth?"md:col-span-2":"")}>
     {field.label}{required?" *":""}
     <Input aria-label={field.label+(required?" *":"")} type={field.inputType||"text"} required={required} maxLength={8000} disabled={disabled} placeholder={field.placeholder} value={values[field.key]||""} onChange={e=>onChange({...values,[field.key]:e.target.value})}/>
   </label>;
   })}</div>;
 }
 function CategoryField({categories,value,onChange,disabled}:{categories:WorkspaceCategory[];value:string;onChange:(v:string)=>void;disabled?:boolean}){
-  return <label className="grid gap-1.5 font-medium text-sm text-slate-700">Hedef kategori<select aria-label="Hedef kategori" required className={selectClass} value={value} onChange={e=>onChange(e.target.value)} disabled={disabled}>
-    <option value="">Kategori seçin</option>{categories.map(category=><option key={category.id} value={category.id}>{category.name}</option>)}</select>
+  return <div className="grid min-w-0 gap-1.5 font-medium text-sm text-slate-700"><span>Hedef kategori</span><ResponsiveSelect label="Hedef kategori" required className={selectClass} value={value} onChange={onChange} disabled={disabled}
+    choices={[{value:"",label:"Kategori seçin"},...categories.map(category=>({value:category.id,label:category.name}))]}/>
     {categories.find(c=>c.id===value)&&<span className="text-xs text-slate-500 font-normal">{businessForms[categories.find(c=>c.id===value)!.formType].label}</span>}
-  </label>;
+  </div>;
 }
 function Notice({message,ok=false}:{message:string;ok?:boolean}){
   if(!message)return null;
@@ -48,7 +49,7 @@ export function NewBusinessDialog({categories,initialCategoryId,onClose,onDone}:
         <CategoryField categories={categories} value={categoryId} disabled={busy} onChange={id=>{setCategory(id);setValues({});setError("");}}/>
         {chosen&&<BusinessFields type={chosen.formType} values={values} onChange={setValues} disabled={busy}/>}
         <Notice message={error}/>
-        <div className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={close} disabled={busy}>Vazgeç</Button><Button type="submit" disabled={busy||!chosen} className="bg-blue-600 hover:bg-blue-700">{busy?"Kaydediliyor…":"Kaydet"}</Button></div>
+        <div className="crm-dialog-actions flex justify-end gap-2"><Button type="button" variant="outline" onClick={close} disabled={busy}>Vazgeç</Button><Button type="submit" disabled={busy||!chosen} className="bg-blue-600 hover:bg-blue-700">{busy?"Kaydediliyor…":"Kaydet"}</Button></div>
       </form>
     </DialogContent>
   </Dialog>;
@@ -67,7 +68,7 @@ function ImportCounts({result,finished=false}:{result:ImportResult;finished?:boo
     [finished?"Mevcut işletmelerden eklenenler":"Mevcut işletmeden ilişki",result.linkedBusinesses],
     ["Zaten kategoride bulunanlar",result.existingBusinesses],["Hatalı satırlar",result.errors],["Atlanan örnek satırlar",result.examplesSkipped],
   ];
-  return <dl className="grid grid-cols-2 sm:grid-cols-3 gap-2">{data.map(([label,value])=><div key={label} className="rounded-md bg-slate-50 border p-2"><dt className="text-xs text-slate-600">{label}</dt><dd className="font-semibold text-slate-900 tabular-nums">{fmt(value)}</dd></div>)}</dl>;
+  return <dl className="grid grid-cols-2 xl:grid-cols-3 gap-2" aria-label="Aktarım özeti">{data.map(([label,value])=><div key={label} className="min-w-0 rounded-lg bg-slate-50 border p-3"><dt className="text-xs text-slate-600 break-words">{label}</dt><dd className="font-semibold text-xl text-slate-900 tabular-nums mt-1">{fmt(value)}</dd></div>)}</dl>;
 }
 function SkippedExamples({rows}:{rows:ImportResult["examples"]}) {
   const [page,setPage]=useState(0);
@@ -96,6 +97,7 @@ export function ImportDialog({categories,initialCategoryId,onClose,onDone,limit}
   function reset(){setPreview(null);setResult(null);setError("");}
   async function send(action:"preview"|"commit"){
     if(lock.current||!categoryId||!file)return;
+    if(!navigator.onLine){setError("Bağlantı yok. Dosyanız ve seçimleriniz korundu. Tekrar deneyin.");return;}
     if(action==="preview")setPreview(null);
     lock.current=true;setBusy(true);setError("");
     try{
@@ -107,43 +109,48 @@ export function ImportDialog({categories,initialCategoryId,onClose,onDone,limit}
     finally{lock.current=false;setBusy(false);}
   }
   return <Dialog open onOpenChange={open=>{if(!open&&!lock.current)onClose();}}>
-    <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-[790px]">
+    <DialogContent className="crm-excel-dialog max-h-[92dvh] overflow-y-auto sm:max-w-[790px]">
       <DialogHeader><DialogTitle>Excel ile içe aktar</DialogTitle><DialogDescription>Dosya satırları doğrulanır; ortak işletmeler tekrar oluşturulmaz. Aktarım onaydan sonra yapılır.</DialogDescription></DialogHeader>
-      <div className="space-y-4">
-        <div className="grid gap-3 sm:grid-cols-2">
+      <div className="crm-excel-body min-w-0 space-y-4">
+        <div className="grid gap-3 md:grid-cols-2">
           <CategoryField categories={categories} value={categoryId} disabled={busy||!!result} onChange={id=>{setCategory(id);reset();setFile(null);if(fileInput.current)fileInput.current.value="";}}/>
-          <label className="grid gap-1.5 text-sm font-medium text-slate-700">Excel dosyası<Input ref={fileInput} type="file" accept=".xlsx,.xls" disabled={!categoryId||busy||!!result} onChange={e=>{
+          <div className="grid min-w-0 gap-1.5 text-sm font-medium text-slate-700"><label htmlFor="import-excel-file">Excel dosyası</label><div className="relative min-w-0 flex items-center gap-3 rounded-xl border border-dashed border-slate-300 bg-slate-50 min-h-14 p-3 focus-within:ring-2 focus-within:ring-blue-500">
+            <FileSpreadsheet className="size-5 shrink-0 text-blue-600"/>
+            <div className="min-w-0 flex-1 break-all text-sm" aria-hidden="true">{file?<><strong>{file.name}</strong><p className="text-xs font-normal text-slate-500 mt-1">{fmt(Math.ceil(file.size/1024))} KB</p></>:<><strong>Excel dosyası seç</strong><p className="text-xs font-normal text-slate-500 mt-1">.xlsx veya .xls</p></>}</div>
+            <Input id="import-excel-file" aria-label="Excel dosyası" ref={fileInput} type="file" className="absolute inset-0 h-full w-full opacity-0 cursor-pointer" accept=".xlsx,.xls" disabled={!categoryId||busy||!!result} onChange={e=>{
             reset();
             const picked=e.currentTarget.files?.[0] || null;
             if(picked && picked.size>limit){setFile(null);e.currentTarget.value="";setError(importSizeMessage(limit));}
             else setFile(picked);
-          }}/></label>
+          }}/></div>
+          {file&&!result&&<Button type="button" variant="ghost" className="justify-start gap-2" disabled={busy} onClick={()=>{reset();setFile(null);if(fileInput.current)fileInput.current.value="";}}><X className="size-4"/>Dosyayı kaldır</Button>}</div>
         </div>
-        {categoryId&&<a className="inline-flex items-center gap-2 text-sm text-blue-700 underline underline-offset-4" href={"/api/agencies/import/template?categoryId="+encodeURIComponent(categoryId)}><Download className="size-4"/>Seçili formun örnek Excel dosyasını indir</a>}
+        {categoryId&&<a className="inline-flex items-center gap-2 text-sm text-blue-700 underline underline-offset-4 break-words" href={"/api/agencies/import/template?categoryId="+encodeURIComponent(categoryId)}><Download className="size-4 shrink-0"/>Seçili formun örnek Excel dosyasını indir</a>}
         <Notice message={error}/>
-        {!result&&<Button disabled={!file||!categoryId||busy} variant="outline" onClick={()=>void send("preview")}><Upload className="size-4 mr-2"/>{busy&&!preview?"Dosya kontrol ediliyor…":"Alanları eşleştir ve önizle"}</Button>}
+        {!result&&<Button className={preview?"w-full sm:w-auto":"hidden xl:inline-flex"} disabled={!file||!categoryId||busy} variant="outline" onClick={()=>void send("preview")}><Upload className="size-4 mr-2"/>{busy&&!preview?"Dosya kontrol ediliyor…":"Alanları eşleştir ve önizle"}</Button>}
         {(result||preview)&&(()=>{
           const summary=result||preview!;
           return <div className="space-y-3">
-            <h3 className="font-semibold text-sm">{result?"Aktarım tamamlandı":"Önizleme"} · {summary.categoryName} · {fmt(summary.total)} satır</h3>
+            <h3 className="font-semibold text-sm break-words">{result?"Aktarım tamamlandı":"Önizleme"} · {summary.categoryName} · {fmt(summary.total)} satır</h3>
             <ImportCounts result={summary} finished={!!result}/>
             <SkippedExamples rows={summary.examples}/>
             <details open={!result} className="border rounded-md p-3 text-sm">
               <summary className="font-medium cursor-pointer">Alan eşlemesi</summary>
-              <div className="grid grid-cols-2 gap-2 mt-3 text-xs">{summary.mapping.map(field=><div key={field.field} className="contents"><span className="text-slate-600">{field.field}{field.required?" *":""}</span><span>{field.source||"Opsiyonel sütun yok"}</span></div>)}</div>
+              <div className="grid grid-cols-2 gap-2 mt-3 text-xs">{summary.mapping.map(field=><div key={field.field} className="contents"><span className="min-w-0 break-words text-slate-600">{field.field}{field.required?" *":""}</span><span className="min-w-0 break-words">{field.source||"Opsiyonel sütun yok"}</span></div>)}</div>
             </details>
-            {summary.sample.length>0&&<div className="max-h-48 overflow-auto border rounded-md">
-              <table className="w-full text-xs"><thead className="sticky top-0 bg-slate-50 text-left"><tr><th className="p-2">Satır</th><th className="p-2">İşletme</th><th className="p-2">Sonuç</th></tr></thead><tbody>{summary.sample.map(row=><tr key={row.rowNumber} className="border-t"><td className="p-2">{row.rowNumber}</td><td className="p-2 break-words">{row.name||"—"}</td><td className="p-2">{result&&row.result==="linked"?"Kategoriye eklendi":importLabels[row.result]}{row.reason&&<span className="block text-slate-500">{row.reason}</span>}</td></tr>)}</tbody></table>
+            {summary.sample.length>0&&<div className="crm-excel-sample max-h-48 overflow-auto border rounded-md">
+              <table className="w-full text-xs"><thead className="sticky top-0 bg-slate-50 text-left"><tr><th className="p-2">Satır</th><th className="p-2">İşletme</th><th className="p-2">Sonuç</th></tr></thead><tbody>{summary.sample.map(row=><tr key={row.rowNumber} className="border-t"><td className="p-2" data-label="Satır">{row.rowNumber}</td><td className="p-2 break-words" data-label="İşletme">{row.name||"—"}</td><td className="p-2" data-label="Sonuç">{result&&row.result==="linked"?"Kategoriye eklendi":importLabels[row.result]}{row.reason&&<span className="block text-slate-500">{row.reason}</span>}</td></tr>)}</tbody></table>
             </div>}
-            {summary.issues.length>0&&<div className="rounded-md bg-red-50 p-3 text-xs text-red-900 max-h-40 overflow-auto"><strong>Atlanacak / hatalı satırlar ({fmt(summary.issues.length)})</strong><ul className="mt-2 space-y-1">{summary.issues.map(issue=><li key={issue.rowNumber}>Satır {issue.rowNumber}: {issue.reason}</li>)}</ul></div>}
+            {summary.issues.length>0&&<div className="rounded-md bg-red-50 p-3 text-sm xl:text-xs text-red-900 max-h-40 overflow-auto"><strong>Atlanacak / hatalı satırlar ({fmt(summary.issues.length)})</strong><ul className="mt-2 space-y-1">{summary.issues.map(issue=><li key={issue.rowNumber} className="break-words">Satır {issue.rowNumber}: {issue.reason}</li>)}</ul></div>}
             {result&&<Notice ok message={fmt(result.created)+" kategori ilişkisi eklendi. "+fmt(result.skipped)+" satır atlandı."}/>}
           </div>;
         })()}
-        <div className="flex justify-end gap-2 border-t pt-3">
+      </div>
+        <div className="crm-dialog-actions flex justify-end gap-2 border-t pt-3">
           <Button variant="outline" onClick={onClose} disabled={busy}>{result?"Kapat":"Vazgeç"}</Button>
+          {!result&&!preview&&<Button className="xl:hidden" disabled={!file||!categoryId||busy} onClick={()=>void send("preview")}>{busy?<Loader2 className="size-4 mr-2 animate-spin"/>:<Upload className="size-4 mr-2"/>}{busy?"Kontrol ediliyor…":"Alanları eşleştir ve önizle"}</Button>}
           {!result&&preview&&<Button className="bg-blue-600 hover:bg-blue-700" disabled={busy||!preview.created} onClick={()=>void send("commit")}>{busy?"Aktarılıyor…":fmt(preview.created)+" kaydı aktar"}</Button>}
         </div>
-      </div>
     </DialogContent>
   </Dialog>;
 }
@@ -163,26 +170,38 @@ export function ExportDialog({categoryId,categoryName,query,total,selected,prefe
   const lock=useRef(false);
   const [error,setError]=useState("");
   const [success,setSuccess]=useState("");
+  const [download,setDownload]=useState<{url:string;name:string}|null>(null);
+  const objectUrl=useRef<string|null>(null);
+  useEffect(()=>()=>{if(objectUrl.current)URL.revokeObjectURL(objectUrl.current);},[]);
+  function changeScope(next:"filtered"|"selected"){
+    setScope(next);setSuccess("");setDownload(null);
+    if(objectUrl.current){URL.revokeObjectURL(objectUrl.current);objectUrl.current=null;}
+  }
   async function run(){
-    if(lock.current)return;lock.current=true;setBusy(true);setError("");setSuccess("");
+    if(lock.current)return;
+    if(!navigator.onLine){setError("Bağlantı yok. Seçiminiz korundu. Tekrar deneyin.");return;}
+    lock.current=true;setBusy(true);setError("");setSuccess("");
     try{
       const selection:AgencySelection=scope==="selected"?selected!.selection:{mode:"filtered",query};
       const response=await fetch("/api/agencies/export",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({categoryId,query,selection})});
       if(!response.ok)await readResponse(response);
       const blob=await response.blob();
       const file=response.headers.get("Content-Disposition")?.match(/filename="([^"]+)"/)?.[1]||"isletmeler.xlsx";
-      const url=URL.createObjectURL(blob),link=document.createElement("a");link.href=url;link.download=file;document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
+      if(objectUrl.current)URL.revokeObjectURL(objectUrl.current);
+      const url=URL.createObjectURL(blob);objectUrl.current=url;setDownload({url,name:file});
+      const link=document.createElement("a");link.href=url;link.download=file;document.body.appendChild(link);link.click();link.remove();
       setSuccess((response.headers.get("X-Export-Row-Count")||"")+" kayıt Excel dosyası olarak hazırlandı.");
     }catch(e){setError(errorText(e));}finally{lock.current=false;setBusy(false);}
   }
   return <Dialog open onOpenChange={open=>{if(!open&&!busy)onClose();}}><DialogContent>
     <DialogHeader><DialogTitle>Excel ile dışa aktar</DialogTitle><DialogDescription>{categoryName} · Aktif filtreler korunur.</DialogDescription></DialogHeader>
     <fieldset className="space-y-3 text-sm">
-      {selected&&<label className="flex gap-2 items-center border rounded-md p-3"><input type="radio" name="export-scope" value="selected" checked={scope==="selected"} disabled={busy} onChange={()=>setScope("selected")}/>Seçili kayıtlar ({fmt(selected.count)})</label>}
-      <label className="flex gap-2 items-center border rounded-md p-3"><input type="radio" name="export-scope" value="filtered" checked={scope==="filtered"} disabled={busy} onChange={()=>setScope("filtered")}/>Filtreye uyan tüm kayıtlar ({fmt(total)})</label>
+      {selected&&<label className="flex gap-2 items-center border rounded-md p-3"><input type="radio" name="export-scope" value="selected" checked={scope==="selected"} disabled={busy} onChange={()=>changeScope("selected")}/>Seçili kayıtlar ({fmt(selected.count)})</label>}
+      <label className="flex gap-2 items-center border rounded-md p-3"><input type="radio" name="export-scope" value="filtered" checked={scope==="filtered"} disabled={busy} onChange={()=>changeScope("filtered")}/>Filtreye uyan tüm kayıtlar ({fmt(total)})</label>
     </fieldset>
     <Notice message={error}/><Notice message={success} ok/>
     <Button disabled={busy||(scope==="selected"?!selected?.count:!total)} onClick={()=>void run()} className="bg-blue-600 hover:bg-blue-700"><Download className="size-4 mr-2"/>{busy?"Excel hazırlanıyor…":"Excel indir"}</Button>
+    {download&&<Button asChild variant="outline"><a href={download.url} download={download.name}>Hazırlanan dosyayı indir</a></Button>}
   </DialogContent></Dialog>;
 }
 
@@ -207,8 +226,8 @@ export function BulkDialog({kind,categoryId,categoryName,target,users,onClose,on
   return <Dialog open onOpenChange={open=>{if(!open&&!busy)onClose();}}><DialogContent className="max-h-[90dvh] overflow-auto sm:max-w-lg">
     <DialogHeader><DialogTitle>{bulkLabels[kind]}</DialogTitle><DialogDescription>{categoryName} · {fmt(target.count)} seçili kayıt</DialogDescription></DialogHeader>
     {destructive&&<p className="text-sm text-slate-700">{kind==="remove"?"Yalnızca bu kategori ilişkisi kaldırılır. Ortak işletme ve diğer kategoriler korunur.":"Ortak işletme kalıcı olarak silinir. Diğer kategori ilişkisi veya korunması gereken geçmiş olan kayıtlar silinmez."}</p>}
-    {kind==="assign"&&<label className="grid gap-1 text-sm font-medium">Temsilci<select aria-label="Temsilci" className={selectClass} disabled={busy||!!outcome} value={value===undefined?"__choose__":value} onChange={e=>{setValue(e.target.value==="__choose__"?undefined:e.target.value);setPreview(null);}}><option value="__choose__">Temsilci seçin</option><option value="">Atanmamış</option>{users.map(user=><option key={user.id} value={user.id}>{user.name}</option>)}</select></label>}
-    {kind==="stage"&&<label className="grid gap-1 text-sm font-medium">Satış aşaması<select aria-label="Satış aşaması" className={selectClass} disabled={busy||!!outcome} value={value===undefined?"__choose__":value} onChange={e=>{setValue(e.target.value==="__choose__"?undefined:e.target.value);setPreview(null);}}><option value="__choose__">Aşama seçin</option><option value="">Belirlenmedi</option>{Object.entries(stageLabels).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>}
+    {kind==="assign"&&<div className="grid gap-1 text-sm font-medium"><span>Temsilci</span><ResponsiveSelect label="Temsilci" className={selectClass} disabled={busy||!!outcome} value={value===undefined?"__choose__":value} onChange={next=>{setValue(next==="__choose__"?undefined:next);setPreview(null);}} choices={[{value:"__choose__",label:"Temsilci seçin"},{value:"",label:"Atanmamış"},...users.map(user=>({value:user.id,label:user.name}))]}/></div>}
+    {kind==="stage"&&<div className="grid gap-1 text-sm font-medium"><span>Satış aşaması</span><ResponsiveSelect label="Satış aşaması" className={selectClass} disabled={busy||!!outcome} value={value===undefined?"__choose__":value} onChange={next=>{setValue(next==="__choose__"?undefined:next);setPreview(null);}} choices={[{value:"__choose__",label:"Aşama seçin"},{value:"",label:"Belirlenmedi"},...Object.entries(stageLabels).map(([value,label])=>({value,label}))]}/></div>}
     <Notice message={error}/>
     {(outcome||preview)&&(()=>{
       const summary=outcome||preview!;
@@ -224,7 +243,7 @@ export function BulkDialog({kind,categoryId,categoryName,target,users,onClose,on
         {summary.protectedCount>summary.examples.length&&<p className="text-xs text-slate-500">İlk {summary.examples.length} kayıt gösteriliyor; yukarıdaki neden sayıları toplamı yansıtır.</p>}
       </div>;
     })()}
-    <div className="flex justify-end gap-2">
+    <div className="crm-dialog-actions flex justify-end gap-2">
       <Button variant="outline" onClick={onClose} disabled={busy}>{outcome?"Kapat":"Vazgeç"}</Button>
       {!outcome&&(!preview?<Button disabled={busy||(!destructive&&value===undefined)} onClick={()=>void run(false)}>{busy?"Kontrol ediliyor…":"Kontrol et"}</Button>:<Button variant={destructive?"destructive":"default"} disabled={busy||!preview.eligible} onClick={()=>void run(true)}>{busy?"İşleniyor…":fmt(preview.eligible)+" kayıt için onayla"}</Button>)}
     </div>

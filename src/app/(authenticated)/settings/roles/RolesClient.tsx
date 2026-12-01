@@ -1,7 +1,8 @@
 "use client";
 
 import { errorMessage } from "@/lib/utils";
-import { useState, useTransition } from "react";
+import { useState } from "react";
+import { useLockedTransition } from "@/components/ui/use-locked-transition";
 import { useRouter } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -32,7 +33,7 @@ interface RolesClientProps {
 
 export function RolesClient({ roles, permissions, categories }: RolesClientProps) {
   const router = useRouter();
-  const [isPending, startTransition] = useTransition();
+  const {pending:isPending,run:startTransition,lock}=useLockedTransition(()=>toast.error("Bağlantı yok. Girdiğiniz bilgiler korundu. Tekrar deneyin."));
 
   // Group permissions for rendering
   const groupedPermissions = permissions.reduce((acc, p) => {
@@ -130,19 +131,19 @@ export function RolesClient({ roles, permissions, categories }: RolesClientProps
         </Button>
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 xl:gap-6">
         {roles.map((role) => {
           const isSuperAdmin = role.name === "Super Admin";
           
           return (
-            <div key={role.id} className="bg-white rounded-2xl border shadow-sm flex flex-col overflow-hidden">
-              <div className="px-6 py-5 border-b bg-slate-50/50 flex flex-wrap items-center justify-between gap-4">
-                <div className="flex items-center gap-3">
-                  <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${isSuperAdmin ? 'bg-amber-100 text-amber-600' : 'bg-indigo-100 text-indigo-600'}`}>
+            <div key={role.id} className="min-w-0 bg-white rounded-2xl border shadow-sm flex flex-col overflow-hidden">
+              <div className="px-4 xl:px-6 py-4 xl:py-5 border-b bg-slate-50/50 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className={`w-10 h-10 shrink-0 rounded-xl flex items-center justify-center ${isSuperAdmin ? 'bg-amber-100 text-amber-600' : 'bg-indigo-100 text-indigo-600'}`}>
                     {isSuperAdmin ? <ShieldAlert size={20} /> : <ShieldCheck size={20} />}
                   </div>
-                  <div>
-                    <h3 className="font-semibold text-slate-900">{role.name}</h3>
+                  <div className="min-w-0">
+                    <h3 className="font-semibold text-slate-900 break-words">{role.name}</h3>
                     {role.description && (
                       <p className="text-xs text-muted-foreground">{role.description}</p>
                     )}
@@ -152,7 +153,7 @@ export function RolesClient({ roles, permissions, categories }: RolesClientProps
                   <Badge variant="secondary" className="gap-1 text-xs whitespace-nowrap">
                     <Users size={12} /> {role._count?.users || 0} personel
                   </Badge>
-                  <div className="flex gap-1">
+                  <div className="flex gap-2 xl:gap-1">
                     <Button 
                       variant="ghost" 
                       size="icon" 
@@ -167,6 +168,7 @@ export function RolesClient({ roles, permissions, categories }: RolesClientProps
                         variant="ghost" 
                         size="icon" 
                         className="h-8 w-8 text-slate-500 hover:text-red-600 hover:bg-red-50"
+                        aria-label={role.name+" rolünü sil"}
                         onClick={() => {
                           setDeleteId(role.id);
                           setDeleteName(role.name);
@@ -180,7 +182,7 @@ export function RolesClient({ roles, permissions, categories }: RolesClientProps
                 </div>
               </div>
               
-              <div className="p-6 flex-1 bg-white">
+              <div className="p-4 xl:p-6 flex-1 bg-white min-w-0">
                 <p className="text-xs font-semibold text-slate-400 uppercase tracking-widest mb-4">Yetkiler</p>
                 <div className="flex flex-wrap gap-2">
                   {role.permissions.includes("*") ? (
@@ -209,8 +211,8 @@ export function RolesClient({ roles, permissions, categories }: RolesClientProps
       </div>
 
       {/* Rol Düzenleme / Ekleme Dialog */}
-      <Dialog open={showDialog} onOpenChange={setShowDialog}>
-        <DialogContent className="max-w-3xl rounded-2xl max-h-[90vh] flex flex-col overflow-hidden">
+      <Dialog open={showDialog} onOpenChange={open=>{if(!lock.current)setShowDialog(open);}}>
+        <DialogContent className="crm-template-editor max-w-3xl rounded-2xl max-h-[90vh] flex flex-col overflow-hidden">
           <DialogHeader className="shrink-0 pb-4 border-b">
             <DialogTitle className="flex items-center gap-2 text-xl">
               {isEditing ? <Edit2 size={20} className="text-indigo-600" /> : <Plus size={20} className="text-indigo-600" />}
@@ -221,7 +223,7 @@ export function RolesClient({ roles, permissions, categories }: RolesClientProps
             </DialogDescription>
           </DialogHeader>
           
-          <div className="flex-1 overflow-y-auto py-4 space-y-6 pr-2">
+          <div className="min-h-0 min-w-0 flex-1 overflow-y-auto py-4 space-y-5 pr-2 overscroll-contain">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold text-slate-600">Rol Adı *</Label>
@@ -245,14 +247,14 @@ export function RolesClient({ roles, permissions, categories }: RolesClientProps
             </div>
 
             <div>
-              <div className="flex items-center justify-between mb-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
                 <Label className="text-sm font-bold text-slate-800">Yetkiler *</Label>
                 
                 {name === "Super Admin" && (
                   <Badge className="bg-amber-100 text-amber-700 hover:bg-amber-100">SuperAdmin rolü tüm yetkilere sahiptir</Badge>
                 )}
                 
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                    <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setSelectedPerms(permissions.map(p => p.key))} disabled={name === "Super Admin"}>
                      Tümünü Seç
                    </Button>
@@ -354,7 +356,7 @@ export function RolesClient({ roles, permissions, categories }: RolesClientProps
       </Dialog>
 
       {/* Delete Confirmation Dialog */}
-      <Dialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
+      <Dialog open={showDeleteDialog} onOpenChange={open=>{if(!lock.current)setShowDeleteDialog(open);}}>
         <DialogContent className="sm:max-w-sm rounded-2xl">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-red-600">
