@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/layout/PageHeader";
+import { CategoryMailingIndicator } from "@/components/reports/CategoryMailingIndicator";
+import { categoryMailingStatus } from "@/services/category-mailing-status";
 import { CategorySelector } from "@/components/reports/CategorySelector";
 import { ActivityFilters } from "@/components/reports/ActivityFilters";
 import { OperationTable } from "@/components/reports/OperationTable";
@@ -19,7 +21,9 @@ export default async function ActivitiesPage({ searchParams }: { searchParams: P
   if (!selected) return <div className="space-y-6 p-6 lg:p-8">{title}{picker}<div role="status" className="rounded-2xl border bg-white p-12 text-center text-muted-foreground">Devam etmek için bir kategori seçin</div></div>;
 
   const filters = parseHistoryParams(params);
-  const [history, representatives] = await Promise.all([getOperationPage(selected.id, filters), getRepresentativeOptions(selected.id)]);
+  const [history, representatives, mailing] = await Promise.all([
+    getOperationPage(selected.id, filters), getRepresentativeOptions(selected.id), categoryMailingStatus(selected.id),
+  ]);
   const isFiltered = filters.period !== "all" || filters.type !== "all" || filters.representativeId !== "all";
   const exportFilters = { period: filters.period, type: filters.type, representativeId: filters.representativeId };
   const href = (page: number) => reportHref("/activities", selected.id, { ...filters, page });
@@ -27,7 +31,8 @@ export default async function ActivitiesPage({ searchParams }: { searchParams: P
   const through = history.total ? Math.min(history.total, from + history.rows.length - 1) : 0;
   return <div className="space-y-5 p-6 lg:p-8" data-testid="activities-category" data-category-id={selected.id}>
     {title}{picker}
-    <h2 className="font-semibold text-lg">{selected.name}</h2>
+    <div className="space-y-1"><h2 className="font-semibold text-lg">{selected.name}</h2>
+      <CategoryMailingIndicator key={selected.id} categoryId={selected.id} initial={mailing} /></div>
     <ActivityFilters categoryId={selected.id} filters={filters} representatives={representatives} />
     <div className="flex flex-wrap justify-between items-center gap-2">
       <p data-testid="report-total" data-total={history.total} className="text-sm font-medium">{history.total.toLocaleString("tr-TR")} işlem{history.total > 0 && <span className="text-muted-foreground"> · {from}–{through} gösteriliyor</span>}</p>
