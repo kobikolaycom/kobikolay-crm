@@ -62,6 +62,7 @@ export async function inspectSelection(
       select: {
         id: true,
         companyName: true,
+        status: true,
         isUnsubscribed: true,
         unsubscribeToken: true,
         authorizedPerson: true,

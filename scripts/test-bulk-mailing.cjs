@@ -23,11 +23,13 @@ const {
 } = require("../src/services/BulkWorker");
 const { dayStart, accountLimit } = require("../src/lib/bulk/policy");
 let received = 0,
-  spam = false;
+  spam = false,
+  recipientAttempts = 0;
 const smtp = new SMTPServer({
   disabledCommands: ["STARTTLS"],
   onAuth: (a, s, cb) => cb(null, { user: "local" }),
   onRcptTo: (a, s, cb) => {
+    recipientAttempts++;
     if (!a.address.endsWith("@example.invalid"))
       return cb(Error("Unexpected address"));
     if (spam)
@@ -124,6 +126,21 @@ async function main() {
     ids,
     accountIds: accounts,
   };
+  const blocked = await prisma.agency.create({
+    data: {
+      categoryId: category.id, companyName: "Engelli Firma", status: "BLOCKED",
+      documentNo: "blocked-fixture", authorizedPerson: "Ada",
+      contacts: { create: { email: "blocked@example.invalid" } },
+    },
+  });
+  const blockedSelection = { ...input, ids: [blocked.id] };
+  const blockedPreview = await inspectSelection(prisma, blockedSelection, actor.id);
+  assert.equal(blockedPreview.validEmailCount, 1);
+  assert.equal(blockedPreview.recipients.length, 0);
+  assert.match(blockedPreview.warnings[0].reason, /engelli/i);
+  await assert.rejects(confirmRun(blockedSelection, actor.id, uuid(), blockedPreview.signature));
+  assert.equal(await prisma.bulkJob.count({ where: { agencyId: blocked.id } }), 0);
+  console.log("Engelli işletme önizlemesi ve onay engeli PASS");
   let preview = await inspectSelection(prisma, input, actor.id);
   assert.equal(preview.warnings.length, 2);
   assert.equal(preview.recipients.length, 6);
@@ -266,6 +283,23 @@ async function main() {
   assert.deepEqual(forecast.schedule.map(d => d.count), [20, 20, 20, 20, 20, 40]);
   assert.equal(received, 5);
   console.log("Isınma dönemi önizlemesi PASS");
+  await changePause(actor.id, false);
+  await prisma.agency.update({ where: { id: blocked.id }, data: { status: "ACTIVE" } });
+  const activePreview = await inspectSelection(prisma, blockedSelection, actor.id);
+  assert.equal(activePreview.recipients.length, 1);
+  await confirmRun(blockedSelection, actor.id, uuid(), activePreview.signature);
+  await prisma.agency.update({ where: { id: blocked.id }, data: { status: "BLOCKED" } });
+  now = new Date("2027-02-02T10:00:00+03:00");
+  spam = false;
+  const attemptsBeforeBlock = recipientAttempts;
+  await tick();
+  const skipped = await prisma.bulkJob.findFirstOrThrow({ where: { agencyId: blocked.id } });
+  assert.equal(skipped.state, "SKIPPED");
+  assert.match(skipped.detail, /engelli/i);
+  assert.equal(skipped.attemptedAt, null);
+  assert.equal(recipientAttempts, attemptsBeforeBlock);
+  assert.equal(await prisma.mailLog.count({ where: { agencyId: blocked.id } }), 0);
+  console.log("Onay sonrası engellenen işletme SMTP'ye ulaşmadan atlandı PASS");
 }
 main()
   .catch((e) => {

@@ -51,6 +51,7 @@ export function isValidRecipientEmail(email: string) {
 export function recipientProblem(
   template: string,
   business: {
+    status: string;
     companyName: string;
     authorizedPerson: string | null;
     documentNo: string;
@@ -58,6 +59,7 @@ export function recipientProblem(
   },
   email: string,
 ) {
+  if (business.status === "BLOCKED") return "İşletme engelli olarak işaretlenmiş.";
   if (!isValidRecipientEmail(email))
     return "Geçersiz adres";
   if (!business.unsubscribeToken) return "Çıkış bağlantısı eksik";
