@@ -1,13 +1,22 @@
 "use server";
 
 import prisma from "@/lib/prisma";
-import { auth } from "@/auth";
+import { getReportAccess } from "@/lib/report-access";
 import { crmBlobToken } from "@/lib/crm-blob";
 import { put, del } from "@vercel/blob";
 import { revalidatePath } from "next/cache";
 import { crmResetPaused, crmResetMessage } from "@/lib/crm-reset-maintenance";
 
+async function mayManageLogo(categoryId?: string) {
+  const access = await getReportAccess();
+  if (!access?.isAdmin) return false;
+  if (categoryId === undefined) return access.allCategories;
+  return typeof categoryId === "string" && categoryId.trim().length > 0 &&
+    (access.allCategories || access.categoryIds.includes(categoryId));
+}
+
 export async function getLogoAction(): Promise<string | null> {
+  if (!await mayManageLogo()) return null;
   try {
     const setting = await prisma.systemSetting.findUnique({
       where: { category_key: { category: "corporate", key: "logo_url" } },
@@ -19,8 +28,7 @@ export async function getLogoAction(): Promise<string | null> {
 }
 
 export async function uploadLogoAction(formData: FormData, categoryId?: string): Promise<{ success: boolean; url?: string; error?: string }> {
-  const session = await auth();
-  if (!session?.user) return { success: false, error: "Yetkisiz erişim" };
+  if (!await mayManageLogo(categoryId)) return { success: false, error: "Bu logoyu yönetme yetkiniz yok." };
   if (await crmResetPaused()) return { success: false, error: crmResetMessage };
 
   const file = formData.get("logo") as File;
@@ -69,8 +77,7 @@ export async function uploadLogoAction(formData: FormData, categoryId?: string):
 }
 
 export async function deleteLogoAction(categoryId?: string): Promise<{ success: boolean; error?: string }> {
-  const session = await auth();
-  if (!session?.user) return { success: false, error: "Yetkisiz erişim" };
+  if (!await mayManageLogo(categoryId)) return { success: false, error: "Bu logoyu yönetme yetkiniz yok." };
   if (await crmResetPaused()) return { success: false, error: crmResetMessage };
 
   try {
