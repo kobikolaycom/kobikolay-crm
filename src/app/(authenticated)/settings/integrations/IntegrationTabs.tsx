@@ -116,7 +116,7 @@ export function IntegrationTabs() {
         setErrors(result.errors || {}); setNotice(result.error || "İşaretli alanları kontrol edin."); setTarget(null); return false;
       }
       if (action === "save" || !dirty) await load(tab, result.id || editor.id);
-      else setEditor({ ...editor, test: result.test });
+      else setEditor({ ...editor, version: result.version ?? editor.version, test: result.test });
       setNotice(action === "save" ? "Kaydedildi." : "Bağlantı testi tamamlandı.");
       if (action === "save") router.refresh();
       return true;

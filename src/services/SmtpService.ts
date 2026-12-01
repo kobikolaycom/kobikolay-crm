@@ -76,8 +76,13 @@ export async function editAccount(input: { id?: string; values: Fields; active: 
   if (testOnly) {
     // A test of unsaved credentials describes the draft only.
     if (old && sameConnection && !data.password && old.name === data.name && old.fromName === data.fromName &&
-        old.fromEmail === data.fromEmail && (old.replyTo || "") === data.replyTo && old.active === input.active) {
-      await prisma.smtpAccount.updateMany({ where: { id, updatedAt: old.updatedAt }, data: result });
+        old.fromEmail === data.fromEmail && (old.replyTo || "") === data.replyTo && old.active === input.active &&
+        old.dailyLimit === Number(data.dailyLimit) && (old.dkimSelector || "") === data.dkimSelector) {
+      const [saved] = await prisma.smtpAccount.updateManyAndReturn({
+        where: { id, updatedAt: old.updatedAt }, data: result, select: { updatedAt: true },
+      });
+      if (!saved) return { error: "Hesap değişti. Listeyi yenileyip tekrar deneyin." };
+      return { test: checked, version: saved.updatedAt.toISOString() };
     }
     return { test: checked };
   }
