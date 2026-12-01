@@ -21,3 +21,10 @@ test("conflicting companies cannot share a document just because both legacy ide
   const local = { email: "info@example.test", phone: "02125550123" };
   assert.equal(identityKey("ŞEKER İŞLETMESİ", local), identityKey("Şeker İşletmesi", { ...local, phone: "+90 212 555 01 23" }));
 });
+
+test("short forms accept an optional Instagram profile and reject post or unrelated URLs", () => {
+  assert.equal(prepareBusiness("SHORT", { ...input, instagramUrl: "@ornek.firma" }).instagramUrl, "https://www.instagram.com/ornek.firma/");
+  assert.throws(() => prepareBusiness("SHORT", { ...input, instagramUrl: "https://example.com/sahte/" }), /Instagram/);
+  assert.throws(() => prepareBusiness("SHORT", { ...input, instagramUrl: "https://instagram.com/p/abc/" }), /Instagram/);
+  assert.equal(prepareBusiness("TRAVEL_AGENCY", { ...input, instagramUrl: "@ornek" }).instagramUrl, null);
+});

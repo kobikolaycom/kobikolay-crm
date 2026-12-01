@@ -3,7 +3,7 @@ import type { BusinessFormType, Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
 import { AgencyAccessError, type AgencyActor } from "@/lib/agency-access";
 import {
-  discoveryEligibility, emailValue, foldDiscovery, openDiscoveryRecordSchema, phoneIdentity, phoneValue,
+  discoveryEligibility, instagramProfile, emailValue, foldDiscovery, openDiscoveryRecordSchema, phoneIdentity, phoneValue,
   type DiscoveryImportOutcome, type DiscoveryRow, type OpenDiscoveryRecord,
 } from "@/lib/discovery-data";
 import {
@@ -67,7 +67,7 @@ export function prepareDiscoveryBusiness(record:OpenDiscoveryRecord,type:Busines
   const input={companyName:record.companyName,phone:record.phone,email:record.email,address:record.address,province:record.province,district:record.district,website:record.website,sector:record.sector,documentNo};
   if(type==="TRAVEL_AGENCY")return {...prepareBusiness(type,input),sector:record.sector||null};
   const contacts=[{phone:record.phone||null,email:record.email||null,address:record.address||null,province:record.province||null,district:record.district||null}];
-  return {id:randomUUID(),companyName:record.companyName,documentNo:null,authorizedPerson:null,website:record.website||null,btkZone:null,sector:record.sector||null,contacts,matchKey:identityKey(record.companyName,contacts[0])};
+  return {id:randomUUID(),instagramUrl:instagramProfile(record.instagramUrl).url || null,companyName:record.companyName,documentNo:null,authorizedPerson:null,website:record.website||null,btkZone:null,sector:record.sector||null,contacts,matchKey:identityKey(record.companyName,contacts[0])};
 }
 
 function sameText(a:string|null|undefined,b:string|null|undefined) {
@@ -122,6 +122,7 @@ function mergeMissing(existing:SharedBusiness,candidate:SharedBusiness,confirmed
       next.contacts=[filled,...existing.contacts.slice(1)];
       next.website=existing.website||candidate.website;
       next.sector=existing.sector||candidate.sector;
+      next.instagramUrl=existing.instagramUrl||candidate.instagramUrl;
     }
   }
   return next;

@@ -5,7 +5,7 @@ import { X,Mail,Phone,MapPin,ExternalLink,Pencil,Plus,RefreshCw,Check,CalendarCl
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { BusinessFormValues } from "@/lib/business-forms";
-import { OSM_CREDIT,OSM_LICENSE,publicHttpUrl } from "@/lib/discovery-data";
+import { OSM_CREDIT,OSM_LICENSE,publicHttpUrl,instagramProfile } from "@/lib/discovery-data";
 import { stageLabels,type AgencySelection } from "@/lib/agency-list-params";
 import { agencyStatusLabels,callLabels,mailStateLabels,turkeyDate } from "@/lib/agency-labels";
 import type { AgencyListRow } from "@/services/agency-list";
@@ -25,8 +25,8 @@ type Person={name?:string|null;email?:string|null}|null|undefined;
 const personName=(person:Person)=>person?.name||person?.email||"Bilinmiyor";
 const areaClass="min-h-20 w-full rounded-md border border-slate-200 px-3 py-2 text-sm resize-y focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500";
 function commonValues(detail:Detail):BusinessFormValues {
-  const {companyName,documentNo,authorizedPerson,website,btkZone,sector,contacts}=detail.common;
-  return {companyName,documentNo:documentNo||"",authorizedPerson:authorizedPerson||"",website:website||"",btkZone:btkZone||"",sector:sector||"",
+  const {companyName,documentNo,authorizedPerson,website,instagramUrl,btkZone,sector,contacts}=detail.common;
+  return {companyName,instagramUrl:instagramUrl||"",documentNo:documentNo||"",authorizedPerson:authorizedPerson||"",website:website||"",btkZone:btkZone||"",sector:sector||"",
     phone:contacts[0]?.phone||"",email:contacts[0]?.email||"",address:contacts[0]?.address||"",province:contacts[0]?.province||"",district:contacts[0]?.district||""};
 }
 type TimelineItem={id:string;date:Date|string;title:string;actor:string;content:string;status?:string};
@@ -117,6 +117,7 @@ export function AgencyDetailPanel({row,initialCategoryId,categories,users,permis
     if(!process)return;
     void mutate({action,categoryId:process.categoryId,agencyId:process.id,...params},message,after);
   }
+  const instagram = instagramProfile(detail?.common.instagramUrl);
   const title=detail?.common.companyName||row.companyName;
   const currentCategory=categories.find(c=>c.id===categoryId);
   const attachCategories=categories.filter(c=>!detail?.memberships.some(member=>member.categoryId===c.id));
@@ -159,6 +160,7 @@ export function AgencyDetailPanel({row,initialCategoryId,categories,users,permis
                 <dl className="grid grid-cols-2 gap-x-3 gap-y-3 text-sm">
                   {([["Yetkili kişi",detail.common.authorizedPerson],["Sektör",detail.common.sector],["Belge no",detail.common.documentNo],["BTK bölgesi",detail.common.btkZone]] as const).map(([label,value])=><div key={label}><dt className="text-xs text-slate-500">{label}</dt><dd className="mt-0.5 break-words">{value||"—"}</dd></div>)}
                 </dl>
+                {detail.formType==="SHORT"&&instagram.url&&<a className="flex items-center gap-2 text-sm text-blue-700 break-all hover:underline" href={instagram.url} target="_blank" rel="noopener noreferrer"><ExternalLink className="size-4 shrink-0"/>Instagram: @{instagram.username}</a>}
                 {detail.common.website&&<div className="flex items-center gap-2 text-sm break-all text-slate-700"><ExternalLink className="size-4 shrink-0 text-slate-400"/>{detail.common.website}</div>}
                 {detail.common.contacts.map((contact,index)=><div key={index} className="border-t pt-3 space-y-2 text-sm">
                   {detail.common.contacts.length>1&&<p className="text-xs text-slate-500">İletişim {index+1}</p>}

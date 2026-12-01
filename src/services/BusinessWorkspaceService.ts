@@ -38,7 +38,7 @@ async function loadIdentity(actor: AgencyActor, identityId: string, agencyId?: s
   }] : []);
   const contacts = legacy?.contacts.map(({phone,email,address,province,district}) => ({phone,email,address,province,district})) || [];
   const shared: SharedBusiness = master ? toSharedBusiness(master) : {
-    id:legacy!.id,companyName:legacy!.companyName,documentNo:realDocument(legacy!.documentNo),
+    id:legacy!.id,instagramUrl:null,companyName:legacy!.companyName,documentNo:realDocument(legacy!.documentNo),
     authorizedPerson:legacy!.authorizedPerson,website:legacy!.website,btkZone:legacy!.btkZone,sector:legacy!.sector,
     contacts,matchKey:identityKey(legacy!.companyName,contacts[0]),
   };
@@ -51,8 +51,8 @@ export async function workspaceDetail(actor: AgencyActor, identityId: string, ca
   const chosen = categoryId && categoryId !== "all" ? identity.memberships.find(row => row.categoryId===categoryId) : undefined;
   if (categoryId && categoryId !== "all" && (!chosen || (agencyId && chosen.id!==agencyId)))
     throw new AgencyAccessError(404,"İşletme seçili kategoride bulunamadı.");
-  const {id,companyName,documentNo,authorizedPerson,website,btkZone,sector,contacts}=identity.shared;
-  const common={id,companyName,documentNo,authorizedPerson,website,btkZone,sector,contacts};
+  const {id,companyName,documentNo,authorizedPerson,website,instagramUrl,btkZone,sector,contacts}=identity.shared;
+  const common={id,companyName,documentNo,authorizedPerson,website,instagramUrl,btkZone,sector,contacts};
   const discoverySources=(await discoverySourcesForBusinesses(prisma,[id])).map(source=>source.record);
   const base = {
     common, discoverySources, version:identity.version, memberships:identity.memberships,

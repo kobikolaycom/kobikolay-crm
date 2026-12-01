@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Business, Prisma, BusinessFormType } from "@prisma/client";
 import { businessForms, formValues, missingRequiredFields, type BusinessFormValues } from "@/lib/business-forms";
-import { emailValue, phoneIdentity, phoneValue } from "@/lib/discovery-data";
+import { emailValue, phoneIdentity, phoneValue, instagramProfile } from "@/lib/discovery-data";
 
 export class BusinessInputError extends Error {}
 export type SharedContact = {
@@ -10,7 +10,7 @@ export type SharedContact = {
 };
 export type SharedBusiness = {
   id: string; companyName: string; documentNo: string | null; authorizedPerson: string | null;
-  website: string | null; btkZone: string | null; sector: string | null;
+  instagramUrl: string | null; website: string | null; btkZone: string | null; sector: string | null;
   contacts: SharedContact[]; matchKey: string | null;
 };
 type Tx = Prisma.TransactionClient;
@@ -71,6 +71,13 @@ function validateContacts(contacts: SharedContact[]) {
   }
 }
 
+function instagramUrl(value?: string) {
+  if (!value?.trim()) return null;
+  const { url } = instagramProfile(value);
+  if (!url || value.length > 300) throw new BusinessInputError("Geçerli bir Instagram profil bağlantısı veya kullanıcı adı girin.");
+  return url;
+}
+
 export function prepareBusiness(formType: BusinessFormType, input: BusinessFormValues): SharedBusiness {
   const values = formValues(formType, input);
   const missing = missingRequiredFields(formType, values);
@@ -83,7 +90,7 @@ export function prepareBusiness(formType: BusinessFormType, input: BusinessFormV
   const matchKey = identityKey(companyName, contacts[0]);
   if (!documentNo && !matchKey) throw new BusinessInputError("Eşleştirme için geçerli e-posta ve telefon gerekli.");
   return {
-    id: randomUUID(), companyName, documentNo,
+    id: randomUUID(), companyName, documentNo, instagramUrl: instagramUrl(values.instagramUrl),
     authorizedPerson: nullable(values.authorizedPerson), website: nullable(values.website),
     btkZone: nullable(values.btkZone), sector: nullable(values.sector), contacts, matchKey,
   };
@@ -118,7 +125,7 @@ export async function findIdentityCandidates(db: Tx, inputs: SharedBusiness[]) {
 
 export function businessCreateData(business: SharedBusiness): Prisma.BusinessCreateManyInput {
   return {
-    id: business.id, companyName: business.companyName, documentNo: business.documentNo,
+    id: business.id, companyName: business.companyName, documentNo: business.documentNo, instagramUrl: business.instagramUrl,
     authorizedPerson: business.authorizedPerson, website: business.website, btkZone: business.btkZone,
     sector: business.sector, matchKey: business.matchKey, contacts: business.contacts,
   };
@@ -141,7 +148,7 @@ export async function ensureBusinessForAgency(tx: Tx, id: string): Promise<Share
   if (agency.business) return toSharedBusiness(agency.business);
   const contacts = agency.contacts.map(({ phone, email, address, province, district }) => ({ phone, email, address, province, district }));
   const business: SharedBusiness = {
-    id: randomUUID(), companyName: agency.companyName, documentNo: realDocument(agency.documentNo),
+    id: randomUUID(), instagramUrl: null, companyName: agency.companyName, documentNo: realDocument(agency.documentNo),
     authorizedPerson: agency.authorizedPerson, website: agency.website, btkZone: agency.btkZone,
     sector: agency.sector, contacts, matchKey: identityKey(agency.companyName, contacts[0]),
   };
@@ -205,6 +212,7 @@ export async function changeBusinessForm(tx: Tx, business: SharedBusiness, formT
   const keys = new Set(businessForms[formType].fields.map(field => field.key));
   const current = business.contacts[0] || { phone: null, email: null, address: null, province: null, district: null };
   const next = { ...business, companyName: values.companyName!, authorizedPerson: nullable(values.authorizedPerson) };
+  if (keys.has("instagramUrl") && input.instagramUrl !== undefined) next.instagramUrl = instagramUrl(values.instagramUrl);
   if (keys.has("documentNo")) {
     next.documentNo = realDocument(values.documentNo);
     if (!next.documentNo) throw new BusinessInputError("Belge numarası gerekli.");

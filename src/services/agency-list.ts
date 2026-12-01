@@ -27,7 +27,7 @@ function categoryScope(filters: AgencyListFilters) {
     SELECT a.id AS membership_id, COALESCE(a.business_id, a.id) AS identity_id, a.category_id,
       ${common("company_name")} AS company_name, ${document(common("document_no"))} AS document_no,
       ${common("authorized_person")} AS authorized_person, ${common("website")} AS website,
-      ${common("btk_zone")} AS btk_zone, ${common("sector")} AS sector,
+      m.instagram_url, ${common("btk_zone")} AS btk_zone, ${common("sector")} AS sector,
       COALESCE(m.contacts, c.contacts, '[]'::jsonb) AS contacts,
       a.created_at, a.last_interaction_at, a.last_call_at, a.representative_id,
       a.sales_stage::text, a.status::text AS status, a.is_unsubscribed
@@ -41,7 +41,7 @@ function categoryScope(filters: AgencyListFilters) {
       ${allowed === undefined ? empty : sql`AND a.category_id = ANY(${allowed}::text[])`}
     ${all && allowed === undefined ? sql`
       UNION ALL SELECT NULL::text, m.id, NULL::text, m.company_name, m.document_no,
-        m.authorized_person, m.website, m.btk_zone, m.sector, m.contacts, m.created_at,
+        m.authorized_person, m.website, m.instagram_url, m.btk_zone, m.sector, m.contacts, m.created_at,
         NULL::timestamp, NULL::timestamp, NULL::text, NULL::text, NULL::text, false
       FROM businesses m WHERE NOT EXISTS (SELECT 1 FROM agencies a WHERE a.business_id=m.id)
     ` : empty}
@@ -221,7 +221,7 @@ function order(filters: AgencyListFilters) {
 export type MembershipChoice = { id: string; categoryId: string; name: string; formType: "SHORT" | "TRAVEL_AGENCY" };
 export type AgencyListRow = {
   id: string; businessId: string; agencyId: string | null; companyName: string; documentNo: string | null;
-  authorizedPerson: string | null; website: string | null; btkZone: string | null; sector: string | null;
+  authorizedPerson: string | null; website: string | null; instagramUrl: string | null; btkZone: string | null; sector: string | null;
   contacts: SharedContact[]; province: string | null; district: string | null; memberships: MembershipChoice[];
   representativeId: string | null; representativeName: string | null; salesStage: string | null;
   status: string | null; isUnsubscribed: boolean; mailStatus: string | null; mailInteraction: string | null;
@@ -236,7 +236,7 @@ function rowProjection(filters: AgencyListFilters) {
   const date = (col: Prisma.Sql) => member(sql`to_char(${col},'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`);
   return sql`r.row_id AS id,r.identity_id AS "businessId",${member(sql`r.membership_id`)} AS "agencyId",
     r.company_name AS "companyName",r.document_no AS "documentNo",r.authorized_person AS "authorizedPerson",
-    r.website,r.btk_zone AS "btkZone",r.sector,r.contacts,r.province,r.district,
+    r.website,r.instagram_url AS "instagramUrl",r.btk_zone AS "btkZone",r.sector,r.contacts,r.province,r.district,
     COALESCE(mc.memberships,'[]'::jsonb) AS memberships,
     ${member(sql`r.representative_id`)} AS "representativeId",${member(sql`r.representative_name`)} AS "representativeName",
     ${member(sql`r.sales_stage`)} AS "salesStage",${member(sql`r.status`)} AS status,

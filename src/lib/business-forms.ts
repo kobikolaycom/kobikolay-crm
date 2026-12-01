@@ -4,7 +4,7 @@ export type { BusinessFormType };
 
 export type BusinessFieldKey =
   | "companyName" | "documentNo" | "authorizedPerson" | "phone" | "email"
-  | "address" | "province" | "district" | "website" | "btkZone" | "sector";
+  | "address" | "province" | "district" | "website" | "btkZone" | "sector" | "instagramUrl";
 
 export type BusinessFormValues = Partial<Record<BusinessFieldKey, string>>;
 
@@ -68,6 +68,7 @@ export const businessForms: Record<BusinessFormType, {
     fields: [company, address, phone, email, person,
       { key: "sector", label: "Sektör", required: false, format: "Sektör adı (metin)", example: "Sağlık", placeholder: "Örn: Sağlık, Lojistik", width: 30 },
       { key: "province", label: "İl", required: false, format: "İl adı", example: "İstanbul", placeholder: "Örn: İstanbul", width: 20 },
+      { key: "instagramUrl", label: "Instagram adresi", required: false, format: "Instagram profil bağlantısı veya @kullanıcı adı", example: "https://www.instagram.com/ornek.firma/", placeholder: "@firma veya profil bağlantısı", width: 45 },
     ],
   },
 };

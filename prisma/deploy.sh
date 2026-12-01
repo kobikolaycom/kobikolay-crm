@@ -22,6 +22,7 @@ if [ -n "${CRM_YENI_DATABASE_URL:-}" ] && [ "${VERCEL_ENV:-}" = production ]; th
   npx --no-install prisma db execute --schema prisma/schema.prisma --file prisma/migrations/20261201_business_workspace/migration.sql
   npx --no-install prisma db execute --schema prisma/schema.prisma --file prisma/migrations/20261202_business_identity_lookup/migration.sql
   npx --no-install prisma db execute --schema prisma/schema.prisma --file prisma/migrations/20261201_business_discovery/migration.sql
+  npx --no-install prisma db execute --schema prisma/schema.prisma --file prisma/migrations/20261202_short_business_instagram/migration.sql
   exit 0
 fi
 if [ "${VERCEL_ENV:?Missing Vercel deployment environment}" = production ]; then
@@ -35,3 +36,4 @@ npx --no-install prisma db execute --schema prisma/schema.prisma --file prisma/m
 npx --no-install prisma db execute --schema prisma/schema.prisma --file prisma/migrations/20261201_business_workspace/migration.sql
 npx --no-install prisma db execute --schema prisma/schema.prisma --file prisma/migrations/20261202_business_identity_lookup/migration.sql
 npx --no-install prisma db execute --schema prisma/schema.prisma --file prisma/migrations/20261201_business_discovery/migration.sql
+npx --no-install prisma db execute --schema prisma/schema.prisma --file prisma/migrations/20261202_short_business_instagram/migration.sql
