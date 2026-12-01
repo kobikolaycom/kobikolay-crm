@@ -426,6 +426,22 @@ async function main() {
   await recordFeedback("admin", pacedJob.email, "REJECTED", different.id);
   assert.equal((await prisma.bulkJob.findUniqueOrThrow({where:{id:different.id}})).state, "REJECTED");
   console.log("SMTP'den okunan Message-ID ile doğru gönderim eşleşti; eski gönderim numarası desteği geçti PASS");
+  await changePause(actor.id, false);
+  const revokedSelection = { ...sharedSelection, ids: [businesses[50].id] };
+  const approved = await inspectSelection(prisma, revokedSelection, actor.id);
+  await confirmRun(revokedSelection, actor.id, uuid(), approved.signature);
+  const limitedRole = await prisma.role.create({
+    data: { name: "Sınırlı yönetici", permissions: ["*"], reportAllCategories: false, reportCategoryIds: [] },
+  });
+  await prisma.user.update({ where: { id: actor.id }, data: { roleId: limitedRole.id } });
+  now = new Date("2027-03-01T10:00:00+03:00");
+  const attemptsBeforeRevocation = recipientAttempts;
+  await tick();
+  const revoked = await prisma.bulkJob.findFirstOrThrow({ where: { agencyId: businesses[50].id } });
+  assert.equal(revoked.state, "SKIPPED");
+  assert.match(revoked.detail, /yetkisi kaldırıldı/);
+  assert.equal(recipientAttempts, attemptsBeforeRevocation);
+  console.log("Onaydan sonra kategori yetkisi kaldırılınca SMTP'ye ulaşmadan atlandı PASS");
 }
 main()
   .catch((e) => {

@@ -1,5 +1,6 @@
 import { auth } from "@/auth";
 import prisma from "@/lib/prisma";
+import { agencyRolePermissions } from "@/lib/agency-role";
 import { businessCategoryOrder } from "@/services/BusinessCategoryService";
 
 export class AgencyAccessError extends Error {
@@ -13,14 +14,9 @@ export async function agencyActor(userId?: string) {
     select: { id:true, name:true, agencyListPreferences:true, role:{select:{ name:true,permissions:true,reportAllCategories:true,reportCategoryIds:true }} },
   });
   if (!user) return null;
-  const admin = user.role.name === "Super Admin";
-  const can = (permission: string) => admin || user.role.permissions.includes("*") || user.role.permissions.includes(permission);
   return {
     id:user.id, name:user.name, preferences:user.agencyListPreferences,
-    canView: can("agents:view") || can("agents:edit"), canEdit:can("agents:edit"),
-    canExport:can("agents:export"), canImport:admin || user.role.permissions.includes("*"),
-    canDelete:admin, canMail:can("campaigns:manage"),
-    allowedCategoryIds:admin || user.role.reportAllCategories ? undefined : user.role.reportCategoryIds,
+    ...agencyRolePermissions(user.role),
   };
 }
 export type AgencyActor = NonNullable<Awaited<ReturnType<typeof agencyActor>>>;

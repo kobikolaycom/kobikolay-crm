@@ -23,6 +23,7 @@ function fixture(permissions, allCategories = false, active = true, name = "Sın
     agency: { updateMany: async query => { writes.push(["migrate", query]); return { count: 2 }; } },
   };
   const access = load("lib/agency-access.ts", {
+    "@/lib/agency-role": load("lib/agency-role.ts", {}),
     "@/auth": { auth: async () => ({ user: { id: "user" } }) }, "@/lib/prisma": { default: db },
     "@/services/BusinessCategoryService": {},
   });

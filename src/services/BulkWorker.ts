@@ -16,6 +16,7 @@ import { MailService, MailDeliveryError } from "./MailService";
 import { getBaseUrl } from "@/lib/utils";
 import { renderBulkEmail } from "@/lib/bulk/email";
 import { bulkMessageId, parseBulkMessageId } from "@/lib/bulk/message-id";
+import { mayDispatchToCategory } from "@/lib/agency-role";
 
 type Tx = Prisma.TransactionClient;
 async function pause(tx: Tx, actor: string, reason: string) {
@@ -297,16 +298,7 @@ export async function workOne(
       ]);
       let detail = "";
       let state = "SENT";
-      if (
-        !owner?.isActive ||
-        !(
-          owner.role.name === "Super Admin" ||
-          owner.role.permissions.includes("*") ||
-          (owner.role.permissions.includes("campaigns:manage") &&
-            (owner.role.reportAllCategories ||
-              owner.role.reportCategoryIds.includes(job.categoryId)))
-        )
-      )
+      if (!owner?.isActive || !mayDispatchToCategory(owner.role, job.categoryId))
         detail = "Başlatma yetkisi kaldırıldı.";
       else if (
         !business ||
