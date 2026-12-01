@@ -6,11 +6,20 @@ import {
 import { DiscoveryProviderError } from "./google-places";
 import { turkeyBoundaryIds,turkeyDistrictChoices } from "./tr-boundaries";
 
-// This independent provider explicitly permits low-volume commercial use.
-// Keep the existing CRM-wide budget; do not rotate endpoints to evade limits.
-export const OVERPASS_ENDPOINT = "https://overpass.private.coffee/api/interpreter";
+// Turkey is part of the Geofabrik Europe extract. The regional service
+// explicitly permits low-volume commercial use, without an API key.
+// Keep the worldwide provider for other countries. Selection is geographic,
+// never a retry/failover after a provider refuses or times out.
+export const OVERPASS_TURKEY_ENDPOINT = "https://ovp.dresel.systems/api/interpreter";
+export const OVERPASS_WORLD_ENDPOINT = "https://overpass.private.coffee/api/interpreter";
 export const OVERPASS_QUERY_SECONDS = 18;
 export const OVERPASS_REQUEST_MS = 42000; // Includes upstream admission/queue time and response transfer; route has 60s.
+const CACHE_TTL_MS=5*60*1000;
+const CACHE_LIMIT=32;
+// Cache successful, public-only observations briefly, per running worker. This
+// keeps repeated identical searches off the shared service; tokens are always
+// issued separately per CRM user. Failures are never cached or retried.
+const openCache=new WeakMap<typeof fetch,Map<string,{expiresAt:number;rows:OpenDiscoveryRecord[]}>>();
 const businessTags = ["amenity","shop","office","craft","healthcare","tourism","leisure","industrial","club","sport"];
 // Aliases supplement name and arbitrary OSM tag search; the UI never restricts
 // the user's search text to a predefined set of occupations.
@@ -171,23 +180,29 @@ export async function limitedJson(response:Response, maxBytes:number) {
 
 export async function searchOpenPlaces(search:DiscoverySearch,researchSite:boolean,signal?:AbortSignal,fetcher:typeof fetch=fetch) {
   const query=openPlacesQuery(search);
+  const regional=search.country==="TR";
+  const endpoint=regional?OVERPASS_TURKEY_ENDPOINT:OVERPASS_WORLD_ENDPOINT;
+  const provider=regional?"dresel-europe":"private.coffee";
+  if(signal?.aborted)throw new DiscoveryProviderError(499,"Tarama durduruldu.");
+  let cache=openCache.get(fetcher);
+  if(!cache){cache=new Map();openCache.set(fetcher,cache);}
+  const cacheKey=JSON.stringify([endpoint,search.country,search.province,search.district,search.neighborhood,search.query,search.limit,researchSite]);
+  const cached=cache.get(cacheKey);
+  if(cached&&cached.expiresAt>Date.now())return cached.rows.map(row=>({...row}));
+  if(cached)cache.delete(cacheKey);
   const started=Date.now(),timeout=AbortSignal.timeout(OVERPASS_REQUEST_MS);
   const requestSignal=signal?AbortSignal.any([signal,timeout]):timeout;
   let stage:"headers"|"body"="headers";
-  // Both standard methods are supported. Small, non-sensitive sector queries
-  // use GET after repeated POST timeouts; other/free-text searches use POST
-  // to avoid placing user-supplied names in URLs. Never retry on a refusal.
-  const params=new URLSearchParams({data:query}),encoded=params.toString();
-  const useGet=aliases.some(alias=>alias.words.includes(foldDiscovery(search.query)))&&encoded.length<=1800;
-  const method=useGet?"GET":"POST";
-  const log=(reason:string,detail:Record<string,string|number>={})=>console.warn("[discovery/overpass]",{provider:"private.coffee",reason,stage,method,elapsedMs:Date.now()-started,...detail});
+  // Standard form-encoded POST keeps all user search terms out of URLs.
+  const method="POST";
+  const log=(reason:string,detail:Record<string,string|number>={})=>console.warn("[discovery/overpass]",{provider,reason,stage,method,elapsedMs:Date.now()-started,...detail});
   const fail=(status:number,message:string,reason:string,detail?:Record<string,string|number>):never=>{
     log(reason,detail);throw new DiscoveryProviderError(status,message);
   };
   try {
     if(requestSignal.aborted)throw requestSignal.reason;
-    const result=await fetcher(useGet?OVERPASS_ENDPOINT+"?"+encoded:OVERPASS_ENDPOINT,{method,headers:{...(useGet?{}:{"Content-Type":"application/x-www-form-urlencoded; charset=UTF-8"}),"Accept":"application/json","User-Agent":"KobiKolayCRMDiscovery/1.2 (+https://kobikolay.com/)"},
-      ...(useGet?{}:{body:params}),signal:requestSignal,cache:"no-store",redirect:"error"});
+    const result=await fetcher(endpoint,{method,headers:{"Content-Type":"application/x-www-form-urlencoded; charset=UTF-8","Accept":"application/json","User-Agent":"KobiKolayCRMDiscovery/1.3 (+https://kobikolay.com/)"},
+      body:new URLSearchParams({data:query}),signal:requestSignal,cache:"no-store",redirect:"error"});
     stage="body";
     if(!result.ok){
       await result.body?.cancel().catch(()=>{});
@@ -219,11 +234,19 @@ export async function searchOpenPlaces(search:DiscoverySearch,researchSite:boole
       if(row&&!records.some(existing=>sameDiscoveryPlace(existing,row)))records.push(row);
       if(records.length===search.limit)break;
     }
-    console.info("[discovery/overpass]",{provider:"private.coffee",reason:"ok",elapsedMs:Date.now()-started,count:records.length});
+    if(!requestSignal.aborted){
+      if(cache.size>=CACHE_LIMIT){const oldest=cache.keys().next();if(!oldest.done)cache.delete(oldest.value);}
+      cache.set(cacheKey,{expiresAt:Date.now()+CACHE_TTL_MS,rows:records.map(row=>({...row}))});
+    }
+    console.info("[discovery/overpass]",{provider,reason:"ok",elapsedMs:Date.now()-started,count:records.length});
     return records;
   } catch(error) {
     if(signal?.aborted)throw new DiscoveryProviderError(499,"Tarama durduruldu.");
-    if(timeout.aborted||(error instanceof Error&&error.name==="TimeoutError"))return fail(504,"Açık veri bağlantısı zaman aşımına uğradı. Hizmet şu anda yavaş; biraz sonra yeniden deneyin.","client_timeout");
+    if(timeout.aborted||(error instanceof Error&&error.name==="TimeoutError"))return fail(504,
+      stage==="headers"
+        ? `Açık veri bağlantısı zaman aşımına uğradı. Sağlayıcıdan ${OVERPASS_REQUEST_MS/1000} saniye içinde HTTP yanıtı alınamadı. Bölgeyi veya kayıt sayısını değiştirmek bağlantı sorununu çözmeyebilir.`
+        : "Açık veri sağlayıcısının yanıtı alınırken zaman aşımı oluştu. Daha sonra yeniden deneyin.",
+      "client_timeout");
     if(error instanceof DiscoveryProviderError)throw error;
     if(error instanceof SyntaxError)return fail(502,"Açık veri sağlayıcısı okunamayan bir yanıt döndürdü. Daha sonra yeniden deneyin.","invalid_json");
     const cause=error instanceof Error?error.cause:undefined;

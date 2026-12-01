@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { DiscoveryLocationSelect } from "./DiscoveryLocationSelect";
 import { businessForms,type BusinessFormType } from "@/lib/business-forms";
 import {
-  DISCOVERY_LIMIT,discoveryEligibility,discoverySearchSchema,foldDiscovery,GOOGLE_SETTINGS_PATH,mapSearchLink,OSM_CREDIT,OSM_LICENSE,
+  DISCOVERY_LIMIT,discoveryEligibility,discoverySearchSchema,foldDiscovery,GOOGLE_SETTINGS_PATH,mapSearchLink,OSM_CREDIT,OSM_LICENSE,OSM_TURKEY_PROVIDER_TERMS,OSM_WORLD_PROVIDER_TERMS,
   type DiscoveryImportOutcome,type DiscoveryRow,type DiscoverySearch,type GooglePlacePreview,type LocationChoice,type WebsiteState,
 } from "@/lib/discovery-data";
 
@@ -191,7 +191,7 @@ export function DiscoveryClient({categories,canExport,googleConfigured,countries
           <div className="flex flex-wrap gap-2 shrink-0"><Button type="submit" disabled={!queryValid||disableSearch} className="bg-blue-600 hover:bg-blue-700">{running?<Loader2 className="size-4 animate-spin"/>:<Search className="size-4"/>} Taramayı başlat</Button><Button type="button" variant="outline" disabled={!running} onClick={stop}><Square className="size-3.5"/> Durdur</Button></div>
         </div>
       </form>
-      <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs leading-5 text-slate-600"><p>Kaynak: <a href={OSM_LICENSE} target="_blank" rel="noopener noreferrer" className="font-medium text-blue-700 hover:underline">{OSM_CREDIT}</a> (ODbL) · <a href="https://overpass.private.coffee/" target="_blank" rel="noopener noreferrer" className="text-blue-700 hover:underline">Overpass kullanım / gizlilik koşulları</a>. Sonuçlar bölgedeki veri kapsamına bağlıdır; tek aramada en fazla {DISCOVERY_LIMIT} kayıt alınır.</p><span className="shrink-0">Kamuya açık bilgi, gönderim izni değildir.</span></div>
+      <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs leading-5 text-slate-600"><p>Kaynak: <a href={OSM_LICENSE} target="_blank" rel="noopener noreferrer" className="font-medium text-blue-700 hover:underline">{OSM_CREDIT}</a> (ODbL) · <a href={search.country==="TR"?OSM_TURKEY_PROVIDER_TERMS:OSM_WORLD_PROVIDER_TERMS} target="_blank" rel="noopener noreferrer" className="text-blue-700 hover:underline">Overpass kullanım / gizlilik koşulları</a>. Sonuçlar bölgedeki veri kapsamına bağlıdır; tek aramada en fazla {DISCOVERY_LIMIT} kayıt alınır. Aramalarda kişisel veya gizli bilgi kullanmayın.</p><span className="shrink-0">Kamuya açık bilgi, gönderim izni değildir.</span></div>
     </section>
 
     <section className="rounded-xl border border-slate-200 bg-white px-4 py-3 sm:px-5 space-y-3" aria-label="Google Places konum kontrolü">

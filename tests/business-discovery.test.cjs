@@ -110,8 +110,8 @@ test("open-data provider preserves only observed fields, deduplicates and fails 
   let calls=0;
   const count=(total="1")=>({type:"count",tags:{total}});
   const fetcher=async(url,options)=>{
-    calls++;assert.equal(url.split("?")[0],"https://overpass.private.coffee/api/interpreter");
-    assert.equal(options.cache,"no-store");assert.match(options.method==="GET"?new URL(url).searchParams.get("data"):options.body.get("data"),/out tags 50/);
+    calls++;assert.equal(url,osm.OVERPASS_TURKEY_ENDPOINT);
+    assert.equal(options.cache,"no-store");assert.equal(options.method,"POST");assert.match(options.body.get("data"),/out tags 50/);
     return Response.json({elements:[count(),count(),count(),point(1,tags),point(2,tags,"way"),point(3,{name:"Çağrı Fixture",office:"it"})]});
   };
   const rows=await osm.searchOpenPlaces(search,true,undefined,fetcher);
@@ -130,7 +130,8 @@ test("Overpass has a bounded timeout including admission time and distinct actio
   assert.ok(osm.OVERPASS_REQUEST_MS >= (osm.OVERPASS_QUERY_SECONDS+15)*1000);
   assert.ok(osm.OVERPASS_REQUEST_MS<60000);
   const cases=[
-    [async()=>{throw new DOMException("elapsed","TimeoutError");},504,/bağlantısı zaman aşımına/],
+    [async()=>{throw new DOMException("elapsed","TimeoutError");},504,/Sağlayıcıdan 42 saniye içinde HTTP yanıtı alınamadı/],
+    [async()=>new Response(new ReadableStream({start(controller){controller.error(new DOMException("elapsed","TimeoutError"));}})),504,/yanıtı alınırken zaman aşımı/],
     [async()=>{throw new TypeError("fetch failed",{cause:{code:"ENOTFOUND"}});},503,/ağ bağlantısı kurulamadı/],
     [async()=>new Response("html",{status:200}),502,/okunamayan bir yanıt/],
     [async()=>new Response("busy",{status:504}),504,/HTTP 504/],
@@ -150,20 +151,46 @@ test("Overpass has a bounded timeout including admission time and distinct actio
   await assert.rejects(osm.searchOpenPlaces(search,false,controller.signal,async()=>assert.fail("Cancelled request should not reach provider")),error=>error.status===499);
 });
 
-test("compact non-sensitive sector scans use the documented GET method while free-text names stay in POST",async()=>{
+test("Turkish searches use the regional endpoint and overseas searches keep the worldwide endpoint; all terms stay in POST",async()=>{
   const counts=[{type:"count",tags:{total:"1"}},{type:"count",tags:{total:"1"}}];
   const target={...search,province:"Ankara",district:"Çankaya",neighborhood:"",query:"hastane",limit:5};
   let calls=0;
   await osm.searchOpenPlaces(target,false,undefined,async(url,options)=>{
-    calls++;assert.equal(options.method,"GET");assert.equal(options.body,undefined);
-    const query=new URL(url).searchParams.get("data");assert.equal(query,osm.openPlacesQuery(target));
-    assert.ok(url.length<1800);return Response.json({elements:counts});
+    calls++;assert.equal(url,osm.OVERPASS_TURKEY_ENDPOINT);assert.equal(options.method,"POST");
+    assert.equal(options.body.get("data"),osm.openPlacesQuery(target));assert.equal(new URL(url).search,"");
+    return Response.json({elements:counts});
   });
   await osm.searchOpenPlaces({...target,query:"Örnek İşletme"},false,undefined,async(url,options)=>{
-    calls++;assert.equal(url,osm.OVERPASS_ENDPOINT);assert.equal(options.method,"POST");assert.equal(new URL(url).search,"");
+    calls++;assert.equal(url,osm.OVERPASS_TURKEY_ENDPOINT);assert.equal(options.method,"POST");assert.equal(new URL(url).search,"");
     assert.match(options.body.get("data"),/\.named/);return Response.json({elements:counts});
   });
-  assert.equal(calls,2);
+  await osm.searchOpenPlaces({...target,country:"NL",province:"Noord-Holland",district:"Amsterdam"},false,undefined,async(url,options)=>{
+    calls++;assert.equal(url,osm.OVERPASS_WORLD_ENDPOINT);assert.equal(options.method,"POST");
+    assert.match(options.body.get("data"),/\.country out count/);return Response.json({elements:[...counts,counts[0]]});
+  });
+  assert.equal(calls,3);
+});
+
+test("successful identical public queries use a short worker cache without mixing scopes, and rejected requests stay uncached",async()=>{
+  const target={...search,province:"Ankara",district:"Çankaya",neighborhood:"",query:"hastane",limit:5};
+  const counts=[{type:"count",tags:{total:"1"}},{type:"count",tags:{total:"1"}}];
+  let calls=0;
+  const fetcher=async()=>{calls++;return Response.json({elements:[...counts,point(99,{name:"Test Hastanesi",amenity:"hospital",website:"https://hospital.example.test/"})]});};
+  const first=await osm.searchOpenPlaces(target,false,undefined,fetcher);
+  first[0].companyName="Modified by caller";
+  const repeat=await osm.searchOpenPlaces(target,false,undefined,fetcher);
+  assert.equal(calls,1);assert.equal(repeat[0].companyName,"Test Hastanesi");
+  assert.equal((await osm.searchOpenPlaces(target,true,undefined,fetcher))[0].websiteState,"pending");
+  await osm.searchOpenPlaces({...target,district:"Keçiören"},false,undefined,fetcher);
+  await osm.searchOpenPlaces({...target,limit:10},false,undefined,fetcher);
+  assert.equal(calls,4);
+  const controller=new AbortController();controller.abort();
+  await assert.rejects(osm.searchOpenPlaces(target,false,controller.signal,fetcher),error=>error.status===499);
+  assert.equal(calls,4);
+  let failures=0;const busy=async()=>{failures++;return new Response("busy",{status:429});};
+  await assert.rejects(osm.searchOpenPlaces(target,false,undefined,busy),error=>error.status===429);
+  await assert.rejects(osm.searchOpenPlaces(target,false,undefined,busy),error=>error.status===429);
+  assert.equal(failures,2);
 });
 
 test("source parsing preserves real phone, public mailbox and Instagram profile; no invented contact",()=>{
