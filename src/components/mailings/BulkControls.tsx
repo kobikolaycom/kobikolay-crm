@@ -137,6 +137,7 @@ export function BulkControls() {
                   required
                   className="block border p-1 w-24"
                   type="number"
+                  min={key === "minSeconds" || key === "maxSeconds" ? 60 : undefined}
                   name={key}
                   defaultValue={data.policy[key as keyof typeof labels]}
                 />

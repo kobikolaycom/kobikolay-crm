@@ -189,7 +189,7 @@ async function main() {
         finishedAt: date,
       })),
     });
-  await seed(149, "SENT", new Date(+now - 1000));
+  await seed(149, "SENT", new Date(+now - 61000));
   await tick();
   assert.equal(received, 1);
   await next();
@@ -246,8 +246,8 @@ async function main() {
   assert.equal(received, 4);
   console.log("T-6 PASS");
   await next();
-  await seed(47, "SENT", new Date(+now - 2000), "history");
-  await seed(3, "REJECTED", new Date(+now - 1000), "history");
+  await seed(47, "SENT", new Date(+now - 62000), "history");
+  await seed(3, "REJECTED", new Date(+now - 61000), "history");
   await tick();
   assert.ok((await prisma.bulkPolicy.findUnique({ where: { id: 1 } })).paused);
   await changePause(actor.id, false);
@@ -382,6 +382,30 @@ async function main() {
   }});
   assert.equal((await inspectSelection(prisma, historyInput, actor.id)).recipients.length, 0);
   console.log("Tek seçim, eşzamanlı onay, eski kuyruk ve eski kampanyada şablon/adres tekrarı engellendi PASS");
+  const previous = await prisma.bulkJob.findFirstOrThrow({
+    where:{ templateId:sharedTemplate.id,state:"SENT" }, select:{ finishedAt:true },
+  });
+  const pacedRun = { ...sharedSelection, ids: [businesses[9].id] };
+  await changePause(actor.id, false);
+  const pacedSnapshot = await inspectSelection(prisma, pacedRun, actor.id);
+  await confirmRun(pacedRun, actor.id, uuid(), pacedSnapshot.signature);
+  // Simulate a pre-upgrade policy and its already scheduled callback.
+  await prisma.bulkPolicy.update({ where:{ id:1 }, data:{
+    minSeconds:1, maxSeconds:2, nextAt:new Date(+previous.finishedAt + 1000),
+  } });
+  const attemptsBeforePacing = recipientAttempts;
+  now = new Date(+previous.finishedAt + 2000);
+  assert.equal(await tick(), 58);
+  assert.equal(recipientAttempts, attemptsBeforePacing);
+  now = new Date(+previous.finishedAt + 60000);
+  assert.equal(await tick(), 60);
+  assert.equal(recipientAttempts, attemptsBeforePacing + 1);
+  const edge = new Date("2027-02-05T17:59:50+03:00");
+  const shortForecast = await inspectSelection(prisma, {
+    ...sharedSelection, ids:businesses.slice(12,15).map(row=>row.id),
+  }, actor.id, edge);
+  assert.equal(shortForecast.today, 1);
+  console.log("Eski 1–2 saniyelik ayarda işçi ve önizleme 60 saniyelik alt sınırı korudu PASS");
 }
 main()
   .catch((e) => {

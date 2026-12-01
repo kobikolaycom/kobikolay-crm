@@ -9,6 +9,8 @@ import {
   windowStart,
   recipientProblem,
   isValidRecipientEmail,
+  minimumIntervalSeconds,
+  safeInterval,
 } from "@/lib/bulk/policy";
 
 export class BulkError extends Error {}
@@ -52,6 +54,18 @@ export async function usedTemplateAddresses(
 }
 
 export const repeatedAddressReason = "Bu şablon aynı e-posta adresi için seçildi, kuyruğa alındı veya gönderildi.";
+
+// Apply the minimum even to a queue whose old settings scheduled the next
+// callback too early. The worker may be invoked several times in one minute.
+export async function earliestAfterLastAttempt(db: Prisma.TransactionClient) {
+  const last = await db.bulkJob.findFirst({
+    where: { attemptedAt: { not: null } }, orderBy: { attemptedAt: "desc" },
+    select: { attemptedAt: true, finishedAt: true },
+  });
+  return last?.attemptedAt
+    ? Math.max(+last.attemptedAt, +(last.finishedAt || last.attemptedAt)) + minimumIntervalSeconds * 1000
+    : 0;
+}
 
 export async function inspectSelection(
   db: Prisma.TransactionClient,
@@ -157,7 +171,8 @@ export async function inspectSelection(
     }
   }
   const attemptedAt = { gte: dayStart(now) };
-  const [all, categoryCounts, groups, pending, senders] = await Promise.all([
+  const [earliestAttempt, all, categoryCounts, groups, pending, senders] = await Promise.all([
+    earliestAfterLastAttempt(db),
     db.bulkJob.count({ where: { attemptedAt } }),
     db.bulkJob.groupBy({
       by: ["categoryId"],
@@ -206,7 +221,8 @@ export async function inspectSelection(
     remaining: recipients.length,
   };
   const schedule: { date: string; count: number }[] = [];
-  let day = new Date(Math.max(+now, +(policy.nextAt || now)));
+  const { maxSeconds } = safeInterval(policy.minSeconds, policy.maxSeconds);
+  let day = new Date(Math.max(+now, earliestAttempt, +(policy.nextAt || now)));
   while (own.remaining) {
     const start = windowStart(day, policy),
       midnight = dayStart(start),
@@ -230,7 +246,7 @@ export async function inspectSelection(
       policy.dailyLimit - (sameDay ? all : 0),
       Math.ceil(
         (+midnight + policy.endHour * 3600000 - +start) /
-          (1000 * policy.maxSeconds),
+          (1000 * maxSeconds),
       ),
     );
     for (const g of [...ahead, own]) {

@@ -1,6 +1,6 @@
 import prisma from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
-import { BulkError, lockPolicy, productionReleased, releaseBlockReason, repeatedAddressReason, usedTemplateAddresses } from "./BulkMailing";
+import { BulkError, lockPolicy, productionReleased, releaseBlockReason, repeatedAddressReason, usedTemplateAddresses, earliestAfterLastAttempt } from "./BulkMailing";
 import {
   accountLimit,
   categoryLimit,
@@ -138,7 +138,8 @@ async function reserve(now: Date) {
       if (!(await tx.bulkJob.count({ where: { state: "QUEUED" } })))
         return { delay: null };
       const attemptedAt = { gte: dayStart(now) };
-      const [global, cat, byAccount] = await Promise.all([
+      const [earliestAttempt, global, cat, byAccount] = await Promise.all([
+        earliestAfterLastAttempt(tx),
         tx.bulkJob.count({ where: { attemptedAt } }),
         tx.bulkJob.groupBy({
           by: ["categoryId"],
@@ -156,6 +157,7 @@ async function reserve(now: Date) {
         new Date(
           Math.max(
             +now,
+            earliestAttempt,
             +(p.nextAt || now),
             global >= p.dailyLimit ? +tomorrow : 0,
           ),

@@ -10,7 +10,7 @@ import {
 } from "@/services/BulkMailing";
 import { changePause, recordFeedback } from "@/services/BulkWorker";
 import { wakeWorker } from "@/lib/bulk/wake";
-import { accountLimit, dayStart } from "@/lib/bulk/policy";
+import { accountLimit, dayStart, minimumIntervalSeconds, safeInterval } from "@/lib/bulk/policy";
 import { checkDomain } from "@/lib/bulk/dns";
 import { z } from "zod";
 import { agencyActor,agencyCategory,AgencyAccessError } from "@/lib/agency-access";
@@ -167,7 +167,7 @@ export async function GET(req: Request) {
       admin: true,
       released: productionReleased(),
       releaseReason: releaseBlockReason(),
-      policy: p,
+      policy: { ...p, ...safeInterval(p.minSeconds, p.maxSeconds) },
       sent,
       queued,
       used,
@@ -261,6 +261,8 @@ export async function POST(req: Request) {
       await wakeWorker();
     } else if (data.action === "policy") {
       const settings = policySchema.parse(data.settings);
+      if (settings.minSeconds < minimumIntervalSeconds)
+        throw new BulkError(`Gönderimler arasında en az ${minimumIntervalSeconds} saniye olmalı.`);
       await prisma.$transaction(async (tx) => {
         await lockPolicy(tx);
         const before = await tx.bulkPolicy.findUniqueOrThrow({

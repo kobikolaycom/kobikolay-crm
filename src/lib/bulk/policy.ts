@@ -1,6 +1,11 @@
 import { randomInt } from "node:crypto";
 type Window = { startHour: number; endHour: number; weekends: boolean };
 export const categoryLimit = 150;
+export const minimumIntervalSeconds = 60;
+export function safeInterval(min: number, max: number) {
+  const minSeconds = Math.max(minimumIntervalSeconds, min);
+  return { minSeconds, maxSeconds: Math.max(minSeconds, max) };
+}
 const dayFormatter = new Intl.DateTimeFormat("sv-SE", {
   timeZone: "Europe/Istanbul",
 });
@@ -34,7 +39,8 @@ export function accountLimit(
   );
 }
 export function interval(min: number, max: number) {
-  return randomInt(min, max + 1);
+  const { minSeconds, maxSeconds } = safeInterval(min, max);
+  return randomInt(minSeconds, maxSeconds + 1);
 }
 export function badRate(recent: { state: string }[]) {
   return (
