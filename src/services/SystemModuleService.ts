@@ -12,15 +12,10 @@ export class SystemModuleService {
    * List all system modules.
    */
   static async list(onlyActive: boolean = true) {
-    try {
-      return await prisma.systemModule.findMany({
-        where: onlyActive ? { isActive: true } : {},
-        orderBy: { name: "asc" }
-      });
-    } catch {
-      console.warn("Database connection failed in SystemModuleService.list");
-      return [];
-    }
+    return prisma.systemModule.findMany({
+      where: onlyActive ? { isActive: true } : {},
+      orderBy: { name: "asc" }
+    });
   }
 
   /**
@@ -75,13 +70,8 @@ export class SystemModuleService {
    * Get a system module by ID.
    */
   static async getById(id: string) {
-    try {
-      return await prisma.systemModule.findUnique({
-        where: { id }
-      });
-    } catch {
-      console.warn("Database connection failed in SystemModuleService.getById");
-      return null;
-    }
+    return prisma.systemModule.findUnique({
+      where: { id }
+    });
   }
 }

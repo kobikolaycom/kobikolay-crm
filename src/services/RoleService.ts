@@ -13,19 +13,14 @@ export const PERMISSIONS_LIST = [
 
 export class RoleService {
   static async getAllRoles() {
-    try {
-      return await prisma.role.findMany({
-        include: {
-          _count: {
-            select: { users: true }
-          }
-        },
-        orderBy: { name: "asc" }
-      });
-    } catch {
-      console.warn("Database connection failed in getAllRoles, returning empty list.");
-      return [];
-    }
+    return prisma.role.findMany({
+      include: {
+        _count: {
+          select: { users: true }
+        }
+      },
+      orderBy: { name: "asc" }
+    });
   }
 
   static async getRoleById(id: string) {
