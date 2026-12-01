@@ -4,6 +4,7 @@ import {
   type OpenDiscoveryRecord, turkeyProvinces,
 } from "@/lib/discovery-data";
 import { DiscoveryProviderError } from "./google-places";
+import { turkeyBoundaryIds,turkeyDistrictChoices } from "./tr-boundaries";
 
 // This independent provider explicitly permits low-volume commercial use.
 // Keep the existing CRM-wide budget; do not rotate endpoints to evade limits.
@@ -106,15 +107,22 @@ export function openPlacesQuery(search:DiscoverySearch) {
   const province=tr?turkeyProvinces.find(item=>foldDiscovery(item.name)===foldDiscovery(search.province)):undefined;
   if(tr&&!province)throw new DiscoveryProviderError(422,"Türkiye için listeden geçerli bir il seçin.");
   const target=search.neighborhood?"neighborhood":"district";
-  // Turkish provinces have stable ISO subdivision codes. Do not inspect all
-  // administrative relations in the country for a name match on every scan.
-  const provinceQuery=province
+  const indexed=province?turkeyBoundaryIds(province.id,search.district):null;
+  // Turkey's 81 provinces and 973 districts are already matched to stable
+  // OSM relation IDs in a pinned, licensed administrative dataset. No global
+  // name or geometry lookup is necessary for these ordinary searches.
+  const provinceQuery=indexed
+    ? `rel(${indexed.province})${regionFilter}["admin_level"="4"];\nmap_to_area->.province;`
+    : province
     ? `area["ISO3166-2"=${quoted("TR-"+String(province.id).padStart(2,"0"))}]${regionFilter}["admin_level"="4"]->.province;`
     : `area["ISO3166-1"=${quoted(search.country)}]${regionFilter}["admin_level"="2"]->.country;\n.country out count;\n${boundaryRelation("country","province",level("4","3|4|5|6"),search.province)}`;
+  const districtQuery=indexed?.district
+    ? `rel(${indexed.district})${regionFilter}["admin_level"="6"];\nmap_to_area->.district;`
+    : boundaryRelation("province","district",level("6","4|5|6|7|8|9"),search.district,tr?"İlçesi":undefined,province?.name);
   return `[out:json][timeout:${OVERPASS_QUERY_SECONDS}][maxsize:67108864];
 ${provinceQuery}
 .province out count;
-${boundaryRelation("province","district",level("6","4|5|6|7|8|9"),search.district,tr?"İlçesi":undefined,province?.name)}
+${districtQuery}
 .district out count;
 ${search.neighborhood?`${boundaryRelation("district","neighborhood",level("8","7|8|9|10|11"),search.neighborhood,tr?"Mahallesi":undefined)}\n.neighborhood out count;`:""}
 ${searchBody(search,target)}
@@ -165,14 +173,22 @@ export async function searchOpenPlaces(search:DiscoverySearch,researchSite:boole
   const query=openPlacesQuery(search);
   const started=Date.now(),timeout=AbortSignal.timeout(OVERPASS_REQUEST_MS);
   const requestSignal=signal?AbortSignal.any([signal,timeout]):timeout;
-  const log=(reason:string,detail:Record<string,string|number>={})=>console.warn("[discovery/overpass]",{provider:"private.coffee",reason,elapsedMs:Date.now()-started,...detail});
+  let stage:"headers"|"body"="headers";
+  // Both standard methods are supported. Small, non-sensitive sector queries
+  // use GET after repeated POST timeouts; other/free-text searches use POST
+  // to avoid placing user-supplied names in URLs. Never retry on a refusal.
+  const params=new URLSearchParams({data:query}),encoded=params.toString();
+  const useGet=aliases.some(alias=>alias.words.includes(foldDiscovery(search.query)))&&encoded.length<=1800;
+  const method=useGet?"GET":"POST";
+  const log=(reason:string,detail:Record<string,string|number>={})=>console.warn("[discovery/overpass]",{provider:"private.coffee",reason,stage,method,elapsedMs:Date.now()-started,...detail});
   const fail=(status:number,message:string,reason:string,detail?:Record<string,string|number>):never=>{
     log(reason,detail);throw new DiscoveryProviderError(status,message);
   };
   try {
     if(requestSignal.aborted)throw requestSignal.reason;
-    const result=await fetcher(OVERPASS_ENDPOINT,{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded; charset=UTF-8","Accept":"application/json","User-Agent":"KobiKolayCRMDiscovery/1.1 (+https://kobikolay.com/)"},
-      body:new URLSearchParams({data:query}),signal:requestSignal,cache:"no-store",redirect:"error"});
+    const result=await fetcher(useGet?OVERPASS_ENDPOINT+"?"+encoded:OVERPASS_ENDPOINT,{method,headers:{...(useGet?{}:{"Content-Type":"application/x-www-form-urlencoded; charset=UTF-8"}),"Accept":"application/json","User-Agent":"KobiKolayCRMDiscovery/1.2 (+https://kobikolay.com/)"},
+      ...(useGet?{}:{body:params}),signal:requestSignal,cache:"no-store",redirect:"error"});
+    stage="body";
     if(!result.ok){
       await result.body?.cancel().catch(()=>{});
       const detail={httpStatus:result.status};
@@ -217,7 +233,8 @@ export async function searchOpenPlaces(search:DiscoverySearch,researchSite:boole
 }
 
 export async function turkeyLocations(kind:"district"|"neighborhood",id:number,fetcher:typeof fetch=fetch):Promise<LocationChoice[]> {
-  const path=kind==="district"?`districts?provinceId=${id}&limit=100&fields=id,name&sort=name`:`neighborhoods?districtId=${id}&limit=1000&fields=id,name&sort=name`;
+  if(kind==="district")return turkeyDistrictChoices(id);
+  const path=`neighborhoods?districtId=${id}&limit=1000&fields=id,name&sort=name`;
   try {
     const response=await fetcher("https://api.turkiyeapi.dev/v1/"+path,{signal:AbortSignal.timeout(8000),redirect:"error",next:{revalidate:86400}});
     if(!response.ok)throw new Error("Location provider unavailable");

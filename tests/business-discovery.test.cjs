@@ -23,6 +23,7 @@ function load(filename) {
     if(name.startsWith("@/")||name.startsWith(".")){
       const target=name.startsWith("@/")?path.join(root,name.slice(2)):path.resolve(path.dirname(absolute),name);
       if(fs.existsSync(target+".ts"))return load(target+".ts");
+      if(target.endsWith(".json")&&fs.existsSync(target))return JSON.parse(fs.readFileSync(target,"utf8"));
     }
     return local(name);
   }
@@ -31,6 +32,7 @@ function load(filename) {
 }
 const data=load("lib/discovery-data.ts");
 const osm=load("services/discovery/open-places.ts");
+const trBoundaries=load("services/discovery/tr-boundaries.ts");
 const google=load("services/discovery/google-places.ts");
 const sites=load("services/discovery/site-contacts.ts");
 const records=load("services/discovery/records.ts");
@@ -48,7 +50,8 @@ test("arbitrary free text with a bounded country, city, district and optional ne
   assert.equal(data.discoverySearchSchema.safeParse({...search,district:""}).success,false);
   assert.equal(data.discoverySearchSchema.safeParse({...search,limit:101}).success,false);
   const query=osm.openPlacesQuery(search);
-  assert.match(query,/\["ISO3166-2"="TR-34"\]/);
+  assert.match(query,/rel\(223474\)/);
+  assert.match(query,/rel\(1276890\)/);
   assert.doesNotMatch(query,/area\["ISO3166-1"/);
   assert.match(query,/rel\(area\.district\)/);
   assert.match(query,/\.neighborhood out count;/);
@@ -57,9 +60,9 @@ test("arbitrary free text with a bounded country, city, district and optional ne
   assert.match(query,/out tags 50 qt;/);
   assert.match(osm.openPlacesQuery({...search,neighborhood:"",query:"oto galeriler"}),/\["shop"="car"\]/);
   const hospital=osm.openPlacesQuery({...search,province:"Ankara",district:"Çankaya",neighborhood:"",query:"hastane",limit:5});
-  assert.match(hospital,/\["ISO3166-2"="TR-06"\]/);
-  assert.match(hospital,/\["name"="Çankaya"\]/);
-  assert.match(hospital,/\["name"="Çankaya İlçesi"\]/);
+  assert.match(hospital,/rel\(223422\)/);
+  assert.match(hospital,/rel\(1812321\)/);
+  assert.doesNotMatch(hospital,/rel\(area\.province\)/);
   assert.match(hospital,/\["amenity"="hospital"\]/);
   assert.match(hospital,/\["healthcare"="hospital"\]/);
   assert.doesNotMatch(hospital,/~|\.named/);
@@ -74,7 +77,32 @@ test("arbitrary free text with a bounded country, city, district and optional ne
   const foreign=osm.openPlacesQuery({...search,country:"NL",province:"Noord-Holland",district:"Amsterdam",neighborhood:"",query:"hotel"});
   assert.match(foreign,/area\["ISO3166-1"="NL"\]/);
   assert.match(foreign,/\.country out count;/);
+  const manualBoundary=osm.openPlacesQuery({...search,province:"Ankara",district:"Yeni İdari Alan",neighborhood:"",query:"hastane"});
+  assert.match(manualBoundary,/rel\(area\.province\)/);
+  assert.match(manualBoundary,/\["name"="Yeni İdari Alan"\]/);
   assert.equal(data.foldDiscovery("ŞEKER IŞIL ÇIĞ"),"seker isil cig");
+});
+
+test("licensed pinned Turkish geography provides 973 districts without an external lookup and matches the exact parent",async()=>{
+  const ids=new Set(),relations=new Set();let total=0;
+  for(const province of data.turkeyProvinces){
+    const districts=await osm.turkeyLocations("district",province.id,async()=>assert.fail("Local district choices must not call the network"));
+    assert.ok(districts.length>0);
+    for(const district of districts){
+      const result=trBoundaries.turkeyBoundaryIds(province.id,district.name);
+      assert.ok(result?.province>0&&result?.district>0);ids.add(district.id);relations.add(result.district);total++;
+    }
+  }
+  assert.equal(total,973);assert.equal(ids.size,973);assert.equal(relations.size,973);
+  assert.deepEqual(trBoundaries.turkeyBoundaryIds(6,"cankaya"),{province:223422,district:1812321});
+  assert.equal(trBoundaries.turkeyBoundaryIds(34,"Çankaya").district,null);
+  assert.equal(trBoundaries.turkeyBoundaryIds(4,"Patnos").district,1780615);
+  assert.equal(trBoundaries.turkeyBoundaryIds(45,"Yunusemre").district,3668268);
+  assert.ok((await osm.turkeyLocations("district",6)).some(d=>d.id===1231&&d.name==="Çankaya"));
+  const neighborhoods=await osm.turkeyLocations("neighborhood",1231,async(url)=>{
+    assert.match(url,/neighborhoods\?districtId=1231/);return Response.json({data:[{id:9001,name:"Ayrancı"}]});
+  });
+  assert.deepEqual(neighborhoods,[{id:9001,name:"Ayrancı"}]);
 });
 
 test("open-data provider preserves only observed fields, deduplicates and fails closed for ambiguous geography",async()=>{
@@ -82,8 +110,8 @@ test("open-data provider preserves only observed fields, deduplicates and fails 
   let calls=0;
   const count=(total="1")=>({type:"count",tags:{total}});
   const fetcher=async(url,options)=>{
-    calls++;assert.equal(url,"https://overpass.private.coffee/api/interpreter");assert.equal(options.method,"POST");
-    assert.equal(options.cache,"no-store");assert.match(options.body.get("data"),/out tags 50/);
+    calls++;assert.equal(url.split("?")[0],"https://overpass.private.coffee/api/interpreter");
+    assert.equal(options.cache,"no-store");assert.match(options.method==="GET"?new URL(url).searchParams.get("data"):options.body.get("data"),/out tags 50/);
     return Response.json({elements:[count(),count(),count(),point(1,tags),point(2,tags,"way"),point(3,{name:"Çağrı Fixture",office:"it"})]});
   };
   const rows=await osm.searchOpenPlaces(search,true,undefined,fetcher);
@@ -120,6 +148,22 @@ test("Overpass has a bounded timeout including admission time and distinct actio
   }
   const controller=new AbortController();controller.abort();
   await assert.rejects(osm.searchOpenPlaces(search,false,controller.signal,async()=>assert.fail("Cancelled request should not reach provider")),error=>error.status===499);
+});
+
+test("compact non-sensitive sector scans use the documented GET method while free-text names stay in POST",async()=>{
+  const counts=[{type:"count",tags:{total:"1"}},{type:"count",tags:{total:"1"}}];
+  const target={...search,province:"Ankara",district:"Çankaya",neighborhood:"",query:"hastane",limit:5};
+  let calls=0;
+  await osm.searchOpenPlaces(target,false,undefined,async(url,options)=>{
+    calls++;assert.equal(options.method,"GET");assert.equal(options.body,undefined);
+    const query=new URL(url).searchParams.get("data");assert.equal(query,osm.openPlacesQuery(target));
+    assert.ok(url.length<1800);return Response.json({elements:counts});
+  });
+  await osm.searchOpenPlaces({...target,query:"Örnek İşletme"},false,undefined,async(url,options)=>{
+    calls++;assert.equal(url,osm.OVERPASS_ENDPOINT);assert.equal(options.method,"POST");assert.equal(new URL(url).search,"");
+    assert.match(options.body.get("data"),/\.named/);return Response.json({elements:counts});
+  });
+  assert.equal(calls,2);
 });
 
 test("source parsing preserves real phone, public mailbox and Instagram profile; no invented contact",()=>{

@@ -82,6 +82,10 @@ async function api(){
   console.log("PASS additive migration preserved old CRM records and the previous call.");
   await setupIntegration();
   const request=await login(admin),restricted=await login(scoped),readonly=await login(viewer);
+  const districtList=await json(await request("/api/discovery?kind=district&id=6"));
+  assert.equal(districtList.locations.length,25);
+  assert.ok(districtList.locations.some(row=>row.name==="Çankaya"&&row.id===1231));
+  console.log("PASS pinned Ankara district list via the actual API without an external lookup.");
   const signed=apiRecords.map(record=>signDiscoveryRecord(record,admin));
   const post=(body,status=200)=>send(request,"/api/discovery",body).then(r=>json(r,status));
   const importRows=(categoryId,rows)=>post({action:"import",categoryId,rows}).then(r=>r.outcomes);
