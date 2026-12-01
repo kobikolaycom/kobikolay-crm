@@ -25,7 +25,7 @@ export default async function MailSablonlariPage({
   const initialCategoryId = initialCategory?.id || "";
 
   return (
-    <div className="space-y-6 p-6 lg:p-8">
+    <div className="flex min-w-0 min-h-full flex-col gap-5 xl:gap-6 p-4 md:p-6 xl:p-8">
       <PageHeader
         title="Mail Şablonları"
         description="Teklif ve tanıtım e-postalarınızın ön yazılarını yönetin."

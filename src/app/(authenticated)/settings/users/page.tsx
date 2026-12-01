@@ -29,7 +29,7 @@ export default async function UsersPage() {
   }));
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-5 p-4 md:p-6 xl:p-0">
       <PageHeader
         title="Personel Yönetimi"
         description="Sistem kullanıcılarını görüntüleyin, ekleyin ve yönetin."

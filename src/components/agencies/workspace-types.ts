@@ -24,7 +24,11 @@ export const bulkLabels:Record<BulkKind,string>={
 export const selectClass="h-9 w-full min-w-0 rounded-md border border-slate-200 bg-white px-2.5 text-sm text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500";
 export const focusClass="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1";
 export const fmt=(value:number)=>value.toLocaleString("tr-TR");
-export function errorText(error:unknown){return error instanceof Error?error.message:"İşlem tamamlanamadı.";}
+export function errorText(error:unknown){
+  if(typeof navigator!=="undefined"&&!navigator.onLine)return "Bağlantı kesildi. Bilgileriniz ekranda korundu. Bağlantınızı kontrol edip tekrar deneyin.";
+  if(error instanceof TypeError)return "Sunucuya ulaşılamadı. İşlemin sonucunu kontrol edip tekrar deneyin.";
+  return error instanceof Error?error.message:"İşlem tamamlanamadı.";
+}
 export async function readResponse<T>(response:Response):Promise<T> {
   let value;
   try {value=await response.json();} catch {throw new Error("Sunucudan geçerli bir yanıt alınamadı.");}

@@ -1,8 +1,7 @@
 "use client";
 
 import { loginReturnPath } from "@/lib/login-return";
-import { errorMessage } from "@/lib/utils";
-import { useState, Suspense } from "react";
+import { useRef, useState, Suspense } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -27,10 +26,20 @@ function LoginFormContent() {
   const [isLoading, setIsLoading] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [formMessage, setFormMessage] = useState("");
+  const submitLock = useRef(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitLock.current) return;
+    if (!navigator.onLine) {
+      setFormMessage("Bağlantı yok. Bilgilerinizi koruduk. Tekrar deneyin.");
+      return;
+    }
+    submitLock.current = true;
     setIsLoading(true);
+    setFormMessage("");
+    let signedIn = false;
 
     try {
       const res = await signIn("credentials", {
@@ -39,31 +48,31 @@ function LoginFormContent() {
         redirect: false,
       });
 
-      if (res?.error) {
-        toast.error("Giriş başarısız", {
-          description: `Hata: ${res.error}. Lütfen bilgilerinizi ve DB bağlantısını kontrol edin.`,
-        });
+      if (!res?.ok || res.error) {
+        setFormMessage("Giriş başarısız. Bilgilerinizi kontrol edip tekrar deneyin.");
       } else {
+        signedIn = true;
         toast.success("Giriş başarılı", {
           description: "Dashboard'a yönlendiriliyorsunuz...",
         });
         router.push(loginReturnPath(callbackUrl, window.location.origin));
       }
-    } catch (err) {
-      toast.error("Sistemsel Hata", {
-        description: errorMessage(err, "Bilinmeyen bir hata oluştu."),
-      });
+    } catch {
+      setFormMessage("Giriş yapılamadı. Bağlantınızı kontrol edip tekrar deneyin.");
     } finally {
-      setIsLoading(false);
+      if (!signedIn) {
+        submitLock.current = false;
+        setIsLoading(false);
+      }
     }
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-900 p-4">
-      <div className="w-full max-w-md bg-white dark:bg-slate-800 rounded-2xl border shadow-xl p-8 relative overflow-hidden">
-        <div className="absolute top-0 left-0 right-0 h-1.5 bg-primary" />
+    <div className="crm-login min-h-dvh flex items-center justify-center bg-slate-50 dark:bg-slate-900 p-4">
+      <div className="crm-login-card w-full max-w-md bg-white dark:bg-slate-800 rounded-2xl border shadow-xl p-5 sm:p-8 relative overflow-hidden">
+        <div className="absolute top-0 left-0 right-0 h-1.5 bg-primary rounded-t-2xl" />
         
-        <div className="text-center mb-8">
+        <div className="text-center mb-6 sm:mb-8">
           <div className="w-12 h-12 rounded-xl bg-primary/10 text-primary flex items-center justify-center mx-auto mb-4">
             <ShieldCheck size={28} />
           </div>
@@ -79,11 +88,13 @@ function LoginFormContent() {
               <Input
                 id="email"
                 type="email"
-                className="pl-10 h-11 bg-background/50"
+                className="pl-10 h-12 xl:h-11 bg-background/50"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                onFocus={(e) => e.target.select()}
                 autoComplete="email"
+                inputMode="email"
+                autoCapitalize="none"
+                spellCheck={false}
                 required
               />
             </div>
@@ -92,24 +103,25 @@ function LoginFormContent() {
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <Label htmlFor="password">Şifre</Label>
-              <a href="#" className="text-xs text-primary hover:underline font-medium">Şifremi Unuttum</a>
+              <button type="button" onClick={() => setFormMessage("Şifrenizi yenilemek için yöneticinizle iletişime geçin.")} className="text-xs text-primary hover:underline font-medium">Şifremi Unuttum</button>
             </div>
             <div className="relative">
               <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
               <Input
                 id="password"
                 type="password"
-                className="pl-10 h-11 bg-background/50"
+                className="pl-10 h-12 xl:h-11 bg-background/50"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                onFocus={(e) => e.target.select()}
                 autoComplete="current-password"
                 required
               />
             </div>
           </div>
 
-          <Button type="submit" className="w-full h-11 mt-4 gap-2 text-base font-medium" disabled={isLoading}>
+          <p aria-live="polite" className="min-h-10 xl:min-h-5 text-sm leading-5 text-red-700">{formMessage}</p>
+          <div className="crm-login-submit">
+          <Button type="submit" className="w-full h-12 xl:h-11 mt-2 gap-2 text-base font-medium" disabled={isLoading}>
             {isLoading ? (
               <>
                 <Loader2 className="w-5 h-5 animate-spin" /> Giriş Yapılıyor...
@@ -120,9 +132,10 @@ function LoginFormContent() {
               </>
             )}
           </Button>
+          </div>
         </form>
 
-        <div className="mt-8 pt-6 border-t text-center text-xs text-slate-400">
+        <div className="mt-6 sm:mt-8 pt-4 sm:pt-6 border-t text-center text-xs text-slate-500">
           <p>Sisteme erişim yetkiniz yoksa yöneticinizle iletişime geçin.</p>
         </div>
       </div>
@@ -133,7 +146,7 @@ function LoginFormContent() {
 export default function LoginPage() {
   return (
     <Suspense fallback={
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-900">
+      <div className="min-h-dvh flex items-center justify-center bg-slate-50 dark:bg-slate-900" role="status" aria-label="Giriş ekranı yükleniyor">
         <Loader2 className="w-10 h-10 animate-spin text-primary" />
       </div>
     }>

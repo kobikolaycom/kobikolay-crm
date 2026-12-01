@@ -5,6 +5,7 @@ import { SessionProvider } from "next-auth/react";
 import { ThemeProvider } from "next-themes";
 
 import NextTopLoader from "nextjs-toploader";
+import { MobileViewport } from "@/components/layout/MobileViewport";
 
 const Toaster = dynamic(() => import("sonner").then(module => module.Toaster), { ssr: false });
 
@@ -17,6 +18,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
         enableSystem
         disableTransitionOnChange
       >
+        <MobileViewport />
         <NextTopLoader
           color="var(--color-primary, #2563eb)"
           initialPosition={0.08}

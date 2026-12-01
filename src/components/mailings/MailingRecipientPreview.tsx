@@ -15,14 +15,14 @@ export function MailingRecipientPreview({preview}:{preview:MailingPreview}){
       <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900"><UsersRound className="size-4 text-blue-600" aria-hidden="true"/>Alıcı önizlemesi</h3>
       <span className="text-xs text-slate-500">{mailingNumber(preview.selectedCount)} seçili firma incelendi</span>
     </div>
-    <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-3">
+    <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
       {[
         {label:"Geçerli e-posta adresli firma",value:preview.validEmailCount,tone:"text-slate-900"},
         {label:"Gönderime uygun",value:preview.recipientCount,tone:"text-emerald-700"},
         {label:"Atlanacak",value:preview.warningCount,tone:preview.warningCount?"text-amber-800":"text-slate-900"},
-      ].map(stat=><div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white p-3 min-[420px]:block" key={stat.label}>
+      ].map(stat=><div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white p-3 md:block" key={stat.label}>
         <p className="text-xs leading-snug text-slate-500">{stat.label}</p>
-        <p className={"text-xl font-semibold tabular-nums min-[420px]:mt-2 "+stat.tone}>{mailingNumber(stat.value)}</p>
+        <p className={"text-xl font-semibold tabular-nums md:mt-2 "+stat.tone}>{mailingNumber(stat.value)}</p>
       </div>)}
     </div>
     <p className="text-xs leading-relaxed text-slate-500">E-posta adresinin biçimsel geçerliliği ve gönderim uygunluğu ayrı değerlendirilir. Ret, tekrar gönderim ve diğer kontroller uygulanır.</p>

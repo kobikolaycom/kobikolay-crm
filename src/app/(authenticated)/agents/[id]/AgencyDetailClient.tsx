@@ -7,13 +7,8 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { ResponsiveSelect } from "@/components/ui/responsive-select";
+import { ActionMenu } from "@/components/ui/action-menu";
 import {
   Dialog,
   DialogContent,
@@ -29,7 +24,7 @@ import {
   CalendarPlus, PhoneCall, UserPlus, RefreshCw, ExternalLink,
   Briefcase, MessageCircle, MessageSquare,
   RotateCcw, Info, Save, X,
-  User, Tag, Calendar, Eye, MailX
+  User, Tag, Calendar, Eye, MailX, ChevronDown
 } from "lucide-react";
 import { format } from "date-fns";
 import { tr } from "date-fns/locale";
@@ -157,6 +152,19 @@ interface AgencyDetailClientProps {
 export function AgencyDetailClient({ agency, notes, conversations: initialConversations, activeIntegrations = { whatsapp: true, instagram: true, messenger: true } }: AgencyDetailClientProps) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
+  const actionLock = useRef(false);
+  function runAction(action: () => Promise<void>) {
+    if (actionLock.current) return;
+    if (!navigator.onLine) {
+      toast.error("Bağlantı yok. Bilgileriniz korundu. Tekrar deneyin.");
+      return;
+    }
+    actionLock.current = true;
+    startTransition(async () => {
+      try { await action(); }
+      finally { actionLock.current = false; }
+    });
+  }
   const [users, setUsers] = useState<{ id: string; name: string | null }[]>([]);
   
   const [isEditingAuthPerson, setIsEditingAuthPerson] = useState(false);
@@ -256,7 +264,7 @@ export function AgencyDetailClient({ agency, notes, conversations: initialConver
 
   // ─── ACTION HANDLERS ───
   const handleUpdateAuthPerson = () => {
-    startTransition(async () => {
+    runAction(async () => {
       try {
         await updateAgencyAuthorizedPersonAction(agency.id, authPersonValue.trim() || null);
         toast.success("Yetkili kişi güncellendi");
@@ -270,7 +278,7 @@ export function AgencyDetailClient({ agency, notes, conversations: initialConver
 
   const handleAddNote = () => {
     if (!noteContent.trim()) return;
-    startTransition(async () => {
+    runAction(async () => {
       try {
         await addNoteAction(agency.id, noteContent.trim());
         toast.success("Not eklendi");
@@ -283,7 +291,7 @@ export function AgencyDetailClient({ agency, notes, conversations: initialConver
 
   const handleAddCall = () => {
     if (!callContent.trim()) return;
-    startTransition(async () => {
+    runAction(async () => {
       try {
         await createActivityAction({
           agencyId: agency.id,
@@ -301,7 +309,7 @@ export function AgencyDetailClient({ agency, notes, conversations: initialConver
 
   const handleAddTask = () => {
     if (!taskContent.trim()) return;
-    startTransition(async () => {
+    runAction(async () => {
       try {
         await createActivityAction({
           agencyId: agency.id,
@@ -322,7 +330,7 @@ export function AgencyDetailClient({ agency, notes, conversations: initialConver
 
   const handleAddReminder = () => {
     if (!reminderContent.trim() || !reminderDate) return;
-    startTransition(async () => {
+    runAction(async () => {
       try {
         await createActivityAction({
           agencyId: agency.id,
@@ -341,7 +349,7 @@ export function AgencyDetailClient({ agency, notes, conversations: initialConver
 
   const handleCompleteTask = () => {
     if (!completingTask) return;
-    startTransition(async () => {
+    runAction(async () => {
       try {
         await completeTaskAction(completingTask.id, agency.id, completionNote.trim() || undefined);
         toast.success("Görev tamamlandı");
@@ -354,7 +362,7 @@ export function AgencyDetailClient({ agency, notes, conversations: initialConver
   };
 
   const handleStatusChange = (newStatus: string) => {
-    startTransition(async () => {
+    runAction(async () => {
       try {
         await updateAgencyStatusAction(agency.id, newStatus);
         toast.success("Durum güncellendi");
@@ -453,17 +461,15 @@ export function AgencyDetailClient({ agency, notes, conversations: initialConver
   const openConvoCount = conversations.filter(c => c.status === "OPEN" && c.channelType !== "MANUAL_NOTE").length;
 
   return (
-    <div className="space-y-6">
+    <div className="crm-agency-full flex min-w-0 flex-col gap-5 xl:gap-6 p-4 md:p-6 xl:p-0">
       {/* ─── Back + Header ─── */}
-      <div className="flex items-center gap-3">
-        <Link href="/agents">
-          <Button variant="ghost" size="icon" className="rounded-xl hover:bg-slate-100">
-            <ArrowLeft size={18} />
-          </Button>
-        </Link>
-        <div className="flex-1">
+      <div className="flex min-w-0 flex-wrap items-center gap-3">
+        <Button asChild variant="ghost" size="icon" className="rounded-xl hover:bg-slate-100 shrink-0">
+          <Link href="/agents" aria-label="İşletmelere dön"><ArrowLeft size={18} /></Link>
+        </Button>
+        <div className="min-w-0 flex-1">
           <div className="flex items-center gap-3 flex-wrap">
-            <h1 className="text-2xl font-black text-slate-900 tracking-tight">{agency.companyName}</h1>
+            <h1 className="text-xl xl:text-2xl font-black text-slate-900 tracking-tight break-words">{agency.companyName}</h1>
             {statusBadge(agency.status)}
             {agency.isUnsubscribed && (
               <Badge variant="outline" className="bg-red-50 text-red-700 border-red-200 gap-1 font-semibold text-[10px]">
@@ -475,22 +481,15 @@ export function AgencyDetailClient({ agency, notes, conversations: initialConver
             <p className="text-sm text-slate-400 mt-0.5 font-medium">Belge No: {agency.documentNo}</p>
           )}
         </div>
-        <Select value={agency.status} onValueChange={handleStatusChange}>
-          <SelectTrigger className="w-40 rounded-xl">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="ACTIVE">Aktif</SelectItem>
-            <SelectItem value="PASSIVE">Pasif</SelectItem>
-            <SelectItem value="LEAD">Lead</SelectItem>
-            <SelectItem value="BLOCKED">Engelli</SelectItem>
-            <SelectItem value="REJECTED">Reddedildi</SelectItem>
-          </SelectContent>
-        </Select>
+        <div className="w-full sm:w-40">
+          <ResponsiveSelect label="İşletme durumu" value={agency.status} disabled={isPending} onChange={handleStatusChange}
+            className="h-10 rounded-xl w-40 border bg-white px-3 text-sm"
+            choices={[{value:"ACTIVE",label:"Aktif"},{value:"PASSIVE",label:"Pasif"},{value:"LEAD",label:"Lead"},{value:"BLOCKED",label:"Engelli"},{value:"REJECTED",label:"Reddedildi"}]}/>
+        </div>
       </div>
 
       {/* ─── Quick Actions ─── */}
-      <div className="flex flex-wrap gap-2">
+      <div className="hidden xl:flex flex-wrap gap-2">
         <Button variant="outline" className="gap-2 rounded-xl text-sm font-bold hover:shadow-md transition-all" onClick={() => setShowNoteDialog(true)}>
           <StickyNote size={14} /> Not Ekle
         </Button>
@@ -505,6 +504,13 @@ export function AgencyDetailClient({ agency, notes, conversations: initialConver
         </Button>
       </div>
 
+      <div className="crm-agency-full-actions crm-page-actions xl:hidden grid grid-cols-2 gap-2">
+        <Button variant="outline" className="gap-1.5 px-2" disabled={isPending} onClick={() => setShowCallDialog(true)}><PhoneCall size={16}/><span>Görüşme ekle</span></Button>
+        <Button variant="outline" className="gap-1.5 px-2" disabled={isPending} onClick={() => setShowNoteDialog(true)}><StickyNote size={16}/><span>Not yaz</span></Button>
+        <Button className="gap-1.5 px-2" disabled={agency.isUnsubscribed || !agency.categoryId || isPending} onClick={() => setShowPitchDialog(true)}><Mail size={16}/><span>Mail gönder</span></Button>
+        <ActionMenu title="Diğer işlemler" trigger={<Button variant="outline" className="gap-1.5 px-2" disabled={isPending}>Diğer<ChevronDown size={16}/></Button>}
+          items={[{label:"Görev ata",icon:<UserPlus size={16}/>,onSelect:()=>setShowTaskDialog(true)},{label:"Hatırlatıcı",icon:<CalendarPlus size={16}/>,onSelect:()=>setShowReminderDialog(true)}]}/>
+      </div>
       {/* Unsubscribed Banner */}
       {agency.isUnsubscribed && (
         <div className="bg-red-50 border border-red-200 text-red-800 rounded-2xl px-5 py-4 flex items-start gap-3 animate-in slide-in-from-top-4 duration-300">
@@ -519,12 +525,12 @@ export function AgencyDetailClient({ agency, notes, conversations: initialConver
       )}
 
       {/* ─── Main Grid ─── */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <div className="grid min-w-0 grid-cols-1 md:grid-cols-2 xl:grid-cols-12 gap-4 xl:gap-6">
 
         {/* ════════════════════════════════════════════ */}
         {/* LEFT SIDEBAR (3 cols) */}
         {/* ════════════════════════════════════════════ */}
-        <div className="lg:col-span-3 space-y-5">
+        <div className="min-w-0 xl:col-span-3 space-y-4 xl:space-y-5">
 
           {/* ─── Premium Agency Info Card ─── */}
           <div className="bg-white rounded-2xl border shadow-sm overflow-hidden">
@@ -669,8 +675,9 @@ export function AgencyDetailClient({ agency, notes, conversations: initialConver
                     size="icon"
                     className={cn(
                       "h-7 w-7 rounded-lg text-rose-600 hover:bg-rose-200 shrink-0 transition-opacity",
-                      agency.authorizedPerson ? "opacity-0 group-hover:opacity-100" : "opacity-100"
+                      agency.authorizedPerson ? "opacity-100 xl:opacity-0 xl:group-hover:opacity-100 xl:group-focus-within:opacity-100" : "opacity-100"
                     )}
+                    aria-label="Yetkili kişiyi düzenle"
                     onClick={() => { setAuthPersonValue(agency.authorizedPerson || ""); setIsEditingAuthPerson(true); }}
                   >
                     <Plus size={14} />
@@ -751,7 +758,7 @@ export function AgencyDetailClient({ agency, notes, conversations: initialConver
         {/* ════════════════════════════════════════════ */}
         {/* RIGHT CONTENT AREA (9 cols) */}
         {/* ════════════════════════════════════════════ */}
-        <div className="lg:col-span-9 space-y-0">
+        <div className="min-w-0 xl:col-span-9 space-y-0">
 
           {/* ─── 3-Tab Apple-Style Switcher ─── */}
           <div className="flex items-center gap-1 p-1.5 bg-slate-100/80 backdrop-blur rounded-2xl mb-5">
@@ -1212,7 +1219,7 @@ export function AgencyDetailClient({ agency, notes, conversations: initialConver
           {activeTab === "mails" && (
             <div className="bg-white rounded-2xl border shadow-sm overflow-hidden">
               {/* Mail Header */}
-              <div className="px-6 py-4 border-b bg-gradient-to-r from-slate-50 to-white flex items-center justify-between">
+              <div className="px-4 xl:px-6 py-4 border-b bg-gradient-to-r from-slate-50 to-white flex flex-wrap items-center justify-between gap-3">
                 <h3 className="font-black text-base text-slate-900 flex items-center gap-2.5">
                   <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center">
                     <Send size={16} className="text-primary" />
@@ -1345,7 +1352,7 @@ export function AgencyDetailClient({ agency, notes, conversations: initialConver
               {/* Offers Section (if any) */}
               {agency.offers?.length > 0 && (
                 <div className="border-t">
-                  <div className="px-6 py-4 bg-gradient-to-r from-indigo-50/50 to-purple-50/50 flex items-center justify-between">
+                  <div className="px-4 xl:px-6 py-4 bg-gradient-to-r from-indigo-50/50 to-purple-50/50 flex flex-wrap items-center justify-between gap-3">
                     <h3 className="font-bold text-sm text-slate-900 flex items-center gap-2">
                       <FileText size={16} className="text-indigo-600" />
                       Gönderilen Teklifler
@@ -1382,7 +1389,7 @@ export function AgencyDetailClient({ agency, notes, conversations: initialConver
       {/* ══════════════════════════════════════════ */}
 
       {/* ─── NOT EKLE DİALOG ─── */}
-      <Dialog open={showNoteDialog} onOpenChange={setShowNoteDialog}>
+      <Dialog open={showNoteDialog} onOpenChange={open=>{if(!actionLock.current)setShowNoteDialog(open);}}>
         <DialogContent className="sm:max-w-md rounded-2xl">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2"><StickyNote size={18} /> Not Ekle</DialogTitle>
@@ -1394,7 +1401,7 @@ export function AgencyDetailClient({ agency, notes, conversations: initialConver
             className="min-h-[120px] rounded-xl"
           />
           <DialogFooter>
-            <Button variant="outline" onClick={() => setShowNoteDialog(false)} className="rounded-xl">İptal</Button>
+            <Button variant="outline" onClick={() => setShowNoteDialog(false)} disabled={isPending} className="rounded-xl">İptal</Button>
             <Button onClick={handleAddNote} disabled={isPending || !noteContent.trim()} className="gap-2 rounded-xl">
               {isPending ? <RefreshCw className="animate-spin" size={16} /> : <Plus size={16} />} Kaydet
             </Button>
@@ -1403,7 +1410,7 @@ export function AgencyDetailClient({ agency, notes, conversations: initialConver
       </Dialog>
 
       {/* ─── ÇAĞRI NOTU DİALOG ─── */}
-      <Dialog open={showCallDialog} onOpenChange={setShowCallDialog}>
+      <Dialog open={showCallDialog} onOpenChange={open=>{if(!actionLock.current)setShowCallDialog(open);}}>
         <DialogContent className="sm:max-w-md rounded-2xl">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2"><PhoneCall size={18} /> Çağrı Notu</DialogTitle>
@@ -1411,15 +1418,10 @@ export function AgencyDetailClient({ agency, notes, conversations: initialConver
           <div className="space-y-4 py-2">
             <div className="space-y-2">
               <Label>Çağrı Durumu</Label>
-              <Select value={callStatus} onValueChange={value => {
+              <ResponsiveSelect label="Çağrı durumu" value={callStatus} onChange={value => {
                 const option = callStatusOptions.find(option => option.value === value);
                 if (option) setCallStatus(option.value);
-              }}>
-                <SelectTrigger className="rounded-xl"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {callStatusOptions.map(option => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
-                </SelectContent>
-              </Select>
+              }} className="h-10 w-full rounded-xl border px-3 text-sm" choices={callStatusOptions}/>
             </div>
             <div className="space-y-2">
               <Label>Çağrı Notu</Label>
@@ -1432,7 +1434,7 @@ export function AgencyDetailClient({ agency, notes, conversations: initialConver
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setShowCallDialog(false)} className="rounded-xl">İptal</Button>
+            <Button variant="outline" onClick={() => setShowCallDialog(false)} disabled={isPending} className="rounded-xl">İptal</Button>
             <Button onClick={handleAddCall} disabled={isPending || !callContent.trim()} className="gap-2 rounded-xl">
               {isPending ? <RefreshCw className="animate-spin" size={16} /> : <PhoneCall size={16} />} Kaydet
             </Button>
@@ -1441,7 +1443,7 @@ export function AgencyDetailClient({ agency, notes, conversations: initialConver
       </Dialog>
 
       {/* ─── GÖREV ATA DİALOG ─── */}
-      <Dialog open={showTaskDialog} onOpenChange={setShowTaskDialog}>
+      <Dialog open={showTaskDialog} onOpenChange={open=>{if(!actionLock.current)setShowTaskDialog(open);}}>
         <DialogContent className="sm:max-w-md rounded-2xl">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2"><UserPlus size={18} /> Görev Ata</DialogTitle>
@@ -1458,14 +1460,8 @@ export function AgencyDetailClient({ agency, notes, conversations: initialConver
             </div>
             <div className="space-y-2">
               <Label>Atanacak Kişi</Label>
-              <Select value={taskAssignee} onValueChange={setTaskAssignee}>
-                <SelectTrigger className="rounded-xl"><SelectValue placeholder="Kişi seçin..." /></SelectTrigger>
-                <SelectContent>
-                  {users.map((u) => (
-                    <SelectItem key={u.id} value={u.id}>{u.name}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <ResponsiveSelect label="Atanacak kişi" value={taskAssignee} onChange={setTaskAssignee} className="h-10 w-full rounded-xl border px-3 text-sm"
+                choices={[{value:"",label:"Kişi seçin..."},...users.map(u=>({value:u.id,label:u.name||"İsimsiz kullanıcı"}))]}/>
             </div>
             <div className="space-y-2">
               <Label>Son Tarih</Label>
@@ -1489,7 +1485,7 @@ export function AgencyDetailClient({ agency, notes, conversations: initialConver
       </Dialog>
 
       {/* ─── HATIRLATICI DİALOG ─── */}
-      <Dialog open={showReminderDialog} onOpenChange={setShowReminderDialog}>
+      <Dialog open={showReminderDialog} onOpenChange={open=>{if(!actionLock.current)setShowReminderDialog(open);}}>
         <DialogContent className="sm:max-w-md rounded-2xl">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2"><CalendarPlus size={18} /> Hatırlatıcı Oluştur</DialogTitle>
@@ -1526,7 +1522,7 @@ export function AgencyDetailClient({ agency, notes, conversations: initialConver
       </Dialog>
 
       {/* ─── GÖREV TAMAMLA DİALOG ─── */}
-      <Dialog open={showCompleteDialog} onOpenChange={setShowCompleteDialog}>
+      <Dialog open={showCompleteDialog} onOpenChange={open=>{if(!actionLock.current)setShowCompleteDialog(open);}}>
         <DialogContent className="sm:max-w-md rounded-2xl">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2"><CheckCircle2 size={18} className="text-emerald-600" /> Görevi Tamamla</DialogTitle>

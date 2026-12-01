@@ -7,6 +7,7 @@ import { CheckCircle2,Layers,Loader2,Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog,DialogContent,DialogDescription,DialogHeader,DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
+import { ResponsiveSelect } from "@/components/ui/responsive-select";
 import { assignMailingTemplateAction } from "@/app/(authenticated)/mail-sablonlari/actions";
 
 type Candidate={id:string;name:string;sourceCategory:string|null};
@@ -45,10 +46,8 @@ export function MailingTemplateAssignment({categoryId,categoryName,candidates}:{
       </div>:<>
         {candidates.length>0?<div className="space-y-3">
           <Label htmlFor="mailing-assignment-template">Mevcut şablon</Label>
-          <select id="mailing-assignment-template" value={selectedId} disabled={busy} onChange={e=>{setSelected(e.target.value);setError("");}} className="h-12 w-full min-w-0 rounded-lg border border-slate-200 bg-white px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500">
-            <option value="">Şablon seçin</option>
-            {candidates.map(template=><option key={template.id} value={template.id}>{template.name} · {template.sourceCategory||"Kategori atanmamış"}</option>)}
-          </select>
+          <ResponsiveSelect id="mailing-assignment-template" label="Mevcut şablon" value={selectedId} disabled={busy} onChange={value=>{setSelected(value);setError("");}} className="h-12 w-full min-w-0 rounded-lg border border-slate-200 bg-white px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+            choices={[{value:"",label:"Şablon seçin"},...candidates.map(template=>({value:template.id,label:template.name+" · "+(template.sourceCategory||"Kategori atanmamış")}))]}/>
           <p className="text-sm text-slate-600">{selected?.sourceCategory?"Başka bir kategoriye bağlı şablonun kopyası oluşturulur. Orijinal şablon ve geçmişi korunur.":"Kategori atanmamış bir şablonu doğrudan bu kategoriye bağlayabilirsiniz."}</p>
           <Button className="w-full" disabled={!selected||busy} onClick={()=>void assign()}>{busy&&<Loader2 className="size-4 mr-2 animate-spin"/>}{selected?.sourceCategory?"Kopyasını ata":"Şablonu ata"}</Button>
         </div>:<div className="space-y-3"><p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">Atanabilecek mevcut şablon bulunmuyor.</p><Button asChild><Link href={createUrl}><Plus className="size-4 mr-2"/>Şablon oluştur</Link></Button></div>}

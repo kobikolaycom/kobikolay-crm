@@ -1,7 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Pause, Play, Loader2, Mail, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { ResponsiveSelect } from "@/components/ui/responsive-select";
 type Policy = {
   dailyLimit: number;
   minSeconds: number;
@@ -31,6 +34,8 @@ export function BulkControls() {
   const [data, setData] = useState<Summary | null>(null),
     [message, setMessage] = useState(""),
     [busy, setBusy] = useState(false);
+  const lock = useRef(false);
+  const [feedbackKind,setFeedbackKind] = useState("BOUNCED");
   const refresh = useCallback(async () => {
     const r = await fetch("/api/bulk", { cache: "no-store" });
     if (!r.ok) throw new Error("Durum yüklenemedi.");
@@ -44,7 +49,11 @@ export function BulkControls() {
     return () => clearInterval(timer);
   }, [refresh]);
   async function act(body: object) {
+    if(lock.current)return;
+    if(!navigator.onLine){setMessage("Bağlantı yok. Ayarlarınız korundu. Tekrar deneyin.");return;}
+    lock.current=true;
     setBusy(true);
+    setMessage("");
     try {
       const r = await fetch("/api/bulk", {
         method: "POST",
@@ -56,8 +65,9 @@ export function BulkControls() {
       await refresh();
       setMessage("İşlem kaydedildi.");
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : "İşlem tamamlanamadı.");
+      setMessage(e instanceof TypeError ? "Sunucudan yanıt alınamadı. Güncel durumu kontrol edip tekrar deneyin." : e instanceof Error ? e.message : "İşlem tamamlanamadı.");
     } finally {
+      lock.current=false;
       setBusy(false);
     }
   }
@@ -68,54 +78,53 @@ export function BulkControls() {
     startHour: "Başlangıç saati",
     endHour: "Bitiş saati",
   };
+  const sendingAllowed=!!data?.released&&!data.policy.paused;
+  const statusReason=!data?"Durum yükleniyor":!data.released?data.releaseReason:data.policy.paused?"Duraklatıldı · "+data.policy.reason:"Gönderim açık";
+  const resumeDisabled=busy||!data?.released||!data.policy.paused;
   return (
-    <section className="bg-white rounded-xl border p-5 space-y-3">
-      <h2 className="font-semibold">Toplu gönderim denetimi</h2>
-      <p role="status">
-        {!data
-          ? "Durum yükleniyor"
-          : !data.released
-            ? data.releaseReason
-            : data.policy.paused
-              ? "Duraklatıldı · " + data.policy.reason
-              : "Gönderim açık"}
-      </p>
+    <>
+    <section className="min-w-0 bg-white rounded-xl border p-4 xl:p-5 space-y-4" aria-label="Toplu gönderim denetimi">
+      <h2 className="font-semibold flex items-center gap-2"><ShieldCheck className="size-5 text-blue-600"/>Toplu gönderim denetimi</h2>
+      <div role="status" className="space-y-2 min-h-16 xl:min-h-0">
+        <span className={"inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-sm font-medium "+(data?sendingAllowed?"bg-emerald-50 text-emerald-700":"bg-red-50 text-red-700":"bg-slate-100 text-slate-500")}>
+          <span className="size-2.5 rounded-full bg-current shrink-0" aria-hidden="true"/>{!data?"Yükleniyor":sendingAllowed?"Gönderim açık":"Gönderim kapalı"}
+        </span>
+        <p className="text-sm text-slate-600 break-words">{statusReason}</p>
+      </div>
+      <div className="hidden xl:flex flex-wrap gap-2">
       <Button
         variant="destructive"
         disabled={busy}
         onClick={() => void act({ action: "pause" })}
       >
-        Tüm toplu gönderimleri duraklat
+        <Pause className="size-4 mr-2"/>Tüm toplu gönderimleri duraklat
       </Button>
+      {data?.admin&&<Button disabled={resumeDisabled} onClick={()=>void act({action:"resume"})}>Devam et</Button>}
+      </div>
       {data?.admin && (
         <>
-          <Button
-            disabled={busy || !data.released || !data.policy.paused}
-            onClick={() => void act({ action: "resume" })}
-          >
-            Devam et
-          </Button>
-          <p>
-            Bugün gönderilen {data.sent} · Deneme {data.used} · Genel kalan{" "}
-            {Math.max(0, data.policy.dailyLimit - data.used)} · Kuyruk{" "}
-            {data.queued} · Eski sistemde açık kampanya {data.legacyPending}
-          </p>
+          <div className="grid grid-cols-2 md:grid-cols-2 xl:grid-cols-5 gap-2" aria-label="Gönderim sayaçları">
+            {[["Bugün gönderilen",data.sent],["Deneme",data.used],["Genel kalan",Math.max(0,data.policy.dailyLimit-data.used)],["Kuyruk",data.queued],["Eski açık kampanya",data.legacyPending]].map(([label,value])=><div key={label} className="min-w-0 rounded-xl border bg-slate-50 px-3 py-3">
+              <p className="text-xs font-medium text-slate-600 break-words">{label}</p><p className="text-xl font-semibold tabular-nums mt-1">{Number(value).toLocaleString("tr-TR")}</p>
+            </div>)}
+          </div>
           {[
             ["Kategori", data.categories],
             ["Hesap", data.accounts],
           ].map(([title, usage]) => (
-            <div key={String(title)}>
-              <strong>{String(title)}</strong>
+            <div key={String(title)} className="space-y-2">
+              <strong className="text-sm">{String(title)}</strong>
+              <div className="grid gap-2 md:grid-cols-2">
               {(usage as Usage[]).map((r, i) => (
-                <p key={i}>
-                  {r.name} · Kullanılan {r.used} / {r.limit} · Kalan{" "}
-                  {Math.max(0, r.limit - r.used)}
-                </p>
+                <div key={i} className="min-w-0 flex flex-wrap items-center justify-between gap-2 border rounded-lg p-3 text-sm">
+                  <span className="min-w-0 break-words font-medium">{r.name}</span><span className="rounded-full bg-slate-100 px-2 py-1 text-xs tabular-nums">Kullanılan {r.used}/{r.limit} · Kalan {Math.max(0,r.limit-r.used)}</span>
+                </div>
               ))}
+              </div>
             </div>
           ))}
           <form
-            className="flex flex-wrap gap-3"
+            className="grid grid-cols-1 sm:grid-cols-2 xl:flex xl:flex-wrap gap-3 border-t pt-4"
             onSubmit={(e) => {
               e.preventDefault();
               const f = new FormData(e.currentTarget);
@@ -131,11 +140,11 @@ export function BulkControls() {
             }}
           >
             {Object.entries(labels).map(([key, label]) => (
-              <label key={key}>
+              <label className="min-w-0 text-sm grid gap-1.5" key={key}>
                 {label}
-                <input
+                <Input
                   required
-                  className="block border p-1 w-24"
+                  className="w-full xl:w-24"
                   type="number"
                   min={key === "minSeconds" || key === "maxSeconds" ? 60 : undefined}
                   name={key}
@@ -143,7 +152,7 @@ export function BulkControls() {
                 />
               </label>
             ))}
-            <label>
+            <label className="flex items-center gap-2 text-sm">
               <input
                 type="checkbox"
                 name="weekends"
@@ -151,12 +160,12 @@ export function BulkControls() {
               />{" "}
               Hafta sonu gönder
             </label>
-            <Button disabled={busy}>Ayarları kaydet</Button>
+            <Button disabled={busy} className="self-end">{busy?"İşleniyor…":"Ayarları kaydet"}</Button>
           </form>
-          <details>
-            <summary>Geri dönüş, ret veya şikâyet kaydet</summary>
+          <details className="rounded-xl border p-3">
+            <summary className="font-medium cursor-pointer text-sm">Geri dönüş, ret veya şikâyet kaydet</summary>
             <form
-              className="space-x-2"
+              className="grid grid-cols-1 md:grid-cols-2 xl:flex xl:flex-wrap gap-3 pt-3"
               onSubmit={(e) => {
                 e.preventDefault();
                 void act({
@@ -165,36 +174,37 @@ export function BulkControls() {
                 });
               }}
             >
-              <input
+              <Input
                 required
                 name="email"
                 type="email"
                 placeholder="Alıcı e-postası"
+                aria-label="Alıcı e-postası"
+                className="xl:w-56"
               />
-              <input name="jobId" placeholder="Gönderim kayıt numarası" />
-              <select name="kind">
-                <option value="BOUNCED">Kalıcı geri dönüş</option>
-                <option value="COMPLAINT">Şikâyet</option>
-                <option value="REJECTED">Ret</option>
-              </select>
+              <Input name="jobId" aria-label="Gönderim kayıt numarası" placeholder="Gönderim kayıt numarası" className="xl:w-52"/>
+              <ResponsiveSelect name="kind" label="Geri dönüş türü" value={feedbackKind} onChange={setFeedbackKind}
+                className="h-10 rounded-lg border px-3 text-sm"
+                choices={[{value:"BOUNCED",label:"Kalıcı geri dönüş"},{value:"COMPLAINT",label:"Şikâyet"},{value:"REJECTED",label:"Ret"}]}/>
               <Button disabled={busy}>Engel listesine al</Button>
             </form>
           </details>
-          <a href="/api/bulk?export=1" className="underline">
+          <a href="/api/bulk?export=1" className="flex items-center gap-2 underline break-words text-sm">
+            <Mail className="size-4 shrink-0"/>
             Son 30 günün gönderim geçmişini indir (CSV)
           </a>
-          <h3>Son hatalar</h3>
+          <h3 className="font-semibold text-sm">Son hatalar</h3>
           {!data.errors.length
             ? "Kayıt yok"
             : data.errors.map((r) => (
-                <p key={r.id}>
+                <p key={r.id} className="text-sm break-all">
                   {r.email} · {r.state} · {r.detail}
                 </p>
               ))}
-          <details>
-            <summary>Son denetim kayıtları</summary>
+          <details className="rounded-xl border p-3">
+            <summary className="font-medium cursor-pointer text-sm">Son denetim kayıtları</summary>
             {data.audits.map((r) => (
-              <p key={r.id}>
+              <p key={r.id} className="text-sm break-words">
                 {new Date(r.createdAt).toLocaleString("tr-TR", {
                   timeZone: "Europe/Istanbul",
                 })}{" "}
@@ -204,7 +214,20 @@ export function BulkControls() {
           </details>
         </>
       )}
-      {message && <p role="status">{message}</p>}
+      {message && <p role="status" className="text-sm break-words">{message}</p>}
     </section>
+    <div className="crm-bulk-actions crm-page-actions xl:hidden grid gap-2">
+      <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+        <span className={"size-2.5 shrink-0 rounded-full "+(sendingAllowed?"bg-emerald-600":data?"bg-red-600":"bg-slate-400")} aria-hidden="true"/>
+        {message||(!data?"Gönderim durumu yükleniyor":sendingAllowed?"Gönderim açık":"Gönderim kapalı")}
+      </div>
+      <div className="flex gap-2">
+        <Button variant="destructive" className="flex-1 min-w-0 gap-1.5 h-auto" aria-label="Tüm toplu gönderimleri duraklat" disabled={busy} onClick={()=>void act({action:"pause"})}>
+          {busy?<Loader2 className="size-4 animate-spin"/>:<Pause className="size-4"/>}Durdur
+        </Button>
+        {data?.admin&&<Button className="flex-1 min-w-0 gap-1.5 h-auto" disabled={resumeDisabled} onClick={()=>void act({action:"resume"})}><Play className="size-4"/>Devam et</Button>}
+      </div>
+    </div>
+    </>
   );
 }

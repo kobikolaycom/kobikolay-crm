@@ -20,7 +20,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   const { access, categories, selected, notice } = await reportPageSelection(params.kategori, "dashboard", params.kategoriDurum === "erisim");
   const title = <PageHeader title="Dashboard" description="Seçili işletme kategorisinin özeti ve son işlemleri." />;
   const picker = <CategorySelector categories={categories} selectedId={selected?.id} path="/dashboard" notice={notice} />;
-  if (!selected) return <div className="space-y-6 p-6 lg:p-8">{title}{picker}<div role="status" className="rounded-2xl border bg-white p-12 text-center text-muted-foreground">Devam etmek için bir kategori seçin</div></div>;
+  if (!selected) return <div className="min-w-0 space-y-5 p-4 md:p-6 xl:p-8">{title}{picker}<div role="status" className="rounded-2xl border bg-white p-8 xl:p-12 text-center text-muted-foreground">Devam etmek için bir kategori seçin</div></div>;
   const [report, mailing] = await Promise.all([getDashboardReport(selected.id), categoryMailingStatus(selected.id)]);
   const { stats, totalOperations, recentOperations, conversations, tasks } = report;
   const statCards = [
@@ -30,19 +30,19 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
     { key: "sentPromotions", label: "Gönderilen Tanıtım", value: stats.sentPromotions, icon: Send, href: reportHref("/activities", selected.id, { type: "EMAIL" }), color: "text-purple-600 bg-purple-50" },
     { key: "totalCalls", label: "Yapılan Arama", value: stats.totalCalls, icon: Phone, href: reportHref("/activities", selected.id, { type: "CALL_LOG" }), color: "text-blue-600 bg-blue-50" },
   ];
-  return <div className="space-y-6 p-6 lg:p-8" data-testid="dashboard-category" data-category-id={selected.id}>
+  return <div className="min-w-0 space-y-5 xl:space-y-6 p-4 md:p-6 xl:p-8" data-testid="dashboard-category" data-category-id={selected.id}>
     {title}{picker}
-    <div className="flex flex-wrap gap-3 items-center justify-between"><div className="space-y-1"><h2 className="text-lg font-semibold">{selected.name}</h2>
+    <div className="flex min-w-0 flex-wrap gap-3 items-center justify-between"><div className="min-w-0 space-y-1"><h2 className="text-lg font-semibold break-words">{selected.name}</h2>
       <CategoryMailingIndicator key={selected.id} categoryId={selected.id} initial={mailing} /></div>
       {access?.canExport && <ReportExportButton key={`${selected.id}:${totalOperations}`} categoryId={selected.id} kind="dashboard" filters={emptyReportFilters} expectedRows={totalOperations} />}</div>
-    <div className={`grid grid-cols-1 sm:grid-cols-2 gap-4 ${messagingEnabled ? "lg:grid-cols-5" : "lg:grid-cols-4"}`} data-testid="dashboard-stats">
+    <div className={`grid grid-cols-1 md:grid-cols-2 gap-3 xl:gap-4 ${messagingEnabled ? "xl:grid-cols-5" : "xl:grid-cols-4"}`} data-testid="dashboard-stats">
       {statCards.map(card => {
-        const content = <><div><span className="text-xs text-muted-foreground font-semibold uppercase">{card.label}</span><p data-testid={`stat-${card.key}`} data-value={card.value} className="text-3xl font-extrabold mt-2">{card.value.toLocaleString("tr-TR")}</p></div><div className={`w-11 h-11 shrink-0 rounded-xl flex items-center justify-center ${card.color}`}><card.icon size={21} /></div></>;
-        const cls = "glass-card rounded-2xl p-5 border shadow-sm flex gap-2 items-center justify-between";
+        const content = <><div className="min-w-0"><span className="text-sm xl:text-xs text-muted-foreground font-semibold xl:uppercase break-words">{card.label}</span><p data-testid={`stat-${card.key}`} data-value={card.value} className="text-2xl xl:text-3xl font-extrabold mt-1 xl:mt-2 tabular-nums break-words">{card.value.toLocaleString("tr-TR")}</p></div><div className={`w-11 h-11 shrink-0 rounded-xl flex items-center justify-center ${card.color}`}><card.icon size={21} /></div></>;
+        const cls = "glass-card min-w-0 min-h-[78px] rounded-2xl p-4 xl:p-5 border shadow-sm flex gap-2 items-center justify-between";
         return card.href ? <Link prefetch={false} key={card.key} href={card.href} className={`${cls} hover:border-primary/40`}>{content}</Link> : <div key={card.key} className={cls}>{content}</div>;
       })}
     </div>
-    <div className={messagingEnabled ? "grid grid-cols-1 lg:grid-cols-3 gap-6" : "grid gap-6"}>
+    <div className={messagingEnabled ? "grid min-w-0 grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 xl:gap-6" : "grid min-w-0 gap-4 xl:gap-6"}>
       {conversations && <section className="lg:col-span-2 glass-card rounded-2xl border bg-white overflow-hidden">
         <h3 className="font-semibold flex items-center gap-2 p-5 border-b"><MessageSquare size={18} /> Son Sohbetler</h3>
         <div className="divide-y max-h-[380px] overflow-y-auto">
@@ -53,12 +53,12 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           </Link>)}
         </div>
       </section>}
-      <section className="glass-card rounded-2xl border bg-white overflow-hidden">
+      <section className="glass-card min-w-0 rounded-2xl border bg-white overflow-hidden">
         <h3 className="font-semibold flex items-center gap-2 p-5 border-b"><Calendar size={18} /> Bekleyen Görevler ({stats.pendingTasks.toLocaleString("tr-TR")})</h3>
-        <div className="divide-y max-h-[380px] overflow-y-auto">
+        <div className="divide-y xl:max-h-[380px] xl:overflow-y-auto">
           {!tasks.length && <p className="p-10 text-center text-muted-foreground">Bu kategoride bekleyen görev yok.</p>}
           {tasks.map(task => <Link prefetch={false} href={`/agents/${encodeURIComponent(task.agencyId)}`} key={task.id} className="block p-4 hover:bg-slate-50" data-testid="report-task">
-            <p className="text-xs font-semibold text-primary">{typeLabels[task.type as OperationType] || task.type} · {task.companyName}</p><p className="text-sm font-medium mt-1">{task.content}</p><p className="text-xs text-muted-foreground flex gap-1 items-center mt-1"><Clock size={12} /> {task.dueDate ? trDate(task.dueDate) : "Tarih yok"} {task.assignedName ? ` · ${task.assignedName}` : ""}</p>
+            <p className="text-xs font-semibold text-primary break-words">{typeLabels[task.type as OperationType] || task.type} · {task.companyName}</p><p className="text-sm font-medium mt-1 break-words">{task.content}</p><p className="text-xs text-muted-foreground flex gap-1 items-center mt-1"><Clock size={12} className="shrink-0" /> {task.dueDate ? trDate(task.dueDate) : "Tarih yok"} {task.assignedName ? ` · ${task.assignedName}` : ""}</p>
           </Link>)}
         </div>
       </section>

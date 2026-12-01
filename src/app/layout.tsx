@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import "./inter.css";
 import "./globals.css";
 import { Providers } from "./providers";
@@ -7,6 +7,12 @@ import { Providers } from "./providers";
 export const metadata: Metadata = {
   title: "KobiKolay CRM",
   description: "İşletmeler için profesyonel müşteri ilişkileri yönetim sistemi.",
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
 };
 
 export default function RootLayout({

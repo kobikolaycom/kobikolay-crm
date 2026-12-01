@@ -18,7 +18,7 @@ export default async function ActivitiesPage({ searchParams }: { searchParams: P
   const { access, categories, selected, notice } = await reportPageSelection(params.kategori, "activities", params.kategoriDurum === "erisim");
   const title = <PageHeader title="İşlem Geçmişi" description="Seçili kategorideki çağrılar, notlar, görevler, hatırlatıcılar ve e-postalar." />;
   const picker = <CategorySelector categories={categories} selectedId={selected?.id} path="/activities" notice={notice} />;
-  if (!selected) return <div className="space-y-6 p-6 lg:p-8">{title}{picker}<div role="status" className="rounded-2xl border bg-white p-12 text-center text-muted-foreground">Devam etmek için bir kategori seçin</div></div>;
+  if (!selected) return <div className="min-w-0 space-y-5 p-4 md:p-6 xl:p-8">{title}{picker}<div role="status" className="rounded-2xl border bg-white p-8 xl:p-12 text-center text-muted-foreground">Devam etmek için bir kategori seçin</div></div>;
 
   const filters = parseHistoryParams(params);
   const [history, representatives, mailing] = await Promise.all([
@@ -29,9 +29,9 @@ export default async function ActivitiesPage({ searchParams }: { searchParams: P
   const href = (page: number) => reportHref("/activities", selected.id, { ...filters, page });
   const from = history.total ? (history.page - 1) * REPORT_PAGE_SIZE + 1 : 0;
   const through = history.total ? Math.min(history.total, from + history.rows.length - 1) : 0;
-  return <div className="space-y-5 p-6 lg:p-8" data-testid="activities-category" data-category-id={selected.id}>
+  return <div className="min-w-0 space-y-5 p-4 md:p-6 xl:p-8" data-testid="activities-category" data-category-id={selected.id}>
     {title}{picker}
-    <div className="space-y-1"><h2 className="font-semibold text-lg">{selected.name}</h2>
+    <div className="min-w-0 space-y-1"><h2 className="font-semibold text-lg break-words">{selected.name}</h2>
       <CategoryMailingIndicator key={selected.id} categoryId={selected.id} initial={mailing} /></div>
     <ActivityFilters categoryId={selected.id} filters={filters} representatives={representatives} />
     <div className="flex flex-wrap justify-between items-center gap-2">
@@ -39,7 +39,7 @@ export default async function ActivitiesPage({ searchParams }: { searchParams: P
       {access?.canExport && <ReportExportButton key={`${selected.id}:${JSON.stringify(exportFilters)}:${history.total}`} categoryId={selected.id} kind="activities" filters={exportFilters} expectedRows={history.total} />}
     </div>
     <OperationTable rows={history.rows} emptyText={isFiltered ? "Bu filtrede kayıt bulunamadı" : "Bu kategori için henüz işlem kaydı yok"} />
-    {history.totalPages > 1 && <nav className="flex justify-end items-center gap-3 text-sm" aria-label="İşlem geçmişi sayfaları">
+    {history.totalPages > 1 && <nav className="crm-page-actions flex justify-between xl:justify-end flex-wrap items-center gap-2 xl:gap-3 text-sm" aria-label="İşlem geçmişi sayfaları">
       {history.page > 1 && <Button asChild variant="outline" size="sm"><Link prefetch={false} href={href(history.page - 1)}>Önceki</Link></Button>}
       <span data-testid="report-page" data-page={history.page}>Sayfa {history.page} / {history.totalPages}</span>
       {history.page < history.totalPages && <Button asChild variant="outline" size="sm"><Link prefetch={false} href={href(history.page + 1)}>Sonraki</Link></Button>}

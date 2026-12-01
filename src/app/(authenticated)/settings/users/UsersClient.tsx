@@ -3,19 +3,14 @@
 import { errorMessage } from "@/lib/utils";
 import { staffPasswordSchema, passwordLengthMessage } from "@/lib/validations";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
+import { useLockedTransition } from "@/components/ui/use-locked-transition";
 import { useRouter } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { ResponsiveSelect } from "@/components/ui/responsive-select";
 import {
   Dialog,
   DialogContent,
@@ -50,7 +45,7 @@ interface UsersClientProps {
 
 export function UsersClient({ users, roles }: UsersClientProps) {
   const router = useRouter();
-  const [isPending, startTransition] = useTransition();
+  const {pending:isPending,run:startTransition,lock}=useLockedTransition(()=>toast.error("Bağlantı yok. Girdiğiniz bilgiler korundu. Tekrar deneyin."));
 
   // New/Edit user dialog
   const [showNewDialog, setShowNewDialog] = useState(false);
@@ -190,7 +185,7 @@ export function UsersClient({ users, roles }: UsersClientProps) {
 
 
       {/* Mobile Card View */}
-      <div className="md:hidden space-y-3">
+      <div className="xl:hidden grid grid-cols-1 md:grid-cols-2 gap-3">
         {users.length === 0 ? (
           <div className="text-center py-16 bg-white rounded-2xl border">
             <Users size={32} className="mx-auto text-muted-foreground/30 mb-3" />
@@ -198,15 +193,15 @@ export function UsersClient({ users, roles }: UsersClientProps) {
           </div>
         ) : (
           users.map((user) => (
-            <div key={user.id} className="bg-white rounded-2xl border shadow-sm p-4">
-              <div className="flex items-start justify-between gap-3 mb-3">
+            <div key={user.id} className="min-w-0 bg-white rounded-2xl border shadow-sm p-4">
+              <div className="flex flex-wrap items-start justify-between gap-3 mb-3">
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="w-10 h-10 rounded-full bg-gradient-to-br from-indigo-500 to-purple-500 flex items-center justify-center text-white font-bold text-sm shadow-sm shrink-0">
                     {user.name?.[0]?.toUpperCase() || "?"}
                   </div>
                   <div className="min-w-0">
-                    <p className="font-bold text-sm text-slate-900 truncate">{user.name || "—"}</p>
-                    <p className="text-xs text-slate-500 truncate">{user.email}</p>
+                    <p className="font-bold text-sm text-slate-900 break-words">{user.name || "—"}</p>
+                    <p className="text-xs text-slate-500 break-all">{user.email}</p>
                   </div>
                 </div>
                 {user.isActive ? (
@@ -244,21 +239,17 @@ export function UsersClient({ users, roles }: UsersClientProps) {
                   {user.receivesReports ? "Haftalık / aylık rapor açık" : "Haftalık / aylık rapor kapalı"}
                 </button>
               </div>
-              <div className="flex items-center justify-end gap-1 border-t pt-3">
-                <Button variant="ghost" size="icon" className="h-9 w-9 rounded-lg text-slate-500 hover:text-indigo-600" title="Düzenle" onClick={() => handleOpenEdit(user)}>
+              <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-3">
+                <Button variant="outline" size="sm" className="mr-auto" disabled={isPending} onClick={()=>handleToggleStatus(user.id)}>{user.isActive?"Pasif yap":"Aktif yap"}</Button>
+                <Button variant="ghost" size="icon" className="h-9 w-9 rounded-lg text-slate-500 hover:text-indigo-600" title="Düzenle" aria-label="Personeli düzenle" disabled={isPending} onClick={() => handleOpenEdit(user)}>
                   <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>
                 </Button>
-                <Button variant="ghost" size="icon" className="h-9 w-9 rounded-lg text-slate-500 hover:text-amber-600" title="Şifre Sıfırla"
+                <Button variant="ghost" size="icon" className="h-9 w-9 rounded-lg text-slate-500 hover:text-amber-600" title="Şifre Sıfırla" aria-label="Şifre sıfırla" disabled={isPending}
                   onClick={() => { setPasswordUserId(user.id); setPasswordUserName(user.name || user.email); setResetPassword(""); setShowPasswordDialog(true); }}>
                   <KeyRound size={15} />
                 </Button>
-                <Button variant="ghost" size="icon" className="h-9 w-9 rounded-lg text-slate-500 hover:text-red-600" title="Sil"
-                  onClick={() => {
-                    startTransition(async () => {
-                      try { await deleteUserAction(user.id); toast.success("Personel silindi"); router.refresh(); }
-                      catch (e) { toast.error(errorMessage(e, "Silme başarısız")); }
-                    });
-                  }}>
+                <Button variant="ghost" size="icon" className="h-9 w-9 rounded-lg text-slate-500 hover:text-red-600" title="Sil" aria-label="Personeli sil" disabled={isPending}
+                  onClick={() => {setDeleteUserId(user.id);setDeleteUserName(user.name||user.email);setShowDeleteDialog(true);}}>
                   <Trash2 size={15} />
                 </Button>
               </div>
@@ -268,7 +259,7 @@ export function UsersClient({ users, roles }: UsersClientProps) {
       </div>
 
       {/* Desktop Table */}
-      <div className="hidden md:block bg-white rounded-2xl border shadow-sm overflow-hidden">
+      <div className="hidden xl:block bg-white rounded-2xl border shadow-sm overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
@@ -417,7 +408,7 @@ export function UsersClient({ users, roles }: UsersClientProps) {
       </div>
 
       {/* New/Edit User Dialog */}
-      <Dialog open={showNewDialog} onOpenChange={setShowNewDialog}>
+      <Dialog open={showNewDialog} onOpenChange={open=>{if(!lock.current)setShowNewDialog(open);}}>
         <DialogContent className="sm:max-w-md rounded-2xl">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
@@ -457,12 +448,13 @@ export function UsersClient({ users, roles }: UsersClientProps) {
                     placeholder="En az 6 karakter"
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
-                    className="rounded-xl pr-10"
+                    className="rounded-xl pr-12"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                    aria-label={showPassword?"Şifreyi gizle":"Şifreyi göster"}
+                    className="absolute right-0 top-1/2 -translate-y-1/2 grid place-items-center text-slate-400 hover:text-slate-600"
                   >
                     {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                   </button>
@@ -471,25 +463,13 @@ export function UsersClient({ users, roles }: UsersClientProps) {
             )}
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold text-slate-600">Rol *</Label>
-              <Select value={newRoleId} onValueChange={setNewRoleId}>
-                <SelectTrigger className="rounded-xl">
-                  <SelectValue placeholder="Rol seçin" />
-                </SelectTrigger>
-                <SelectContent>
-                  {roles.map((role) => (
-                    <SelectItem key={role.id} value={role.id}>
-                      {role.name}
-                      {role.description && (
-                        <span className="text-muted-foreground ml-2">— {role.description}</span>
-                      )}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <ResponsiveSelect label="Rol" value={newRoleId} onChange={setNewRoleId} required disabled={isPending}
+                className="w-full h-10 rounded-xl border px-3 text-sm"
+                choices={[{value:"",label:"Rol seçin"},...roles.map(role=>({value:role.id,label:role.name+(role.description?" — "+role.description:"")}))]}/>
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setShowNewDialog(false)} className="rounded-xl">
+            <Button variant="outline" onClick={() => setShowNewDialog(false)} disabled={isPending} className="rounded-xl">
               İptal
             </Button>
             <Button
@@ -504,7 +484,7 @@ export function UsersClient({ users, roles }: UsersClientProps) {
       </Dialog>
 
       {/* Password Reset Dialog */}
-      <Dialog open={showPasswordDialog} onOpenChange={setShowPasswordDialog}>
+      <Dialog open={showPasswordDialog} onOpenChange={open=>{if(!lock.current)setShowPasswordDialog(open);}}>
         <DialogContent className="sm:max-w-sm rounded-2xl">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
@@ -526,7 +506,7 @@ export function UsersClient({ users, roles }: UsersClientProps) {
             />
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setShowPasswordDialog(false)} className="rounded-xl">
+            <Button variant="outline" onClick={() => setShowPasswordDialog(false)} disabled={isPending} className="rounded-xl">
               İptal
             </Button>
             <Button
@@ -541,7 +521,7 @@ export function UsersClient({ users, roles }: UsersClientProps) {
       </Dialog>
 
       {/* Delete Confirmation Dialog */}
-      <Dialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
+      <Dialog open={showDeleteDialog} onOpenChange={open=>{if(!lock.current)setShowDeleteDialog(open);}}>
         <DialogContent className="sm:max-w-sm rounded-2xl">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-red-600">
@@ -553,7 +533,7 @@ export function UsersClient({ users, roles }: UsersClientProps) {
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setShowDeleteDialog(false)} className="rounded-xl">
+            <Button variant="outline" onClick={() => setShowDeleteDialog(false)} disabled={isPending} className="rounded-xl">
               İptal
             </Button>
             <Button

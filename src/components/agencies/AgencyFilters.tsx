@@ -5,6 +5,7 @@ import { ArrowDown,ArrowUp,Check,Save,Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog,DialogContent,DialogDescription,DialogHeader,DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { ResponsiveSelect } from "@/components/ui/responsive-select";
 import { agencyFilterKeys,validateAgencyDates,stageLabels,type AgencyListParams } from "@/lib/agency-list-params";
 import { callLabels,engagementLabels,mailStateLabels } from "@/lib/agency-labels";
 import { columnLabels,defaultColumns,type AgencyColumn,type AgencyPreferences } from "@/lib/agency-workspace-preferences";
@@ -46,13 +47,11 @@ export function filterValueLabel(options:AgencyFilterOptions,key:FilterKey,value
   return filterChoices(options,key).find(option=>option.value===value)?.label||value;
 }
 function SelectField({name,value,choices,onChange,disabled}:{name:string;value:string;choices:Choice[];onChange:(value:string)=>void;disabled?:boolean}){
-  return <label className="grid gap-1.5 text-sm font-medium text-slate-700">{name}
-    <select aria-label={name} className={selectClass} value={value} onChange={e=>onChange(e.target.value)} disabled={disabled}>
-      <option value="">Tümü</option>
-      {value&&!choices.some(c=>c.value===value)&&<option value={value}>{value} (mevcut seçim)</option>}
-      {choices.map(c=><option key={c.value} value={c.value}>{c.label}</option>)}
-    </select>
-  </label>;
+  return <div className="grid min-w-0 gap-1.5 text-sm font-medium text-slate-700"><span>{name}</span>
+    <ResponsiveSelect label={name} className={selectClass} value={value} onChange={onChange} disabled={disabled} choices={[
+      {value:"",label:"Tümü"}, ...(value&&!choices.some(c=>c.value===value)?[{value,label:value+" (mevcut seçim)"}]:[]), ...choices,
+    ]}/>
+  </div>;
 }
 export function AgencyFilterDialog({filters,options,onClose,onApply}:{filters:AgencyListParams;options:AgencyFilterOptions;onClose:()=>void;onApply:(value:Partial<AgencyListParams>)=>void}){
   const [draft,setDraft]=useState(filters);
@@ -82,26 +81,26 @@ export function AgencyFilterDialog({filters,options,onClose,onApply}:{filters:Ag
   }
   function dateRange(title:string,from:FilterKey,to:FilterKey){
     return <fieldset className="space-y-1.5"><legend className="text-sm font-medium text-slate-700">{title}</legend>
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
         <label className="text-xs text-slate-500">Başlangıç<Input type="date" className="h-9 mt-1 min-w-0" aria-label={filterLabels[from]} value={draft[from]} onChange={e=>change(from,e.target.value)}/></label>
         <label className="text-xs text-slate-500">Bitiş<Input type="date" className="h-9 mt-1 min-w-0" aria-label={filterLabels[to]} value={draft[to]} onChange={e=>change(to,e.target.value)}/></label>
       </div>
     </fieldset>;
   }
   return <Dialog open onOpenChange={open=>{if(!open)onClose();}}>
-    <DialogContent className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-[690px]">
+    <DialogContent className="crm-structured-dialog flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-[690px]">
       <DialogHeader className="shrink-0 border-b px-5 pt-5 pb-4"><DialogTitle>Filtreler</DialogTitle><DialogDescription>Filtreler seçili kategori içinde birlikte uygulanır.</DialogDescription></DialogHeader>
-      <form className="flex min-h-0 flex-col overflow-hidden" onSubmit={e=>{e.preventDefault();const message=validateAgencyDates(draft);if(message){setError(message);return;}onApply(Object.fromEntries(agencyFilterKeys.map(key=>[key,draft[key]])));}}>
+      <form className="flex min-h-0 flex-col overflow-hidden" onSubmit={e=>{e.preventDefault();if(!navigator.onLine){setError("Bağlantı yok. Filtreleriniz korundu. Tekrar deneyin.");return;}const message=validateAgencyDates(draft);if(message){setError(message);return;}onApply(Object.fromEntries(agencyFilterKeys.map(key=>[key,draft[key]])));}}>
         <div className="min-h-0 overflow-y-auto space-y-5 px-5 py-4">
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">{(["btkZone","province","district","sector"] as const).map(field)}</div>
-        <div className="border-t pt-4 grid grid-cols-2 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">{(["btkZone","province","district","sector"] as const).map(field)}</div>
+        <div className="border-t pt-4 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
           {(["representativeId","salesStage","callStatusFilter","mailStatus","mailInteraction","campaignId","campaignFilter","pitchStatus"] as const).map(field)}
         </div><div className="border-t pt-4 space-y-3">
           {dateRange("Mail gönderim tarihi","dateFrom","dateTo")}{dateRange("Son arama tarihi","callFrom","callTo")}{dateRange("Sonraki takip tarihi","followFrom","followTo")}
         </div>
         </div>
         {(error||locationError)&&<p role="alert" className="shrink-0 px-5 pb-2 text-sm text-red-700">{error||locationError}</p>}
-        <div className="flex shrink-0 justify-between gap-3 border-t px-5 py-3">
+        <div className="crm-structured-actions flex shrink-0 justify-between gap-3 border-t px-5 py-3">
           <Button type="button" variant="outline" onClick={()=>{setError("");setDraft(d=>({...d,...Object.fromEntries(agencyFilterKeys.map(key=>[key,""]))}));}}>Temizle</Button>
           <Button type="submit" disabled={loading||!!locationError} className="bg-blue-600 hover:bg-blue-700">Uygula</Button>
         </div>

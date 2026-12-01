@@ -19,13 +19,15 @@ export default async function CorporatePage() {
   ]);
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-500 p-6 lg:p-8">
+    <div className="min-w-0 space-y-5 p-4 md:p-6 xl:p-8">
       <PageHeader
         title="Kurumsal Kimlik"
         description="Şirket logonuzu ve işletme kategorilerinin logolarını yönetin."
       />
-      {access.allCategories && <CorporateClient logoUrl={logoUrl} />}
-      {categories.map(category => <CorporateClient key={category.id} category={category} logoUrl={category.logoUrl} />)}
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-1">
+        {access.allCategories && <CorporateClient logoUrl={logoUrl} />}
+        {categories.map(category => <CorporateClient key={category.id} category={category} logoUrl={category.logoUrl} />)}
+      </div>
     </div>
   );
 }

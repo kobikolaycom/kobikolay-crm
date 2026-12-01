@@ -32,11 +32,11 @@ export function CategoryMailingIndicator({ categoryId, initial }: { categoryId: 
     document.addEventListener("visibilitychange", refresh);
     return () => { controller.abort(); window.clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
   }, [categoryId, reportPath, router]);
-  return <div role="status" className="flex flex-wrap items-center gap-2 text-xs" data-testid="category-mailing-state" data-state={status.state}>
-    <span className={"inline-flex items-center gap-1.5 rounded-full px-2 py-1 font-medium " + colors[status.state]}>
-      <span aria-hidden="true" className={"size-2 rounded-full bg-current " + (status.state === "sending" ? "motion-safe:animate-pulse" : "")} />
+  return <div role="status" className="flex min-w-0 min-h-9 xl:min-h-0 flex-wrap items-center gap-2 text-sm xl:text-xs" data-testid="category-mailing-state" data-state={status.state}>
+    <span className={"inline-flex items-center gap-2 rounded-full px-3 py-1.5 xl:px-2 xl:py-1 font-medium " + colors[status.state]}>
+      <span aria-hidden="true" className={"size-2.5 xl:size-2 shrink-0 rounded-full bg-current " + (status.state === "sending" ? "motion-safe:animate-pulse" : "")} />
       {labels[status.state]}
     </span>
-    <span className="text-muted-foreground">{status.reason}</span>
+    <span className="min-w-0 break-words text-muted-foreground">{status.reason}</span>
   </div>;
 }
