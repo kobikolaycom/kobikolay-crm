@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Business, Prisma, BusinessFormType } from "@prisma/client";
 import { businessForms, formValues, missingRequiredFields, type BusinessFormValues } from "@/lib/business-forms";
+import { emailValue, phoneValue } from "@/lib/discovery-data";
 
 export class BusinessInputError extends Error {}
 export type SharedContact = {
@@ -172,7 +173,15 @@ export async function writeSharedBusiness(tx: Tx, next: SharedBusiness) {
 export async function changeBusinessForm(tx: Tx, business: SharedBusiness, formType: BusinessFormType, input: BusinessFormValues) {
   const values = formValues(formType, input);
   const missing = missingRequiredFields(formType, values);
-  if (missing.length) throw new BusinessInputError("Zorunlu alanlar: " + missing.join(", "));
+  // New records and regular forms keep their existing required fields. Only
+  // previously imported partial short-form discovery contacts may be edited
+  // without requiring both channels to be populated at once.
+  const partialDiscovery = formType === "SHORT" && (!business.contacts[0]?.phone || !business.contacts[0]?.email)
+    && missing.length > 0 && !!await tx.businessDiscoverySource.findFirst({where:{businessId:business.id},select:{id:true}});
+  if(partialDiscovery){
+    if(!values.companyName || (!phoneValue(values.phone)&&!emailValue(values.email)) || (values.phone&&!phoneValue(values.phone)) || (values.email&&!emailValue(values.email)))
+      throw new BusinessInputError("İşletme adı ve en az bir geçerli telefon veya e-posta gereklidir.");
+  }else if (missing.length) throw new BusinessInputError("Zorunlu alanlar: " + missing.join(", "));
   const keys = new Set(businessForms[formType].fields.map(field => field.key));
   const current = business.contacts[0] || { phone: null, email: null, address: null, province: null, district: null };
   const next = { ...business, companyName: values.companyName!, authorizedPerson: nullable(values.authorizedPerson) };

@@ -4,6 +4,7 @@ const secretKeys = {
   whatsapp: ["token", "webhookSecret"],
   meta: ["appSecret", "pageToken", "webhookVerifyToken"],
   meta_capi: ["accessToken"],
+  google_places: ["apiKey"],
 };
 function isSecret(category, key) {
   return Object.hasOwn(secretKeys, category) && secretKeys[category].includes(key);

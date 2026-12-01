@@ -19,7 +19,8 @@ import {
   MessageSquare,
   LogOut,
   FileText,
-  ClipboardList
+  ClipboardList,
+  Search
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -30,6 +31,7 @@ import { reportHref } from "@/lib/report-params";
 const navItems = [
   { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
   { name: "İşletmeler", href: "/agents", icon: Building2, isDropdown: true },
+  { name: "İşletme Keşfi", href: "/business-discovery", icon: Search },
   { name: "Mailing denetimi", href: "/offers", icon: Mail },
   ...(messagingEnabled ? [{ name: "Mesajlar", href: "/inbox", icon: MessageSquare }] : []),
   { name: "Mail Şablonları", href: "/mail-sablonlari", icon: FileText },
@@ -38,7 +40,7 @@ const navItems = [
   { name: "Ayarlar", href: "/settings", icon: Settings },
 ];
 
-export function Sidebar({ logoUrl: defaultLogo, categories = [] }: { logoUrl?: string | null; categories?: { id: string; name: string; logoUrl?: string | null }[] }) {
+export function Sidebar({ logoUrl: defaultLogo, categories = [], canDiscover = false }: { logoUrl?: string | null; categories?: { id: string; name: string; logoUrl?: string | null }[]; canDiscover?:boolean }) {
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [isMobileOpen, setIsMobileOpen] = useState(false);
   const [isIsletmelerOpen, setIsIsletmelerOpen] = useState(true);
@@ -48,6 +50,7 @@ export function Sidebar({ logoUrl: defaultLogo, categories = [] }: { logoUrl?: s
   const selectedId = pathname === "/agents" ? categoryId : ["/dashboard", "/activities"].includes(pathname) ? reportCategoryId : null;
   const logoUrl = categories.find(category => category.id === selectedId)?.logoUrl || defaultLogo;
   const navigationHref = (path: string) => path === "/dashboard" || path === "/activities" ? reportHref(path, reportCategoryId) : path;
+  const visibleNavItems=navItems.filter(item=>item.href!=="/business-discovery"||canDiscover);
 
   const toggleSidebar = () => setIsCollapsed(!isCollapsed);
   const toggleMobile = () => setIsMobileOpen(!isMobileOpen);
@@ -120,7 +123,7 @@ export function Sidebar({ logoUrl: defaultLogo, categories = [] }: { logoUrl?: s
 
         {/* Navigation Items */}
         <nav className="min-h-0 flex-1 overflow-y-auto space-y-1 p-4">
-          {navItems.map((item) => {
+          {visibleNavItems.map((item) => {
             if (item.isDropdown) {
               const isActive = pathname.startsWith("/agents");
               return (
@@ -195,7 +198,7 @@ export function Sidebar({ logoUrl: defaultLogo, categories = [] }: { logoUrl?: s
               </Button>
             </div>
             <nav className="space-y-4">
-              {navItems.map((item) => {
+              {visibleNavItems.map((item) => {
                 if (item.isDropdown) {
                   const isActive = pathname.startsWith("/agents");
                   return (

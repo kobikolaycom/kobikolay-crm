@@ -5,6 +5,7 @@ import { X,Mail,Phone,MapPin,ExternalLink,Pencil,Plus,RefreshCw,Check,CalendarCl
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { BusinessFormValues } from "@/lib/business-forms";
+import { OSM_CREDIT,OSM_LICENSE,publicHttpUrl } from "@/lib/discovery-data";
 import { stageLabels,type AgencySelection } from "@/lib/agency-list-params";
 import { agencyStatusLabels,callLabels,mailStateLabels,turkeyDate } from "@/lib/agency-labels";
 import type { AgencyListRow } from "@/services/agency-list";
@@ -151,7 +152,8 @@ export function AgencyDetailPanel({row,initialCategoryId,categories,users,permis
                 {permissions.canEdit&&!editing&&<Button size="sm" variant="outline" onClick={()=>{setValues(commonValues(detail));setEditing(true);setError("");setSuccess("");}}><Pencil className="size-3.5 mr-1.5"/>Düzenle</Button>}</div>
               {editing?<form className="space-y-3" onSubmit={e=>{e.preventDefault();void mutate({action:"update",businessId:identityId,categoryId:categoryId||"all",agencyId:process?.id,version:detail.version,values},"Ortak bilgiler güncellendi.",data=>{setEditing(false);if(data.businessId)setIdentityId(data.businessId);});}}>
                 <p className="text-xs bg-blue-50 text-blue-800 p-2 rounded-md">Bu değişiklik, işletmenin bulunduğu tüm kategorilerdeki ortak bilgilere uygulanır. Satış ve iletişim geçmişleri değişmez. İlk iletişim kaydını düzenliyorsunuz.</p>
-                <BusinessFields type={detail.formType} values={values} onChange={setValues} disabled={busy}/>
+                {detail.formType==="SHORT"&&detail.discoverySources?.length>0&&(!detail.common.contacts[0]?.phone||!detail.common.contacts[0]?.email)&&<p className="text-xs text-slate-600">Keşiften aktarılan bu kayıtta en az bir geçerli telefon veya e-posta zorunludur.</p>}
+                <BusinessFields type={detail.formType} values={values} onChange={setValues} disabled={busy} partialContact={detail.formType==="SHORT"&&detail.discoverySources?.length>0&&(!detail.common.contacts[0]?.phone||!detail.common.contacts[0]?.email)}/>
                 <div className="flex justify-end gap-2"><Button type="button" variant="outline" disabled={busy} onClick={()=>{if(discard())setEditing(false);}}>Vazgeç</Button><Button type="submit" disabled={busy} className="bg-blue-600 hover:bg-blue-700">Ortak bilgileri kaydet</Button></div>
               </form>:<>
                 <dl className="grid grid-cols-2 gap-x-3 gap-y-3 text-sm">
@@ -167,6 +169,15 @@ export function AgencyDetailPanel({row,initialCategoryId,categories,users,permis
                 {detail.common.contacts.length===0&&<p className="text-sm text-slate-500">İletişim kaydı yok.</p>}
               </>}
             </section>
+            {!!detail.discoverySources?.length&&!editing&&<section className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
+              <h3 className="font-semibold text-sm">İşletme keşfi · Kaynak bilgileri</h3>
+              {detail.discoverySources.map(source=><div key={source.sourceId} className="text-sm space-y-2 border-t pt-3 first:border-0 first:pt-0">
+                <p className="text-xs text-slate-500">{[source.country,source.province,source.district,source.neighborhood].filter(Boolean).join(" / ")} · {turkeyDate(source.observedAt)}</p>
+                {source.instagramUsername&&publicHttpUrl(source.instagramUrl)&&<a className="flex items-center gap-2 text-blue-700 break-all hover:underline" href={source.instagramUrl} target="_blank" rel="noopener noreferrer"><ExternalLink className="size-4"/>Instagram: @{source.instagramUsername}</a>}
+                {source.website&&publicHttpUrl(source.website)&&<a className="block text-blue-700 break-all hover:underline" href={source.website} target="_blank" rel="noopener noreferrer">Kaynak web sitesi</a>}
+                <div className="flex flex-wrap items-center gap-2 text-xs"><a className="text-blue-700 hover:underline" href={source.sourceUrl} target="_blank" rel="noopener noreferrer">OSM kaydı ↗</a>{source.emailSource&&<a className="text-blue-700 hover:underline" href={source.emailSource} target="_blank" rel="noopener noreferrer">E-posta kaynağı ↗</a>}<a className="text-blue-700 hover:underline" href={OSM_LICENSE} target="_blank" rel="noopener noreferrer">{OSM_CREDIT} · ODbL</a></div>
+              </div>)}
+            </section>}
             <section className="rounded-lg border bg-white p-4 space-y-3">
               <h3 className="text-sm font-semibold">Kategori ilişkileri</h3>
               <div className="flex flex-wrap gap-1.5">{detail.memberships.length?detail.memberships.map(member=><span key={member.id} className={"rounded px-2 py-1 text-xs "+(member.categoryId===categoryId?"bg-blue-100 text-blue-800":"bg-slate-100 text-slate-700")}>{member.name}</span>):<span className="text-sm text-slate-500">Kategori ilişkisi yok.</span>}</div>

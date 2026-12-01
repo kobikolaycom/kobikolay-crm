@@ -1,0 +1,241 @@
+"use client";
+
+import { useEffect,useMemo,useRef,useState } from "react";
+import Link from "next/link";
+import { AlertCircle,ArrowDownToLine,ArrowRight,Building2,Camera,CheckCircle2,ExternalLink,Globe2,Loader2,Mail,MapPin,Search,Square,Upload } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { businessForms,type BusinessFormType } from "@/lib/business-forms";
+import {
+  DISCOVERY_LIMIT,discoveryEligibility,discoverySearchSchema,foldDiscovery,GOOGLE_SETTINGS_PATH,mapSearchLink,OSM_CREDIT,OSM_LICENSE,
+  type DiscoveryImportOutcome,type DiscoveryRow,type DiscoverySearch,type GooglePlacePreview,type LocationChoice,type WebsiteState,
+} from "@/lib/discovery-data";
+
+type Category={id:string;name:string;formType:BusinessFormType};
+type LocationList={key:number;items:LocationChoice[];error?:string};
+type Phase="idle"|"searching"|"enriching"|"done"|"stopped"|"error";
+const selectClass="h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-slate-50 disabled:text-slate-400";
+const fieldClass="grid gap-1.5 text-sm font-medium text-slate-700 min-w-0";
+const websiteLabels:Record<WebsiteState,string>={pending:"Web kontrolü bekliyor",checked:"İletişim kontrol edildi",not_allowed:"Site izni doğrulanamadı",unavailable:"Siteye erişilemedi",no_website:"Web sitesi bulunamadı",not_requested:"Web kontrolü seçilmedi"};
+const outcomeLabels={new:"Yeni işletme",linked:"Kategoriye bağlandı",existing:"Zaten kayıtlı",error:"Aktarılamadı"};
+
+async function requestJson<T>(response:Response):Promise<T>{
+  let body;
+  try{body=await response.json();}catch{throw new Error("Sunucudan geçerli yanıt alınamadı.");}
+  if(!response.ok)throw new Error(typeof body?.error==="string"?body.error:"İstek tamamlanamadı.");
+  return body as T;
+}
+function post<T>(body:object,signal?:AbortSignal){
+  return fetch("/api/discovery",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),cache:"no-store",signal}).then(requestJson<T>);
+}
+function useLocations(kind:"district"|"neighborhood",key:number|undefined){
+  const [result,setResult]=useState<LocationList|null>(null);
+  useEffect(()=>{
+    if(!key)return;
+    const controller=new AbortController();
+    fetch(`/api/discovery?kind=${kind}&id=${key}`,{signal:controller.signal,cache:"no-store"}).then(requestJson<{locations:LocationChoice[]}>)
+      .then(data=>{if(!controller.signal.aborted)setResult({key,items:data.locations});})
+      .catch(()=>{if(!controller.signal.aborted)setResult({key,items:[],error:"Bölge listesi alınamadı; adını yazabilirsiniz."});});
+    return()=>controller.abort();
+  },[kind,key]);
+  return {items:result?.key===key?result?.items||[]:[],error:result?.key===key?result?.error:undefined,loading:!!key&&result?.key!==key};
+}
+function waitForNext(signal:AbortSignal){
+  return new Promise<void>(resolve=>{
+    if(signal.aborted){resolve();return;}
+    const finish=()=>{clearTimeout(timer);signal.removeEventListener("abort",finish);resolve();};
+    const timer=setTimeout(finish,800);signal.addEventListener("abort",finish,{once:true});
+  });
+}
+function SourceLink({href,children}:{href:string;children:React.ReactNode}){
+  return href?<a href={href} target="_blank" rel="noopener noreferrer" className="inline-flex max-w-full items-center gap-1 text-blue-700 hover:underline break-all">{children}<ExternalLink className="size-3 shrink-0"/></a>:<span className="text-slate-400">—</span>;
+}
+
+export function DiscoveryClient({categories,canExport,googleConfigured,countries,provinces}:{categories:Category[];canExport:boolean;googleConfigured:boolean;countries:{code:string;name:string}[];provinces:LocationChoice[]}){
+  const [search,setSearch]=useState<DiscoverySearch>({country:"TR",province:"",district:"",neighborhood:"",query:"",limit:50});
+  const [researchSite,setResearchSite]=useState(true);
+  const [rows,setRows]=useState<DiscoveryRow[]>([]);
+  const [lastSearch,setLastSearch]=useState<DiscoverySearch|null>(null);
+  const [phase,setPhase]=useState<Phase>("idle");
+  const [scanned,setScanned]=useState(0);
+  const [scanError,setScanError]=useState("");
+  const scan=useRef<AbortController|null>(null);
+  const google=useRef<AbortController|null>(null);
+  const [googleBusy,setGoogleBusy]=useState(false);
+  const [googlePlace,setGooglePlace]=useState<GooglePlacePreview|null>(null);
+  const [googleMessage,setGoogleMessage]=useState("");
+  const [categoryId,setCategoryId]=useState("");
+  const [documents,setDocuments]=useState<Record<string,string>>({});
+  const [selected,setSelected]=useState<string[]>([]);
+  const [outcomes,setOutcomes]=useState<Record<string,DiscoveryImportOutcome>>({});
+  const [importing,setImporting]=useState(false);
+  const importLock=useRef(false);
+  const [importNotice,setImportNotice]=useState("");
+  const [importError,setImportError]=useState("");
+  const [importProgress,setImportProgress]=useState(0);
+  const [exporting,setExporting]=useState(false);
+  const running=phase==="searching"||phase==="enriching";
+  const queryValid=discoverySearchSchema.safeParse(search).success;
+  const provinceId=search.country==="TR"?provinces.find(p=>p.name===search.province)?.id:undefined;
+  const districts=useLocations("district",provinceId);
+  const districtId=districts.items.find(item=>foldDiscovery(item.name)===foldDiscovery(search.district))?.id;
+  const neighborhoods=useLocations("neighborhood",districtId);
+  const category=categories.find(c=>c.id===categoryId);
+  const chosenOutcomes=useMemo(()=>Object.fromEntries(rows.flatMap(row=>{
+    const outcome=outcomes[categoryId+":"+row.sourceId];return outcome?[[row.sourceId,outcome]]:[];
+  })),[rows,outcomes,categoryId]);
+  const eligible=useMemo(()=>category?rows.filter(row=>!discoveryEligibility(row,category.formType,documents[row.sourceId])&&(!chosenOutcomes[row.sourceId]||chosenOutcomes[row.sourceId].status==="error")):[],[rows,category,documents,chosenOutcomes]);
+  const picked=eligible.filter(row=>selected.includes(row.sourceId));
+  const emailCount=rows.filter(row=>row.email).length,instagramCount=rows.filter(row=>row.instagramUrl).length;
+
+  useEffect(()=>()=>{scan.current?.abort();google.current?.abort();},[]);
+  function patch(next:Partial<DiscoverySearch>){setSearch(previous=>({...previous,...next}));setGooglePlace(null);setGoogleMessage("");}
+  function chooseCategory(next:string){setCategoryId(next);setSelected([]);setImportNotice("");setImportError("");}
+  function toggle(id:string){setSelected(previous=>previous.includes(id)?previous.filter(value=>value!==id):[...previous,id]);}
+
+  async function start(){
+    if(scan.current||!queryValid||importLock.current||googleBusy)return;
+    const controller=new AbortController();scan.current=controller;
+    const {signal}=controller, snapshot={...search};
+    setPhase("searching");setScanError("");setRows([]);setScanned(0);setLastSearch(snapshot);
+    setSelected([]);setDocuments({});setOutcomes({});setImportNotice("");setImportError("");setGooglePlace(null);setGoogleMessage("");
+    try{
+      const found=await post<{rows:DiscoveryRow[]}>({action:"search",search:snapshot,researchSite},signal);
+      if(signal.aborted)return;
+      setRows(found.rows);
+      const pending=found.rows.filter(row=>row.websiteState==="pending");
+      setScanned(found.rows.length-pending.length);
+      if(pending.length)setPhase("enriching");
+      for(const row of pending){
+        if(signal.aborted)break;
+        const result=await post<{row:DiscoveryRow}>({action:"enrich",token:row.token},signal);
+        if(signal.aborted)break;
+        setRows(previous=>previous.map(item=>item.sourceId===row.sourceId?result.row:item));setScanned(count=>count+1);
+        await waitForNext(signal);
+      }
+      if(!signal.aborted)setPhase("done");
+    }catch(error){
+      if(!signal.aborted){setPhase("error");setScanError(error instanceof Error?error.message:"Tarama tamamlanamadı.");}
+    }finally{if(scan.current===controller)scan.current=null;}
+  }
+  function stop(){scan.current?.abort();setPhase("stopped");}
+
+  async function checkGoogle(){
+    if(!googleConfigured||!queryValid||scan.current||google.current||importLock.current)return;
+    const controller=new AbortController();google.current=controller;
+    setGoogleBusy(true);setGooglePlace(null);setGoogleMessage("");
+    try{
+      const result=await post<{place:GooglePlacePreview|null}>({action:"google",search},controller.signal);
+      if(!controller.signal.aborted){setGooglePlace(result.place);if(!result.place)setGoogleMessage("Bu aramada konum bulunamadı.");}
+    }catch(error){if(!controller.signal.aborted)setGoogleMessage(error instanceof Error?error.message:"Konum kontrol edilemedi.");}
+    finally{if(google.current===controller){google.current=null;setGoogleBusy(false);}}
+  }
+
+  async function importRows(items:DiscoveryRow[]){
+    if(!category||!items.length||running||importLock.current)return;
+    if(!window.confirm(`${items.length} işletme “${category.name}” kategorisine aktarılsın mı?\n\nMevcut ortak kayıtlar korunur. Bu işlem e-posta göndermez. Herkese açık iletişim bilgileri pazarlama izni değildir.`))return;
+    importLock.current=true;setImporting(true);setImportProgress(0);setImportError("");setImportNotice("");
+    const totals={new:0,linked:0,existing:0,error:0};let done=0;
+    try{
+      for(let offset=0;offset<items.length;offset+=10){
+        const batch=items.slice(offset,offset+10);
+        const result=await post<{outcomes:DiscoveryImportOutcome[]}>({action:"import",categoryId:category.id,rows:batch.map(row=>({token:row.token,documentNo:documents[row.sourceId]||undefined}))});
+        for(const outcome of result.outcomes)totals[outcome.status]++;
+        setOutcomes(previous=>({...previous,...Object.fromEntries(result.outcomes.map(outcome=>[category.id+":"+outcome.sourceId,outcome]))}));
+        const success=new Set(result.outcomes.filter(outcome=>outcome.status!=="error").map(outcome=>outcome.sourceId));
+        setSelected(previous=>previous.filter(id=>!success.has(id)));done+=batch.length;setImportProgress(done);
+      }
+      setImportNotice(`${totals.new} yeni işletme, ${totals.linked} kategoriye bağlandı, ${totals.existing} zaten kayıtlı${totals.error?`, ${totals.error} aktarım hatası`:""}.`);
+    }catch(error){setImportError((error instanceof Error?error.message:"Aktarım tamamlanamadı.")+" Tamamlanan kayıtları tekrar seçmeniz yeni kopya oluşturmaz.");}
+    finally{importLock.current=false;setImporting(false);}
+  }
+
+  async function download(format:"xlsx"|"csv"){
+    if(!rows.length||exporting||running||!canExport)return;
+    setExporting(true);setImportError("");
+    try{
+      const response=await fetch("/api/discovery",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"export",format,tokens:rows.map(row=>row.token)}),cache:"no-store"});
+      if(!response.ok)await requestJson(response);
+      const url=URL.createObjectURL(await response.blob()),link=document.createElement("a");
+      link.href=url;link.download=`isletme-kesfi.${format}`;document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    }catch(error){setImportError(error instanceof Error?error.message:"Dosya indirilemedi.");}
+    finally{setExporting(false);}
+  }
+
+  const disableSearch=running||googleBusy||importing;
+  const phaseText=phase==="searching"?"Açık veri kaynağında işletmeler aranıyor…":phase==="enriching"?`${scanned} / ${rows.length} işletme kontrol edildi.`:phase==="done"?"Tarama tamamlandı.":phase==="stopped"?"Tarama durduruldu. Bulunan sonuçlar korundu.":phase==="error"?"Tarama tamamlanamadı. Bulunan sonuçları kullanabilirsiniz.":"Aramaya başlamak için bölge ve anahtar kelime seçin.";
+  const stats=[{label:"Bulunan işletme",value:rows.length,Icon:Building2},{label:"Taranan işletme",value:scanned,Icon:Search},{label:"Bulunan e-posta",value:emailCount,Icon:Mail},{label:"Instagram hesabı",value:instagramCount,Icon:Camera}];
+
+  return <div className="mx-auto max-w-[1700px] min-w-0 p-4 space-y-5 lg:p-7">
+    <header className="pr-0 md:pr-28"><div className="flex items-center gap-3"><div className="rounded-xl bg-blue-50 text-blue-600 p-3"><Search className="size-6"/></div><div><h1 className="text-2xl font-semibold tracking-tight text-slate-900">İşletme Keşfi</h1><p className="text-sm leading-6 text-slate-500">İstediğiniz sektörü veya işletmeyi bulun, inceleyin ve CRM kategorisine aktarın.</p></div></div></header>
+
+    <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4" aria-labelledby="discovery-search-heading">
+      <div className="flex flex-wrap items-start justify-between gap-2"><div><h2 id="discovery-search-heading" className="text-base font-semibold text-slate-900">İşletme ara</h2><p className="text-sm text-slate-500 mt-1">Serbest arama yapabilirsiniz: diş hekimi, oto galeri, hastane, lojistik veya doğrudan firma adı.</p></div><span className="rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-800">Aktarılabilir açık veri</span></div>
+      <form onSubmit={e=>{e.preventDefault();void start();}} className="space-y-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+          <label className={fieldClass}>Ülke<select aria-label="Ülke" required disabled={disableSearch} value={search.country} className={selectClass} onChange={e=>patch({country:e.target.value,province:"",district:"",neighborhood:""})}>{countries.map(c=><option key={c.code} value={c.code}>{c.name}</option>)}</select></label>
+          <label className={fieldClass}>İl / şehir{search.country==="TR"?<select aria-label="İl / şehir" required value={search.province} disabled={disableSearch} className={selectClass} onChange={e=>patch({province:e.target.value,district:"",neighborhood:""})}><option value="">İl seçin</option>{provinces.map(p=><option key={p.id} value={p.name}>{p.name}</option>)}</select>:<Input aria-label="İl / şehir" required maxLength={120} disabled={disableSearch} value={search.province} placeholder="Yerel şehir adı" onChange={e=>patch({province:e.target.value,district:"",neighborhood:""})}/>}</label>
+          <label className={fieldClass}>İlçe<Input aria-label="İlçe" list={districts.items.length?"discovery-districts":undefined} required maxLength={120} value={search.district} placeholder={districts.loading?"İlçeler yükleniyor…":"İlçe seçin veya yazın"} disabled={disableSearch||!search.province} onChange={e=>patch({district:e.target.value,neighborhood:""})}/><datalist id="discovery-districts">{districts.items.map(item=><option key={item.id} value={item.name}/>)}</datalist></label>
+          <label className={fieldClass}><span>Mahalle <span className="inline text-xs font-normal text-slate-400">(isteğe bağlı)</span></span><Input aria-label="Mahalle" list={neighborhoods.items.length?"discovery-neighborhoods":undefined} maxLength={120} value={search.neighborhood} placeholder={neighborhoods.loading?"Mahalleler yükleniyor…":"Tüm ilçede ara / mahalle seç"} disabled={disableSearch||!search.district} onChange={e=>patch({neighborhood:e.target.value})}/><datalist id="discovery-neighborhoods">{neighborhoods.items.map(item=><option key={item.id} value={item.name}/>)}</datalist></label>
+        </div>
+        {(districts.error||neighborhoods.error)&&<p className="text-xs text-amber-700" role="status">{districts.error||neighborhoods.error}</p>}
+        <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_190px] gap-3 items-end">
+          <label className={fieldClass}>Sektör veya işletme adı<div className="relative"><Search className="absolute size-4 text-slate-400 left-3 top-3"/><Input aria-label="Sektör veya işletme adı" className="pl-9" required minLength={2} maxLength={120} disabled={disableSearch} value={search.query} onChange={e=>patch({query:e.target.value})} placeholder="Örn. seyahat acentesi, hastane, oto galeri"/></div></label>
+          <label className={fieldClass}>Maksimum işletme<Input aria-label="Maksimum işletme" type="number" required min={1} max={DISCOVERY_LIMIT} step={1} value={search.limit||""} disabled={disableSearch} onChange={e=>patch({limit:e.target.valueAsNumber||0})}/></label>
+        </div>
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <label className="flex items-start gap-2.5 text-sm text-slate-700"><input type="checkbox" className="size-4 mt-0.5 accent-blue-600 shrink-0" checked={researchSite} disabled={disableSearch} onChange={e=>setResearchSite(e.target.checked)}/><span>İzinli web sitelerinden iletişimi araştır<span className="block text-xs font-normal leading-5 text-slate-500">Ana sayfa, iletişim ve footer. Yalnızca açık kurumsal bilgiler; Instagram’a otomatik istek gönderilmez.</span></span></label>
+          <div className="flex flex-wrap gap-2 shrink-0"><Button type="submit" disabled={!queryValid||disableSearch} className="bg-blue-600 hover:bg-blue-700">{running?<Loader2 className="size-4 animate-spin"/>:<Search className="size-4"/>} Taramayı başlat</Button><Button type="button" variant="outline" disabled={!running} onClick={stop}><Square className="size-3.5"/> Durdur</Button></div>
+        </div>
+      </form>
+      <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs leading-5 text-slate-600"><p>Kaynak: <a href={OSM_LICENSE} target="_blank" rel="noopener noreferrer" className="font-medium text-blue-700 hover:underline">{OSM_CREDIT}</a> (ODbL). Sonuç sayısı bölgedeki açık veri kapsamına bağlıdır. Tek aramada en fazla {DISCOVERY_LIMIT} kayıt alınır.</p><span className="shrink-0">Kamuya açık bilgi, gönderim izni değildir.</span></div>
+    </section>
+
+    <section className="rounded-xl border border-slate-200 bg-white px-4 py-3 sm:px-5 space-y-3" aria-label="Google Places konum kontrolü">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"><div className="flex gap-3 items-start"><div className="p-2 rounded-lg bg-slate-100 shrink-0"><MapPin className="size-5 text-slate-600"/></div><div><h2 className="font-semibold text-sm text-slate-900">Google Places · Tek konum kontrolü</h2><p className="text-xs mt-1 leading-5 text-slate-500">Belirli bir işletme adını canlı doğrulayın. Google sonuçları CRM&apos;e kaydedilmez, taranmaz ve dışa aktarılmaz.</p></div></div>
+        <div className="shrink-0 flex items-center gap-2">{googleConfigured?<Button type="button" variant="outline" disabled={disableSearch||!queryValid} onClick={()=>void checkGoogle()}>{googleBusy?<Loader2 className="size-4 animate-spin"/>:<MapPin className="size-4"/>} Konumu kontrol et</Button>:<Button variant="outline" asChild><Link href={GOOGLE_SETTINGS_PATH}>API anahtarını tanımla <ArrowRight className="size-4"/></Link></Button>}</div>
+      </div>
+      {googleMessage&&<p role="status" className="rounded-md bg-amber-50 p-3 text-sm text-amber-800">{googleMessage}</p>}
+      {googlePlace&&<div className="rounded-lg border border-slate-200 p-3 space-y-2"><p className="font-semibold text-slate-900 text-sm break-words">{googlePlace.name||"Konum sonucu"}</p><p className="text-sm text-slate-600 break-words">{googlePlace.address||"Adres bulunamadı."}</p>{googlePlace.mapsUrl&&<SourceLink href={googlePlace.mapsUrl}>Konumu Google Haritalar&apos;da aç</SourceLink>}<div className="flex flex-wrap gap-2 text-xs text-slate-500"><span translate="no" className="font-normal whitespace-nowrap text-[#5e5e5e] text-[14px]">Google Maps</span>{googlePlace.attributions.map((a,i)=><span key={i}>{a.url?<SourceLink href={a.url}>{a.name}</SourceLink>:a.name}</span>)}</div></div>}
+    </section>
+
+    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3" aria-label="Tarama istatistikleri">
+      {stats.map(({label,value,Icon})=><div key={label} className="rounded-xl border border-slate-200 bg-white p-3.5 sm:p-4 flex items-start justify-between gap-2"><div><p className="text-xs text-slate-500 font-medium">{label}</p><p className="mt-1 text-2xl font-semibold tabular-nums text-slate-900">{value.toLocaleString("tr-TR")}</p></div><span className="rounded-lg p-2 bg-slate-50 text-slate-500"><Icon className="size-4"/></span></div>)}
+    </div>
+
+    <section className="min-w-0 rounded-xl border border-slate-200 bg-white overflow-hidden" aria-label="Bulunan işletmeler">
+      <div className="p-4 sm:p-5 space-y-4 border-b border-slate-100">
+        <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="font-semibold text-slate-900">Bulunan işletmeler <span className="ml-1 text-sm font-normal text-slate-500">({rows.length})</span></h2><p role="status" className="mt-1 flex items-center gap-2 text-sm text-slate-500">{running&&<Loader2 className="size-4 animate-spin text-blue-600"/>}{phaseText}</p>{lastSearch&&<p className="text-xs text-slate-500 mt-1 break-words">{[lastSearch.query,lastSearch.neighborhood,lastSearch.district,lastSearch.province].filter(Boolean).join(" · ")}</p>}</div>{canExport&&<div className="flex flex-wrap gap-2"><Button variant="outline" size="sm" disabled={!rows.length||running||exporting||importing} onClick={()=>void download("xlsx")}><ArrowDownToLine className="size-4"/> Excel</Button><Button variant="outline" size="sm" disabled={!rows.length||running||exporting||importing} onClick={()=>void download("csv")}><ArrowDownToLine className="size-4"/> CSV</Button></div>}</div>
+        {running&&rows.length>0&&<div className="h-1.5 bg-slate-100 rounded-full overflow-hidden" role="progressbar" aria-label="Tarama ilerlemesi" aria-valuenow={scanned} aria-valuemax={rows.length}><div className="h-full bg-blue-600 rounded-full transition-all" style={{width:`${scanned/rows.length*100}%`}}/></div>}
+        {scanError&&<p role="alert" className="flex items-start gap-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900"><AlertCircle className="size-4 mt-0.5 shrink-0"/>{scanError}</p>}
+        <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 sm:p-4 space-y-3">
+          <div className="flex flex-col lg:flex-row lg:items-end gap-3"><label className={fieldClass+" flex-1 max-w-xl"}>Hedef kategori<select aria-label="Hedef kategori" className={selectClass} value={categoryId} disabled={importing} onChange={e=>chooseCategory(e.target.value)}><option value="">İşletme kategorisini seçin</option>{categories.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+          <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={!category||!eligible.length||running||importing} onClick={()=>setSelected(eligible.map(row=>row.sourceId))}>Tüm uygunları seç ({eligible.length})</Button><Button className="bg-blue-600 hover:bg-blue-700" disabled={!picked.length||running||importing} onClick={()=>void importRows(picked)}>{importing?<Loader2 className="size-4 animate-spin"/>:<Upload className="size-4"/>} Seçilenleri aktar ({picked.length})</Button></div></div>
+          {!categories.length?<p className="text-xs text-slate-600">Önce <Link href="/categories" className="text-blue-700 underline">bir işletme kategorisi oluşturun</Link>.</p>:!category?<p className="text-xs text-slate-500">Tek tek veya toplu aktarım için hedef kategori seçin.</p>:<p className="text-xs text-slate-500">{businessForms[category.formType].label} · {category.formType==="TRAVEL_AGENCY"?"Belge numarası, telefon ve e-posta gerekli. Eksik bilgiler uydurulmaz.":"Telefon veya e-posta bulunan işletmeler aktarılabilir. Mevcut kayıtlar yinelenmez."}</p>}
+          {importing&&<p role="status" className="text-sm text-blue-700">Aktarılıyor… {importProgress} kayıt işlendi.</p>}
+          {importNotice&&<div role="status" className="flex flex-wrap gap-2 items-center text-sm text-emerald-800"><CheckCircle2 className="size-4"/>{importNotice}<Link className="text-blue-700 hover:underline" href={`/agents?categoryId=${encodeURIComponent(categoryId)}`}>Kategoriyi aç →</Link></div>}
+          {importError&&<p role="alert" className="text-sm text-red-700">{importError}</p>}
+        </div>
+      </div>
+      {!rows.length?<div className="min-h-52 flex flex-col items-center justify-center gap-2 px-6 py-10 text-center"><div className="rounded-full bg-slate-100 p-3 text-slate-400"><Search className="size-6"/></div><h3 className="font-semibold text-sm text-slate-700">{phase==="done"?"Bu bölgede uygun işletme bulunamadı":"Henüz işletme sonucu yok"}</h3><p className="text-xs max-w-md text-slate-500 leading-5">{running?"İlk sorgu tamamlanınca işletmeler burada görünecek.":"Arama terimini veya bölgeyi değiştirerek yeniden deneyebilirsiniz."}</p></div>:<div className="overflow-x-auto" tabIndex={0} aria-label="İşletme sonuçları tablosu, yatay kaydırılabilir"><table className="w-full min-w-[1330px] text-sm text-left">
+        <thead className="text-xs text-slate-600 bg-slate-50 border-b"><tr><th className="p-3 w-10"><input type="checkbox" aria-label="Tüm uygun işletmeleri seç" className="size-4 accent-blue-600" checked={eligible.length>0&&eligible.every(row=>selected.includes(row.sourceId))} disabled={!eligible.length||running||importing} onChange={e=>setSelected(e.target.checked?eligible.map(row=>row.sourceId):[])}/></th><th className="p-3 font-semibold min-w-44">İşletme</th><th className="p-3 font-semibold min-w-48">Konum / adres</th><th className="p-3 font-semibold min-w-32">Telefon</th><th className="p-3 font-semibold min-w-40">E-posta</th><th className="p-3 font-semibold min-w-36">Web sitesi</th><th className="p-3 font-semibold min-w-32">Instagram</th><th className="p-3 font-semibold min-w-32">Kaynak</th>{category?.formType==="TRAVEL_AGENCY"&&<th className="p-3 font-semibold min-w-36">TÜRSAB / belge no</th>}<th className="p-3 font-semibold min-w-44">Aktarım</th></tr></thead>
+        <tbody className="divide-y divide-slate-100">{rows.map(row=>{
+          const outcome=chosenOutcomes[row.sourceId];const issue=category?discoveryEligibility(row,category.formType,documents[row.sourceId]):"Kategori seçin.";
+          const ready=!!category&&!issue&&(!outcome||outcome.status==="error");
+          return <tr key={row.sourceId} className="align-top hover:bg-slate-50/70"><td className="p-3"><input aria-label={row.companyName+" seç"} type="checkbox" className="size-4 accent-blue-600" disabled={!ready||running||importing} checked={ready&&selected.includes(row.sourceId)} onChange={()=>toggle(row.sourceId)}/></td>
+            <td className="p-3"><p className="font-medium text-slate-900 break-words max-w-64">{row.companyName}</p>{row.sector&&<p className="text-xs text-slate-500 mt-1">{row.sector}</p>}<p className="text-xs mt-1 text-slate-500">{row.websiteState==="pending"&&running?<span className="inline-flex gap-1 items-center"><Loader2 className="size-3 animate-spin"/>{websiteLabels.pending}</span>:row.websiteState==="pending"?"Web kontrolü tamamlanmadı":websiteLabels[row.websiteState]}</p></td>
+            <td className="p-3 text-slate-700 max-w-64"><p className="font-medium text-xs">{[row.province,row.district,row.neighborhood].filter(Boolean).join(" / ")}</p><p className="mt-1 text-xs leading-5 break-words">{row.address||"—"}</p></td>
+            <td className="p-3 whitespace-nowrap text-slate-700">{row.phone||<span className="text-slate-400">—</span>}{row.phoneSource&&<div className="text-xs mt-1"><SourceLink href={row.phoneSource}>Kaynak</SourceLink></div>}</td>
+            <td className="p-3 break-all max-w-64 text-slate-700">{row.email||<span className="text-slate-400">—</span>}{row.emailSource&&<div className="text-xs mt-1"><SourceLink href={row.emailSource}>Kaynak</SourceLink></div>}</td>
+            <td className="p-3 text-xs max-w-48"><SourceLink href={row.website}>{row.website.replace(/^https?:\/\//,"").replace(/\/$/,"")}</SourceLink></td>
+            <td className="p-3 text-xs max-w-40"><SourceLink href={row.instagramUrl}>{row.instagramUsername?"@"+row.instagramUsername:""}</SourceLink>{row.instagramSource&&<div className="mt-1"><SourceLink href={row.instagramSource}>Kaynak</SourceLink></div>}</td>
+            <td className="p-3 text-xs space-y-2"><SourceLink href={row.sourceUrl}>OSM kaydı</SourceLink><div><SourceLink href={mapSearchLink(row)}>Haritalarda ara</SourceLink></div></td>
+            {category?.formType==="TRAVEL_AGENCY"&&<td className="p-3"><Input aria-label={row.companyName+" belge numarası"} placeholder="Belge no" maxLength={120} className="w-32 h-8" disabled={importing||!!outcome&&outcome.status!=="error"} value={documents[row.sourceId]||""} onChange={e=>setDocuments(previous=>({...previous,[row.sourceId]:e.target.value}))}/></td>}
+            <td className="p-3">{outcome&&<div className={"text-xs font-medium mb-1 "+(outcome.status==="error"?"text-red-700":"text-emerald-700")}>{outcomeLabels[outcome.status]}</div>}{outcome&&<p className="text-xs leading-5 text-slate-500 max-w-48 break-words">{outcome.message}</p>}{(!outcome||outcome.status==="error")&&<><Button variant="outline" size="sm" disabled={!ready||running||importing} onClick={()=>void importRows([row])}><Upload className="size-3.5"/> Aktar</Button>{issue&&<p className="text-xs leading-5 text-slate-500 mt-1 max-w-48">{issue}</p>}</>}</td>
+          </tr>;
+        })}</tbody>
+      </table></div>}
+      {rows.length>0&&<footer className="px-4 py-3 text-xs text-slate-500 border-t flex items-center gap-2"><Globe2 className="size-4 shrink-0"/><span>Bağımsız açık veri: <a className="text-blue-700 hover:underline" href={OSM_LICENSE} target="_blank" rel="noopener noreferrer">{OSM_CREDIT} · ODbL</a>. Haritalarda ara bağlantıları, doğrulanmış Google Places kayıtları değildir.</span></footer>}
+    </section>
+  </div>;
+}

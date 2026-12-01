@@ -8,11 +8,14 @@ import { businessForms,type BusinessFormType,type BusinessFormValues } from "@/l
 import { stageLabels,type AgencySelection } from "@/lib/agency-list-params";
 import { bulkLabels,errorText,fmt,readResponse,selectClass,workspaceRequest,type BulkKind,type SelectionTarget,type WorkspaceCategory,type WorkspaceUser } from "./workspace-types";
 
-export function BusinessFields({type,values,onChange,disabled}:{type:BusinessFormType;values:BusinessFormValues;onChange:(v:BusinessFormValues)=>void;disabled?:boolean}){
-  return <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">{businessForms[type].fields.map(field=><label key={field.key} className={"grid gap-1.5 text-sm font-medium text-slate-700 "+(field.fullWidth?"sm:col-span-2":"")}>
-    {field.label}{field.required?" *":""}
-    <Input aria-label={field.label+(field.required?" *":"")} type={field.inputType||"text"} required={field.required} maxLength={8000} disabled={disabled} placeholder={field.placeholder} value={values[field.key]||""} onChange={e=>onChange({...values,[field.key]:e.target.value})}/>
-  </label>)}</div>;
+export function BusinessFields({type,values,onChange,disabled,partialContact=false}:{type:BusinessFormType;values:BusinessFormValues;onChange:(v:BusinessFormValues)=>void;disabled?:boolean;partialContact?:boolean}){
+  return <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">{businessForms[type].fields.map(field=>{
+    const required=field.required&&!(type==="SHORT"&&partialContact&&(field.key==="phone"||field.key==="email"));
+    return <label key={field.key} className={"grid gap-1.5 text-sm font-medium text-slate-700 "+(field.fullWidth?"sm:col-span-2":"")}>
+    {field.label}{required?" *":""}
+    <Input aria-label={field.label+(required?" *":"")} type={field.inputType||"text"} required={required} maxLength={8000} disabled={disabled} placeholder={field.placeholder} value={values[field.key]||""} onChange={e=>onChange({...values,[field.key]:e.target.value})}/>
+  </label>;
+  })}</div>;
 }
 function CategoryField({categories,value,onChange,disabled}:{categories:WorkspaceCategory[];value:string;onChange:(v:string)=>void;disabled?:boolean}){
   return <label className="grid gap-1.5 font-medium text-sm text-slate-700">Hedef kategori<select aria-label="Hedef kategori" required className={selectClass} value={value} onChange={e=>onChange(e.target.value)} disabled={disabled}>

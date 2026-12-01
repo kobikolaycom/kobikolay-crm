@@ -96,10 +96,24 @@ model Business {
   createdAt        DateTime @default(now()) @map("created_at")
   updatedAt        DateTime @default(now()) @updatedAt @map("updated_at")
   memberships      Agency[]
+  discoverySources BusinessDiscoverySource[]
 
   @@index([documentNo], map: "businesses_document_idx")
   @@index([matchKey], map: "businesses_match_idx")
   @@map("businesses")
+}
+
+// Licensed source observations stay separate from the shared CRM identity.
+// Google Places responses are never written to this table.
+model BusinessDiscoverySource {
+  id         String   @id
+  businessId String   @map("business_id")
+  business   Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  data       Json
+  observedAt DateTime @map("observed_at")
+
+  @@index([businessId], map: "business_discovery_sources_business_idx")
+  @@map("business_discovery_sources")
 }
 
 enum SalesStage {

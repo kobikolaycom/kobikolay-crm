@@ -3,6 +3,7 @@ export const tabs = [
   { id: "whatsapp", slug: "whatsapp", name: "WhatsApp Business" },
   { id: "meta", slug: "meta-instagram", name: "Meta / Instagram" },
   { id: "meta_capi", slug: "meta-donusum", name: "Meta Conversions API" },
+  { id: "google_places", slug: "google-places", name: "Google Places API" },
 ] as const;
 export type Integration = (typeof tabs)[number]["id"];
 export type ApiIntegration = Exclude<Integration, "smtp">;
@@ -44,6 +45,9 @@ export const fields: Record<Integration, Field[]> = {
     { key: "accessToken", label: "Erişim tokenı", type: "password", help: "Bu veri kümesi için üretilen Conversions API tokenı." },
     { key: "testEventCode", label: "Test olay kodu", optional: true, help: "İsteğe bağlı. Bağlantı testinde Meta’ya test olayı göndermek için girin." },
   ],
+  google_places: [
+    { key: "apiKey", label: "API anahtarı", type: "password", help: "Google Cloud projenizde Places API (New) etkin olmalıdır. Anahtar yalnızca sunucuda canlı konum kontrolünde kullanılır. Düzenlerken boş bırakırsanız kayıtlı anahtar korunur." },
+  ],
 };
 export const securityOptions = { TLS: "SSL/TLS", STARTTLS: "STARTTLS", NONE: "Yok" };
 export interface TestState { testStatus: string; testedAt: string | null; testError: string | null }
@@ -59,6 +63,8 @@ export function validate(integration: Integration, values: Fields, savedSecrets:
       }
     } else if (value.length > (field.type === "password" ? 8192 : 320) || /[\r\n\0]/.test(value)) {
       errors[field.key] = "Geçersiz veya çok uzun değer.";
+    } else if (integration === "google_places" && field.key === "apiKey" && !/^[A-Za-z0-9_-]{10,200}$/.test(value)) {
+      errors[field.key] = "Geçerli bir Google Places API anahtarı girin.";
     } else if (field.type === "email" && !/^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(value)) {
       errors[field.key] = "Geçerli bir e-posta adresi girin.";
     } else if (field.key === "host" && !/^(?:[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?\.)*[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/i.test(value)) {

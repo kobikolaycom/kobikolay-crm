@@ -8,6 +8,8 @@ import { exportCategoryAgencies } from "@/services/agency-list";
 import { resolveSelection } from "@/services/agency-selection";
 import { callLabels,mailStateLabels,engagementLabels,turkeyDate } from "@/lib/agency-labels";
 import { z } from "zod";
+import { discoverySourcesForBusinesses } from "@/services/discovery/records";
+import { appendDiscoverySources } from "@/services/discovery/workbooks";
 
 export const maxDuration=300;
 function stage(value:string|null) { return value ? stageLabels[value as keyof typeof stageLabels] || "Belirlenmedi" : "Belirlenmedi"; }
@@ -18,9 +20,10 @@ async function exportList(categoryId:string,params:URLSearchParams,selection?:un
   const filters=parseAgencyListParams(params,categoryId);
   const error=validateAgencyScope(filters);
   if (error) throw new AgencyAccessError(400,error);
-  const rows=await prisma.$transaction(async tx=>{
+  const {rows,sources}=await prisma.$transaction(async tx=>{
     const selected=selection!==undefined ? await resolveSelection(actor,categoryId,selection,tx) : null;
-    return exportCategoryAgencies({...filters,allowedCategoryIds:actor.allowedCategoryIds},tx,selected?.ids);
+    const rows=await exportCategoryAgencies({...filters,allowedCategoryIds:actor.allowedCategoryIds},tx,selected?.ids);
+    return {rows,sources:await discoverySourcesForBusinesses(tx,rows.map(row=>row.businessId))};
   },{isolationLevel:"RepeatableRead",timeout:180000});
   let workbook:XLSX.WorkBook;
   if (category) {
@@ -45,6 +48,7 @@ async function exportList(categoryId:string,params:URLSearchParams,selection?:un
     sheet["!cols"]=[42,20,24,28,20,20,45,24,36,48].map(wch=>({wch}));
     XLSX.utils.book_append_sheet(workbook,sheet,"Veri");
   }
+  appendDiscoverySources(workbook,sources);
   const bytes=XLSX.write(workbook,{type:"buffer",bookType:"xlsx",compression:true}) as Buffer;
   const slug=(category?.slug||"tum-isletmeler").replace(/[^a-z0-9_-]/gi,"-");
   return new Response(new Uint8Array(bytes),{headers:{"Content-Type":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

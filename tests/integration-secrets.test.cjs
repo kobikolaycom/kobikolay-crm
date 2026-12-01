@@ -20,7 +20,7 @@ test("secrets are independently encrypted, authenticated, and bound to their acc
   assert.throws(() => decryptSecret("plaintext", "smtp.a"));
 });
 test("credentials for all existing API connections use authenticated encryption", () => {
-  for (const [category, keys] of Object.entries({ whatsapp: ["token","webhookSecret"], meta: ["pageToken","appSecret","webhookVerifyToken"], meta_capi: ["accessToken"] })) {
+  for (const [category, keys] of Object.entries({ whatsapp: ["token","webhookSecret"], meta: ["pageToken","appSecret","webhookVerifyToken"], meta_capi: ["accessToken"], google_places:["apiKey"] })) {
     for (const key of keys) assert.equal(isSecret(category, key), true);
   }
   assert.equal(isSecret("meta", "igAccountId"), false);

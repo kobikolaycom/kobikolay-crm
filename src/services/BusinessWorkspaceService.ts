@@ -2,6 +2,7 @@ import type { BusinessFormType, Prisma, SalesStage } from "@prisma/client";
 import prisma from "@/lib/prisma";
 import { AgencyAccessError, agencyCategory, requireAgencyMembership, type AgencyActor } from "@/lib/agency-access";
 import type { BusinessFormValues } from "@/lib/business-forms";
+import { discoverySourcesForBusinesses } from "@/services/discovery/records";
 import {
   BusinessInputError, attachBusiness, businessCreateData, changeBusinessForm, ensureBusinessForAgency,
   findIdentityCandidates, identityKey, identityMatches, lockBusinessIdentities, prepareBusiness, realDocument,
@@ -52,8 +53,9 @@ export async function workspaceDetail(actor: AgencyActor, identityId: string, ca
     throw new AgencyAccessError(404,"İşletme seçili kategoride bulunamadı.");
   const {id,companyName,documentNo,authorizedPerson,website,btkZone,sector,contacts}=identity.shared;
   const common={id,companyName,documentNo,authorizedPerson,website,btkZone,sector,contacts};
+  const discoverySources=(await discoverySourcesForBusinesses(prisma,[id])).map(source=>source.record);
   const base = {
-    common, version:identity.version, memberships:identity.memberships,
+    common, discoverySources, version:identity.version, memberships:identity.memberships,
     formType:chosen?.formType || (common.documentNo ? "TRAVEL_AGENCY" : "SHORT") as BusinessFormType,
   };
   if (!chosen) return {...base, process:null};

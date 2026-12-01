@@ -6,12 +6,13 @@ import { editIntegration, readIntegration } from "@/services/IntegrationService"
 import { SystemSettingService } from "@/services/SystemSettingService";
 
 async function authorize() {
-  const user = (await auth())?.user;
-  if (!user) return Response.json({ error: "Oturum açmanız gerekiyor." }, { status: 401 });
-  if (user.isActive === false || (user.role !== "Super Admin" && !user.permissions?.includes("*"))) {
+  const id = (await auth())?.user?.id;
+  if (!id) return Response.json({ error: "Oturum açmanız gerekiyor." }, { status: 401 });
+  const user=await prisma.user.findFirst({where:{id,isActive:true},select:{id:true,role:{select:{name:true,permissions:true}}}});
+  if (!user || (user.role.name !== "Super Admin" && !user.role.permissions.includes("*"))) {
     return Response.json({ error: "Entegrasyon yönetim yetkiniz yok." }, { status: 403 });
   }
-  return user;
+  return {id:user.id,role:user.role.name};
 }
 
 export async function GET(request: Request) {

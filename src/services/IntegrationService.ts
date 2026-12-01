@@ -3,6 +3,7 @@ import prisma from "@/lib/prisma";
 import { SystemSettingService } from "./SystemSettingService";
 import { fields, untested, validate, type ApiIntegration, type Fields, type TestState } from "@/lib/integrations/fields";
 import { encryptSecret, isSecret } from "@/lib/integrations/crypto.cjs";
+import { checkGooglePlaces } from "@/services/discovery/google-places";
 
 export async function readIntegration(section: ApiIntegration) {
   const rows = await prisma.systemSetting.findMany({ where: { category: section } });
@@ -20,7 +21,7 @@ export async function readIntegration(section: ApiIntegration) {
   return { values, savedSecrets, test, version: rows.map(r => r.updatedAt.toISOString()).sort().at(-1) || "" };
 }
 
-async function checkGraph(section: ApiIntegration, v: Fields): Promise<TestState> {
+async function checkGraph(section: Exclude<ApiIntegration, "google_places">, v: Fields): Promise<TestState> {
   let url = "https://graph.facebook.com/v25.0/";
   let request: RequestInit = { method: "GET" };
   const token = section === "whatsapp" ? v.token : section === "meta" ? v.pageToken : v.accessToken;
@@ -81,7 +82,7 @@ export async function editIntegration(section: ApiIntegration, input: Fields, ve
   }
   const errors = validate(section, values);
   if (Object.keys(errors).length) return { errors };
-  const test = await checkGraph(section, values);
+  const test = section === "google_places" ? await checkGooglePlaces(values.apiKey) : await checkGraph(section, values);
   const changed = fields[section].some(({ key }) => values[key] !== (stored[key] || ""));
   if (testOnly && changed) return { test };
   return prisma.$transaction(async tx => {
