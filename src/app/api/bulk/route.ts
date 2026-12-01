@@ -4,6 +4,7 @@ import {
   inspectSelection,
   confirmRun,
   productionReleased,
+  releaseBlockReason,
   BulkError,
   lockPolicy,
 } from "@/services/BulkMailing";
@@ -54,6 +55,7 @@ export async function GET(req: Request) {
     return Response.json({
       policy: { paused: p.paused, reason: p.reason },
       released: productionReleased(),
+      releaseReason: releaseBlockReason(),
       admin: false,
     });
   const now = new Date(),
@@ -164,6 +166,7 @@ export async function GET(req: Request) {
     {
       admin: true,
       released: productionReleased(),
+      releaseReason: releaseBlockReason(),
       policy: p,
       sent,
       queued,
@@ -238,6 +241,8 @@ export async function POST(req: Request) {
     }
     if (!u.admin) return new Response(null, { status: 403 });
     if (data.action === "resume") {
+      const blocked = releaseBlockReason();
+      if (blocked) throw new BulkError(blocked);
       const accounts = await prisma.smtpAccount.findMany({
         where: { active: true },
         select: { fromEmail: true, dkimSelector: true },

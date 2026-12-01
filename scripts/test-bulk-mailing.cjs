@@ -15,7 +15,7 @@ process.env.INTEGRATIONS_ENCRYPTION_KEY = randomBytes(32).toString("base64");
 const { SMTPServer } = require("smtp-server");
 const prisma = require("../src/lib/prisma").default;
 const { encryptSecret } = require("../src/lib/integrations/crypto.cjs");
-const { inspectSelection, confirmRun } = require("../src/services/BulkMailing");
+const { inspectSelection, confirmRun, releaseBlockReason } = require("../src/services/BulkMailing");
 const {
   changePause,
   workOne,
@@ -158,6 +158,23 @@ async function main() {
   );
   assert.equal(await prisma.bulkJob.count(), 6);
   console.log("T-8 PASS");
+  const attemptsBeforeRelease = recipientAttempts;
+  for (const [environment, flag] of [["production", ""], ["production","typo"], ["preview","approved-v1"]]) {
+    process.env.VERCEL_ENV = environment;
+    if (flag) process.env.CRM_BULK_RELEASE = flag;
+    else delete process.env.CRM_BULK_RELEASE;
+    assert.ok(releaseBlockReason());
+    await assert.rejects(confirmRun(input, actor.id, uuid(), preview.signature), /kapalı|yayın onayı/);
+    await assert.rejects(changePause(actor.id, false), /kapalı|yayın onayı/);
+    assert.equal(await tick(), null);
+    assert.equal(await prisma.bulkJob.count({ where: {state:"QUEUED"} }), 6);
+    assert.equal(recipientAttempts, attemptsBeforeRelease);
+  }
+  process.env.VERCEL_ENV = "production";
+  process.env.CRM_BULK_RELEASE = "approved-v1";
+  assert.equal(releaseBlockReason(), null);
+  delete process.env.VERCEL_ENV;
+  console.log("Yayın onayı kilidi: eksik/hatalı onay ve Vercel önizlemesinde kuyruk korunuyor PASS");
   const seed = (n, state, date, cat = category.id) =>
     prisma.bulkJob.createMany({
       data: Array.from({ length: n }, () => ({

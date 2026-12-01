@@ -4,6 +4,7 @@ import { auth } from "@/auth";
 import prisma from "@/lib/prisma";
 import { crmResetPaused, crmResetResponse } from "@/lib/crm-reset-maintenance";
 import { activeSenders } from "@/services/SmtpService";
+import { releaseBlockReason } from "@/services/BulkMailing";
 import { decideMailing, MailingError, runSummary, mailingRunFields } from "@/services/MailingService";
 
 export const maxDuration = 60;
@@ -27,7 +28,7 @@ export async function GET(request: Request) {
     params.get("runId") ? prisma.campaign.findFirst({ where: { id: params.get("runId")!, categoryId, ownerId: user.id }, select: mailingRunFields }) : null,
   ]);
   if (params.has("runId") && !run) return Response.json({ error: "Mailing bulunamadı." }, { status: 404 });
-  return Response.json({ category:{id:category.id,name:category.name,firmCount:category._count.agencies}, accounts, templates, run: run ? runSummary(run) : null }, { headers: { "Cache-Control": "private, no-store" } });
+  return Response.json({ category:{id:category.id,name:category.name,firmCount:category._count.agencies}, releaseReason:releaseBlockReason(), accounts, templates, run: run ? runSummary(run) : null }, { headers: { "Cache-Control": "private, no-store" } });
 }
 export async function POST(request: Request) {
   const user = (await auth())?.user;

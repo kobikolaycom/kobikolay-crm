@@ -12,10 +12,13 @@ import {
 } from "@/lib/bulk/policy";
 
 export class BulkError extends Error {}
-export const productionReleased = () =>
-  process.env.VERCEL_ENV === "production"
-    ? process.env.CRM_BULK_RELEASE !== "disabled"
-    : !process.env.VERCEL_ENV && process.env.CRM_BULK_RELEASE === "approved-v1";
+export function releaseBlockReason() {
+  if (process.env.VERCEL_ENV && process.env.VERCEL_ENV !== "production")
+    return "Bu önizleme ortamında toplu e-posta gönderimi kapalı.";
+  return process.env.CRM_BULK_RELEASE === "approved-v1"
+    ? null : "Toplu gönderim için yayın onayı verilmedi. Bekleyen e-postalar gönderilmeyecek.";
+}
+export const productionReleased = () => releaseBlockReason() === null;
 export const lockPolicy = (tx: Prisma.TransactionClient) =>
   tx.$queryRaw`SELECT id FROM bulk_policy WHERE id=1 FOR UPDATE`;
 export type BulkSelection = {
@@ -293,8 +296,8 @@ export async function confirmRun(
   signature: string,
   resolveIds?: (tx: Prisma.TransactionClient) => Promise<string[]>,
 ) {
-  if (!productionReleased())
-    throw new BulkError("Toplu gönderim güvenlik kilidi etkin.");
+  const blocked = releaseBlockReason();
+  if (blocked) throw new BulkError(blocked);
   if (
     !/^[0-9a-f-]{36}$/i.test(id) ||
     typeof signature !== "string" ||

@@ -133,7 +133,7 @@ export function MailingComposer({categoryId,ids,workspaceSelection,runId,onClose
   const run=context?.run;
   const selection={categoryId,ids,workspaceSelection,templateId,accountIds};
   const previewReason=mailingPreviewReason(config,!!workspaceSelection||ids.length>0,loadError);
-  const confirmReason=mailingConfirmReason(previewReason,preview);
+  const confirmReason=context?.releaseReason || mailingConfirmReason(previewReason,preview);
 
   useEffect(()=>{
     mounted.current=true;

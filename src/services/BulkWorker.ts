@@ -1,6 +1,6 @@
 import prisma from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
-import { BulkError, lockPolicy, productionReleased } from "./BulkMailing";
+import { BulkError, lockPolicy, productionReleased, releaseBlockReason } from "./BulkMailing";
 import {
   accountLimit,
   categoryLimit,
@@ -38,8 +38,8 @@ export async function changePause(actor: string, paused: boolean) {
   await prisma.$transaction(async (tx) => {
     await lockPolicy(tx);
     if (paused) return pause(tx, actor, "Kullanıcı durdurdu");
-    if (!productionReleased())
-      throw new BulkError("Güvenlik kabulü tamamlanmadı.");
+    const blocked = releaseBlockReason();
+    if (blocked) throw new BulkError(blocked);
     await finishExpiredAttempt(tx, new Date());
     if (await tx.bulkJob.count({ where: { state: "DISPATCHING" } }))
       throw new BulkError(
