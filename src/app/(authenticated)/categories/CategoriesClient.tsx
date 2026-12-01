@@ -11,6 +11,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogD
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { createCategoryAction, updateCategoryAction, deleteCategoryAction, migrateAgenciesAction } from "./actions";
 import { businessForms, businessFormTypes, isBusinessFormType, type BusinessFormType } from "@/lib/business-forms";
+import type { categoryManagementPermissions } from "@/lib/agency-access";
 
 interface Category {
   id: string;
@@ -20,8 +21,10 @@ interface Category {
   createdAt: Date;
 }
 
-export function CategoriesClient({ initialCategories }: { initialCategories: Category[] }) {
-  const [categories, setCategories] = useState<Category[]>(initialCategories);
+export function CategoriesClient({ initialCategories: categories, permissions }: {
+  initialCategories: Category[];
+  permissions: ReturnType<typeof categoryManagementPermissions>;
+}) {
   const [isPending, startTransition] = useTransition();
 
   // Modals state
@@ -110,13 +113,13 @@ export function CategoriesClient({ initialCategories }: { initialCategories: Cat
         </div>
         
         <div className="flex gap-2">
-          <Button variant="outline" className="border-blue-200 text-blue-700 hover:bg-blue-50" onClick={() => setShowMigrateModal(true)}>
+          {permissions.migrate && <Button variant="outline" className="border-blue-200 text-blue-700 hover:bg-blue-50" onClick={() => setShowMigrateModal(true)}>
             Eski Kayıtları Aktar
-          </Button>
-          <Button onClick={() => { setName(""); setDescription(""); setFormType(""); setShowCreateModal(true); }}>
+          </Button>}
+          {permissions.create && <Button onClick={() => { setName(""); setDescription(""); setFormType(""); setShowCreateModal(true); }}>
             <Plus size={16} className="mr-2" />
             Yeni Ekle
-          </Button>
+          </Button>}
         </div>
 
       </div>
@@ -129,7 +132,8 @@ export function CategoriesClient({ initialCategories }: { initialCategories: Cat
               <div className="flex justify-between items-start mb-2">
                 <h4 className="font-bold text-lg text-slate-800">{cat.name}</h4>
                 <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                  <Button 
+                  {permissions.edit && <Button
+                    aria-label={cat.name + " kategorisini düzenle"}
                     variant="ghost" 
                     size="icon" 
                     className="h-8 w-8 text-slate-500 hover:text-primary"
@@ -141,8 +145,9 @@ export function CategoriesClient({ initialCategories }: { initialCategories: Cat
                     }}
                   >
                     <Edit2 size={14} />
-                  </Button>
-                  <Button 
+                  </Button>}
+                  {permissions.remove && <Button
+                    aria-label={cat.name + " kategorisini sil"}
                     variant="ghost" 
                     size="icon" 
                     className="h-8 w-8 text-slate-500 hover:text-red-500"
@@ -152,7 +157,7 @@ export function CategoriesClient({ initialCategories }: { initialCategories: Cat
                     }}
                   >
                     <Trash2 size={14} />
-                  </Button>
+                  </Button>}
                 </div>
               </div>
               <p className="text-sm text-slate-500 line-clamp-2">

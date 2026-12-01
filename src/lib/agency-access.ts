@@ -24,6 +24,17 @@ export async function agencyActor(userId?: string) {
   };
 }
 export type AgencyActor = NonNullable<Awaited<ReturnType<typeof agencyActor>>>;
+
+export function categoryManagementPermissions(actor: AgencyActor) {
+  const unrestricted = actor.allowedCategoryIds === undefined;
+  return {
+    create: actor.canView && actor.canEdit && unrestricted,
+    edit: actor.canView && actor.canEdit,
+    remove: actor.canView && actor.canDelete,
+    migrate: actor.canView && actor.canImport && unrestricted,
+  };
+}
+
 export async function requireAgencyActor(permission: "canView"|"canEdit"|"canExport"|"canImport"|"canDelete"|"canMail" = "canView") {
   const actor = await agencyActor();
   if (!actor) throw new AgencyAccessError(401,"Oturum açmanız gerekiyor.");
