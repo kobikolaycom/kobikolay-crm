@@ -48,32 +48,78 @@ test("arbitrary free text with a bounded country, city, district and optional ne
   assert.equal(data.discoverySearchSchema.safeParse({...search,district:""}).success,false);
   assert.equal(data.discoverySearchSchema.safeParse({...search,limit:101}).success,false);
   const query=osm.openPlacesQuery(search);
+  assert.match(query,/\["ISO3166-2"="TR-34"\]/);
+  assert.doesNotMatch(query,/area\["ISO3166-1"/);
   assert.match(query,/rel\(area\.district\)/);
   assert.match(query,/\.neighborhood out count;/);
-  assert.match(query,/\["amenity"~"\^\(dentist\)\$"\]/);
+  assert.match(query,/\["amenity"="dentist"\]/);
+  assert.doesNotMatch(query,/\[~/);
   assert.match(query,/out tags 50 qt;/);
-  assert.match(osm.openPlacesQuery({...search,neighborhood:"",query:"oto galeriler"}),/\["shop"~"\^\(car\)\$"\]/);
-  assert.match(osm.openPlacesQuery({...search,neighborhood:"",query:"hastaneler"}),/hospital/);
-  assert.match(osm.openPlacesQuery({...search,neighborhood:"",query:"Zeytin Atölyesi"}),/\.district out count;/);
-  assert.match(query,/\(i\|I\|ı\|İ/);
+  assert.match(osm.openPlacesQuery({...search,neighborhood:"",query:"oto galeriler"}),/\["shop"="car"\]/);
+  const hospital=osm.openPlacesQuery({...search,province:"Ankara",district:"Çankaya",neighborhood:"",query:"hastane",limit:5});
+  assert.match(hospital,/\["ISO3166-2"="TR-06"\]/);
+  assert.match(hospital,/\["name"="Çankaya"\]/);
+  assert.match(hospital,/\["name"="Çankaya İlçesi"\]/);
+  assert.match(hospital,/\["amenity"="hospital"\]/);
+  assert.match(hospital,/\["healthcare"="hospital"\]/);
+  assert.doesNotMatch(hospital,/~|\.named/);
+  assert.match(hospital,/out tags 5 qt;/);
+  const free=osm.openPlacesQuery({...search,neighborhood:"",query:"Zeytin Atölyesi"});
+  assert.match(free,/\.district out count;/);
+  assert.match(free,/\(i\|I\|ı\|İ/);
+  assert.match(free,/nwr\.named\["shop"\]/);
+  assert.doesNotMatch(free,/\[~/);
+  assert.match(osm.openPlacesQuery({...search,neighborhood:"",query:"auto parts"}),/\["shop"="auto_parts"\]/);
+  assert.throws(()=>osm.openPlacesQuery({...search,province:"Nonexistent fixture province"}),/geçerli bir il/);
+  const foreign=osm.openPlacesQuery({...search,country:"NL",province:"Noord-Holland",district:"Amsterdam",neighborhood:"",query:"hotel"});
+  assert.match(foreign,/area\["ISO3166-1"="NL"\]/);
+  assert.match(foreign,/\.country out count;/);
   assert.equal(data.foldDiscovery("ŞEKER IŞIL ÇIĞ"),"seker isil cig");
 });
 
 test("open-data provider preserves only observed fields, deduplicates and fails closed for ambiguous geography",async()=>{
   const tags={name:"Şeker Diş Fixture",amenity:"dentist","contact:phone":"02165550123","addr:street":"Gül Sokak","addr:housenumber":"7","contact:email":"info@clinic.example.test"};
   let calls=0;
+  const count=(total="1")=>({type:"count",tags:{total}});
   const fetcher=async(url,options)=>{
-    calls++;assert.equal(url,"https://overpass-api.de/api/interpreter");assert.equal(options.method,"POST");
+    calls++;assert.equal(url,"https://overpass.private.coffee/api/interpreter");assert.equal(options.method,"POST");
     assert.equal(options.cache,"no-store");assert.match(options.body.get("data"),/out tags 50/);
-    return Response.json({elements:[{type:"count",tags:{total:"1"}},point(1,tags),point(2,tags,"way"),point(3,{name:"Çağrı Fixture",office:"it"})]});
+    return Response.json({elements:[count(),count(),count(),point(1,tags),point(2,tags,"way"),point(3,{name:"Çağrı Fixture",office:"it"})]});
   };
   const rows=await osm.searchOpenPlaces(search,true,undefined,fetcher);
   assert.equal(calls,1);assert.equal(rows.length,2);assert.equal(rows[0].province,"İstanbul");assert.equal(rows[0].district,"Ümraniye");
   assert.equal(rows[0].sourceUrl,"https://www.openstreetmap.org/node/1");assert.equal(rows[0].attribution,data.OSM_CREDIT);
   assert.equal(rows[1].phone,"");assert.equal(rows[1].email,"");assert.equal(rows[1].address,"");assert.equal(rows[1].instagramUrl,"");
-  await assert.rejects(osm.searchOpenPlaces(search,true,undefined,async()=>Response.json({elements:[{type:"count",tags:{total:"0"}}]})),/kesin olarak eşleştirilemedi/);
-  await assert.rejects(osm.searchOpenPlaces(search,true,undefined,async()=>Response.json({elements:[{type:"count",tags:{total:"2"}}]})),/kesin olarak eşleştirilemedi/);
+  await assert.rejects(osm.searchOpenPlaces(search,true,undefined,async()=>Response.json({elements:[count("0"),count(),count(),point(1,tags)]})),/İl sınırı.*kesin olarak eşleştirilemedi/);
+  await assert.rejects(osm.searchOpenPlaces(search,true,undefined,async()=>Response.json({elements:[count(),count("2"),count()]})),/İlçe sınırı.*kesin olarak eşleştirilemedi/);
+  await assert.rejects(osm.searchOpenPlaces(search,true,undefined,async()=>Response.json({elements:[count(),count(),count("0")]})),/Mahalle sınırı.*kesin olarak eşleştirilemedi/);
+  await assert.rejects(osm.searchOpenPlaces(search,true,undefined,async()=>Response.json({elements:[count(),count()]})),/bölge doğrulamasını tamamlayamadı/);
+  assert.deepEqual(await osm.searchOpenPlaces(search,true,undefined,async()=>Response.json({elements:[count(),count(),count()]})),[]);
   await assert.rejects(osm.searchOpenPlaces(search,true,undefined,async()=>new Response("busy",{status:429})),/yoğun/);
+});
+
+test("Overpass has a bounded timeout including admission time and distinct actionable provider failures",async()=>{
+  assert.ok(osm.OVERPASS_REQUEST_MS >= (osm.OVERPASS_QUERY_SECONDS+15)*1000);
+  assert.ok(osm.OVERPASS_REQUEST_MS<60000);
+  const cases=[
+    [async()=>{throw new DOMException("elapsed","TimeoutError");},504,/bağlantısı zaman aşımına/],
+    [async()=>{throw new TypeError("fetch failed",{cause:{code:"ENOTFOUND"}});},503,/ağ bağlantısı kurulamadı/],
+    [async()=>new Response("html",{status:200}),502,/okunamayan bir yanıt/],
+    [async()=>new Response("busy",{status:504}),504,/HTTP 504/],
+    [async()=>new Response("busy",{status:503}),503,/HTTP 503/],
+    [async()=>new Response("denied",{status:403}),503,/erişimi reddetti/],
+    [async()=>new Response("invalid",{status:400}),502,/HTTP 400/],
+    [async()=>new Response("limit",{status:406}),429,/30 saniye/],
+    [async()=>Response.json({remark:"Query timed out in statement.",elements:[]}),504,/süre sınırında durdurdu/],
+    [async()=>Response.json({remark:"Query run out of memory",elements:[]}),503,/kaynak sınırına ulaştı/],
+  ];
+  for(const [fetcher,status,message] of cases){
+    let calls=0;
+    await assert.rejects(osm.searchOpenPlaces(search,false,undefined,async(...args)=>{calls++;return fetcher(...args);}),error=>error.status===status&&message.test(error.message));
+    assert.equal(calls,1,"A rejected request must not trigger automatic retries or another endpoint.");
+  }
+  const controller=new AbortController();controller.abort();
+  await assert.rejects(osm.searchOpenPlaces(search,false,controller.signal,async()=>assert.fail("Cancelled request should not reach provider")),error=>error.status===499);
 });
 
 test("source parsing preserves real phone, public mailbox and Instagram profile; no invented contact",()=>{

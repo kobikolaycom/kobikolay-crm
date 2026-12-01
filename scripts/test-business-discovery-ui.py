@@ -34,6 +34,7 @@ with sync_playwright() as pw:
     pending=[]
     external=[]
     seen=[]
+    location_calls=[]
 
     def block_real_external(route):
         if urlparse(route.request.url).hostname not in ("127.0.0.1",None):
@@ -47,12 +48,23 @@ with sync_playwright() as pw:
         request=route.request
         if request.method=="GET":
             params=parse_qs(urlparse(request.url).query)
+            location_calls.append(params)
             if params.get("kind")==["district"]:
-                assert params.get("id")==["34"]
-                route.fulfill(json={"locations":[{"id":2001,"name":"Ümraniye"},{"id":2002,"name":"Kadıköy"}]})
+                if params.get("id")==["6"]:
+                    # A failed optional list must show a retry and explicit manual entry.
+                    if sum(call.get("kind")==["district"] and call.get("id")==["6"] for call in location_calls)==1:
+                        route.fulfill(status=502,json={"error":"Fixture list temporarily unavailable"})
+                    else:
+                        route.fulfill(json={"locations":[{"id":6001,"name":"Çankaya"},{"id":6002,"name":"Keçiören"}]})
+                else:
+                    assert params.get("id")==["34"]
+                    route.fulfill(json={"locations":[{"id":2001,"name":"Ümraniye"},{"id":2002,"name":"Kadıköy"}]})
             else:
-                assert params.get("id")==["2001"]
-                route.fulfill(json={"locations":[{"id":10,"name":"Atakent"}]})
+                if params.get("id")==["6001"]:
+                    route.fulfill(json={"locations":[{"id":11,"name":"Ayrancı"},{"id":12,"name":"Bahçelievler"}]})
+                else:
+                    assert params.get("id")==["2001"]
+                    route.fulfill(json={"locations":[{"id":10,"name":"Atakent"}]})
             return
         payload=request.post_data_json
         action=payload["action"]
@@ -79,13 +91,74 @@ with sync_playwright() as pw:
     page.goto(base+"/business-discovery")
     expect(page.get_by_role("heading",name="İşletme Keşfi",exact=True)).to_be_visible()
     expect(page.get_by_role("link",name="İşletme Keşfi",exact=True)).to_be_visible()
-    expect(page.get_by_label("Ülke",exact=True)).to_have_value("TR")
+    def picker(label):
+        return page.get_by_role("combobox",name=label,exact=label!="Mahalle")
+    def choose(label,name,filter_value=None,keyboard=False):
+        picker(label).click()
+        field=page.get_by_role("textbox",name=label+" ara",exact=True)
+        expect(field).to_be_focused()
+        field.fill(filter_value or name)
+        option=page.get_by_role("option",name=name,exact=True)
+        expect(option).to_be_visible()
+        if keyboard: field.press("Enter")
+        else: option.click()
+        expect(picker(label)).to_contain_text(name)
+        expect(picker(label)).to_have_attribute("aria-expanded","false")
+    expect(picker("Ülke")).to_contain_text("Türkiye")
+    expect(picker("İlçe")).to_be_disabled()
+    expect(picker("Mahalle")).to_be_disabled()
     expect(page.get_by_role("button",name="Taramayı başlat",exact=True)).to_be_disabled()
-    page.get_by_label("İl / şehir",exact=True).select_option("İstanbul")
-    expect(page.locator("#discovery-districts option")).to_have_count(2)
-    page.get_by_label("İlçe",exact=True).fill("Ümraniye")
-    expect(page.locator("#discovery-neighborhoods option")).to_have_count(1)
-    page.get_by_label("Mahalle",exact=True).fill("Atakent")
+    choose("İl / şehir","Ankara","ankara",True)
+    picker("İlçe").click()
+    expect(page.get_by_role("button",name="Tekrar yükle",exact=True)).to_be_visible()
+    page.get_by_role("textbox",name="İlçe ara",exact=True).fill("Çankaya")
+    expect(page.get_by_role("option",name="“Çankaya” olarak kullan",exact=True)).to_be_visible()
+    page.get_by_role("button",name="Tekrar yükle",exact=True).click()
+    expect(page.get_by_role("option",name="Çankaya",exact=True)).to_be_visible()
+    page.get_by_role("textbox",name="İlçe ara",exact=True).fill("cankaya")
+    page.get_by_role("option",name="Çankaya",exact=True).click()
+    choose("Mahalle","Ayrancı","ayranci",True)
+    page.get_by_role("button",name="Mahalle seçimini temizle",exact=True).click()
+    expect(picker("Mahalle")).to_contain_text("Tüm ilçede ara")
+    expect(picker("İlçe")).to_contain_text("Çankaya")
+    expect(picker("İl / şehir")).to_contain_text("Ankara")
+    choose("Mahalle","Bahçelievler","bahceli")
+    page.get_by_role("button",name="İlçe seçimini temizle",exact=True).click()
+    expect(picker("İlçe")).to_contain_text("İlçe seçin")
+    expect(picker("Mahalle")).to_be_disabled()
+    expect(page.get_by_role("button",name="Mahalle seçimini temizle",exact=True)).to_have_count(0)
+    choose("İlçe","Çankaya","cankaya")
+    choose("Mahalle","Ayrancı")
+    page.get_by_role("button",name="İl seçimini temizle",exact=True).click()
+    expect(picker("İl / şehir")).to_contain_text("İl seçin")
+    expect(picker("İlçe")).to_be_disabled()
+    expect(picker("Mahalle")).to_be_disabled()
+    expect(page.get_by_role("button",name="İlçe seçimini temizle",exact=True)).to_have_count(0)
+    page.get_by_role("button",name="Ülke seçimini temizle",exact=True).click()
+    expect(picker("İl / şehir")).to_be_disabled()
+    choose("Ülke","Türkiye","turkiye")
+
+    # Search, keyboard interaction, dismissal, and mobile menu bounds.
+    page.set_viewport_size({"width":390,"height":844})
+    picker("İl / şehir").click()
+    expect(page.get_by_role("listbox",name="İl / şehir seçenekleri")).to_be_visible()
+    assert page.locator("main").evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+    box=page.get_by_role("listbox",name="İl / şehir seçenekleri").bounding_box()
+    assert box["x"]>=0 and box["x"]+box["width"]<=391
+    folder=os.environ.get("DISCOVERY_SCREENSHOTS")
+    if folder:
+        os.makedirs(folder,exist_ok=True)
+        page.screenshot(path=os.path.join(folder,"discovery-location-mobile.png"))
+    page.get_by_role("textbox",name="İl / şehir ara").press("Escape")
+    expect(picker("İl / şehir")).to_have_attribute("aria-expanded","false")
+    page.set_viewport_size({"width":1440,"height":950})
+    picker("İl / şehir").click()
+    if folder: page.screenshot(path=os.path.join(folder,"discovery-location-menu.png"))
+    page.get_by_role("textbox",name="İl / şehir ara").press("Escape")
+    choose("İl / şehir","İstanbul","istanbul",True)
+    choose("İlçe","Ümraniye","umraniye",True)
+    choose("Mahalle","Atakent","atakent")
+    print("PASS styled search pickers, Turkish folding, keyboard, independent clears, cascade reset, retry and mobile menu layout.")
     page.get_by_label("Sektör veya işletme adı",exact=True).fill("Çiçek atölyesi")
     expect(page.get_by_label("Maksimum işletme",exact=True)).to_have_value("50")
     page.get_by_role("button",name="Taramayı başlat",exact=True).click()

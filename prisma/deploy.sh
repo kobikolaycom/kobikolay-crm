@@ -5,6 +5,12 @@ if [ "${VERCEL_ENV:-}" = production ]; then
   export DATABASE_URL="${CRM_YENI_DATABASE_URL:?Missing fresh CRM connection}"
   export DIRECT_URL="${CRM_YENI_DATABASE_URL_UNPOOLED:?Missing direct connection}"
 fi
+# Explicit release-test marker: run the real provider smoke test before this
+# deployment's build/migrations. Ordinary future deployments do not depend on
+# the public provider's availability or spend any external request budget.
+case "${VERCEL_GIT_COMMIT_MESSAGE:-}" in
+  *"[discovery-live-check]"*) node --import tsx scripts/test-discovery-live.cjs ;;
+esac
 npm run build
 # The fresh database was provisioned from the fully migrated schema.
 if [ -n "${CRM_YENI_DATABASE_URL:-}" ] && [ "${VERCEL_ENV:-}" = production ]; then

@@ -1,12 +1,16 @@
 import {
   OSM_CREDIT, OSM_LICENSE, cleanText, countryName, foldDiscovery, instagramProfile, phoneValue,
   publicHttpUrl, publicMailbox, sameDiscoveryPlace, type DiscoverySearch, type LocationChoice,
-  type OpenDiscoveryRecord,
+  type OpenDiscoveryRecord, turkeyProvinces,
 } from "@/lib/discovery-data";
 import { DiscoveryProviderError } from "./google-places";
 
-const OVERPASS = "https://overpass-api.de/api/interpreter";
-const businessTags = "^(amenity|shop|office|craft|healthcare|tourism|leisure|industrial|club|sport)$";
+// This independent provider explicitly permits low-volume commercial use.
+// Keep the existing CRM-wide budget; do not rotate endpoints to evade limits.
+export const OVERPASS_ENDPOINT = "https://overpass.private.coffee/api/interpreter";
+export const OVERPASS_QUERY_SECONDS = 18;
+export const OVERPASS_REQUEST_MS = 42000; // Includes upstream admission/queue time and response transfer; route has 60s.
+const businessTags = ["amenity","shop","office","craft","healthcare","tourism","leisure","industrial","club","sport"];
 // Aliases supplement name and arbitrary OSM tag search; the UI never restricts
 // the user's search text to a predefined set of occupations.
 const aliases: { words: string[]; tag: string; value: string; sector: string }[] = [
@@ -54,33 +58,66 @@ function literalRegex(value:string) {
   return [...foldDiscovery(value)].map(c=>chars[c]||(c===" "?"[ _-]+":c.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"))).join("");
 }
 const quoted=JSON.stringify;
-function boundaryName(name:string,suffix?:string) {
-  const folded=foldDiscovery(name), ending=suffix?" "+foldDiscovery(suffix):"";
-  const normalized=ending&&folded.endsWith(ending)?folded.slice(0,-ending.length):folded;
-  return quoted("^"+literalRegex(normalized)+(suffix?"([ _-]+"+literalRegex(suffix)+")?":"")+"$");
+function boundaryRelation(parent:string,output:string,level:string,name:string,suffix?:string,province?:string) {
+  const base=`rel(area.${parent})["boundary"="administrative"]${level}`;
+  const keys=suffix?["name","name:tr"]:["name","name:en","name:tr"];
+  // The searchable Turkish pickers select canonical display names. Use exact
+  // tag matches for administrative boundaries in Turkey too: even a complex
+  // anchored name regex can be expensive against the global relation index.
+  // Accept the standard long names and common capitalisation variants.
+  const raw=name.normalize("NFC").trim().replace(/\s+/gu," ");
+  const locale=suffix?"tr-TR":"en-US";
+  const title=(value:string)=>value.toLocaleLowerCase(locale).replace(/(^|[\s-])\p{L}/gu,letter=>letter.toLocaleUpperCase(locale));
+  let names:string[];
+  if(suffix){
+    const ending=" "+suffix.toLocaleLowerCase("tr-TR");
+    const short=raw.toLocaleLowerCase("tr-TR").endsWith(ending)?raw.slice(0,-ending.length):raw;
+    const variants=[short,title(short)];
+    if(suffix==="İlçesi"&&foldDiscovery(short)==="merkez"&&province)variants.push(province+" Merkez");
+    names=[...new Set(variants.flatMap(value=>[value,value+" "+suffix]).concat(raw))];
+  }else names=[...new Set([raw,title(raw)])];
+  return `(${keys.flatMap(key=>names.map(value=>`${base}[${quoted(key)}=${quoted(value)}];`)).join("\n")});\nmap_to_area->.${output};`;
+}
+
+function searchBody(search:DiscoverySearch,target:string) {
+  const base=`nwr(area.${target})["name"][!disused][!abandoned]`;
+  const normalized=foldDiscovery(search.query);
+  const exact=[...new Set(aliases.filter(alias=>alias.words.includes(normalized)).flatMap(alias=>
+    alias.value.split("|").map(value=>`${base}[${quoted(alias.tag)}=${quoted(value)}];`)))];
+  // A known sector uses only indexed tag equality filters. In particular the
+  // hospital query no longer scans all named/tagged objects in the district.
+  if(exact.length)return `(${exact.join("\n")});`;
+
+  // Other terms remain free-text. First identify the named objects in the
+  // chosen area, then keep business POIs using fixed-key filters on that set.
+  // Also match an exact OSM tag value (e.g. bicycle or auto_parts). Avoid
+  // key-regex scans over the entire OSM tag index.
+  const term=quoted(literalRegex(search.query));
+  const names=["name","name:tr","name:en","brand","operator"].map(key=>`${base}[${quoted(key)}~${term},i];`);
+  const value=normalized.replace(/[ -]+/g,"_");
+  const byValue=/^[a-z0-9_]{2,80}$/.test(value)?businessTags.map(key=>`${base}[${quoted(key)}=${quoted(value)}];`):[];
+  return `(${names.join("\n")})->.named;\n(${businessTags.map(key=>`nwr.named[${quoted(key)}];`).concat(byValue).join("\n")});`;
 }
 
 export function openPlacesQuery(search:DiscoverySearch) {
   const tr=search.country==="TR";
   const regionFilter='["boundary"="administrative"]';
   const level=(specific:string,generic:string)=>tr?`["admin_level"="${specific}"]`:`["admin_level"~"^(${generic})$"]`;
-  const names=(name:string,suffix?:string)=>`[~"^name(:tr|:en)?$"~${boundaryName(name,suffix)},i]`;
-  const term=quoted(literalRegex(search.query));
+  const province=tr?turkeyProvinces.find(item=>foldDiscovery(item.name)===foldDiscovery(search.province)):undefined;
+  if(tr&&!province)throw new DiscoveryProviderError(422,"Türkiye için listeden geçerli bir il seçin.");
   const target=search.neighborhood?"neighborhood":"district";
-  const base=`nwr(area.${target})["name"][!disused][!abandoned]`;
-  const searches=[`${base}[~"${businessTags}"~".+"][~"^(name(:tr|:en)?|brand|operator)$"~${term},i];`,
-    `${base}[~"${businessTags}"~${term},i];`];
-  const normalized=foldDiscovery(search.query);
-  for(const alias of aliases)if(alias.words.includes(normalized))searches.push(`${base}[${quoted(alias.tag)}~"^(${alias.value})$"];`);
-  return `[out:json][timeout:18][maxsize:67108864];
-area["ISO3166-1"=${quoted(search.country)}]${regionFilter}["admin_level"="2"]->.country;
-rel(area.country)${regionFilter}${level("4","3|4|5|6")}${names(search.province,tr?"ili":undefined)};
-map_to_area->.province;
-rel(area.province)${regionFilter}${level("6","4|5|6|7|8|9")}${names(search.district,tr?"ilçesi":undefined)};
-map_to_area->.district;
-${search.neighborhood?`rel(area.district)${regionFilter}${level("8","7|8|9|10|11")}${names(search.neighborhood,tr?"mahallesi":undefined)};\nmap_to_area->.neighborhood;`:""}
-.${target} out count;
-(${searches.join("\n")});
+  // Turkish provinces have stable ISO subdivision codes. Do not inspect all
+  // administrative relations in the country for a name match on every scan.
+  const provinceQuery=province
+    ? `area["ISO3166-2"=${quoted("TR-"+String(province.id).padStart(2,"0"))}]${regionFilter}["admin_level"="4"]->.province;`
+    : `area["ISO3166-1"=${quoted(search.country)}]${regionFilter}["admin_level"="2"]->.country;\n.country out count;\n${boundaryRelation("country","province",level("4","3|4|5|6"),search.province)}`;
+  return `[out:json][timeout:${OVERPASS_QUERY_SECONDS}][maxsize:67108864];
+${provinceQuery}
+.province out count;
+${boundaryRelation("province","district",level("6","4|5|6|7|8|9"),search.district,tr?"İlçesi":undefined,province?.name)}
+.district out count;
+${search.neighborhood?`${boundaryRelation("district","neighborhood",level("8","7|8|9|10|11"),search.neighborhood,tr?"Mahallesi":undefined)}\n.neighborhood out count;`:""}
+${searchBody(search,target)}
 out tags ${search.limit} qt;`;
 }
 
@@ -125,26 +162,57 @@ export async function limitedJson(response:Response, maxBytes:number) {
 }
 
 export async function searchOpenPlaces(search:DiscoverySearch,researchSite:boolean,signal?:AbortSignal,fetcher:typeof fetch=fetch) {
+  const query=openPlacesQuery(search);
+  const started=Date.now(),timeout=AbortSignal.timeout(OVERPASS_REQUEST_MS);
+  const requestSignal=signal?AbortSignal.any([signal,timeout]):timeout;
+  const log=(reason:string,detail:Record<string,string|number>={})=>console.warn("[discovery/overpass]",{provider:"private.coffee",reason,elapsedMs:Date.now()-started,...detail});
+  const fail=(status:number,message:string,reason:string,detail?:Record<string,string|number>):never=>{
+    log(reason,detail);throw new DiscoveryProviderError(status,message);
+  };
   try {
-    const result=await fetcher(OVERPASS,{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded; charset=UTF-8","User-Agent":"KobiKolayCRMDiscovery/1.0 (low-volume interactive lookup)"},
-      body:new URLSearchParams({data:openPlacesQuery(search)}),signal:signal?AbortSignal.any([signal,AbortSignal.timeout(24000)]):AbortSignal.timeout(24000),cache:"no-store",redirect:"error"});
-    if(!result.ok)throw new DiscoveryProviderError(result.status===429?429:502,result.status===429?"Açık veri kaynağı yoğun. Bir süre sonra yeniden deneyin.":"Açık veri kaynağına ulaşılamadı. Daha sonra yeniden deneyin.");
+    if(requestSignal.aborted)throw requestSignal.reason;
+    const result=await fetcher(OVERPASS_ENDPOINT,{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded; charset=UTF-8","Accept":"application/json","User-Agent":"KobiKolayCRMDiscovery/1.1 (+https://kobikolay.com/)"},
+      body:new URLSearchParams({data:query}),signal:requestSignal,cache:"no-store",redirect:"error"});
+    if(!result.ok){
+      await result.body?.cancel().catch(()=>{});
+      const detail={httpStatus:result.status};
+      if(result.status===429||result.status===406)fail(429,"Açık veri kaynağı yoğun veya istek sınırında. En az 30 saniye bekleyip yeniden deneyin.","rate_limit",detail);
+      if(result.status===504)fail(504,"Açık veri sağlayıcısı sorguyu süresi içinde tamamlayamadı (HTTP 504). Daha küçük bir bölge seçin veya sonra yeniden deneyin.","upstream_timeout",detail);
+      if(result.status===400)fail(502,"Açık veri sağlayıcısı sorguyu kabul etmedi (HTTP 400). Teknik kontrol gerekli.","rejected_query",detail);
+      if(result.status===401||result.status===403)fail(503,"Açık veri sağlayıcısı erişimi reddetti. Tekrar tekrar denemeyin; teknik kontrol gerekli.","access_denied",detail);
+      fail(503,`Açık veri hizmeti geçici olarak yanıt veremiyor (HTTP ${result.status}). Daha sonra yeniden deneyin.`,"http_failure",detail);
+    }
     const response=await limitedJson(result,2*1024*1024);
-    if(response.remark)throw new DiscoveryProviderError(502,"Açık veri sorgusu tamamlanamadı. Daha küçük bir bölge seçip yeniden deneyin.");
-    if(!Array.isArray(response.elements))throw new DiscoveryProviderError(502,"Açık veri kaynağından geçerli sonuç alınamadı.");
-    const area=response.elements.find((element:OsmElement)=>element.type==="count");
-    if(Number(area?.tags?.total)!==1)throw new DiscoveryProviderError(422,"Seçilen bölgenin sınırı açık kaynakta kesin olarak eşleştirilemedi. İl, ilçe ve varsa mahalle adını kontrol edin. Arama otomatik olarak genişletilmedi.");
+    if(response?.remark){
+      const remark=typeof response.remark==="string"?response.remark:"";
+      if(/timed?\s*out|timeout/i.test(remark))fail(504,"Açık veri sağlayıcısı sorguyu süre sınırında durdurdu. Daha küçük bir bölge seçip yeniden deneyin.","query_timeout");
+      if(/memory|maxsize/i.test(remark))fail(503,"Açık veri sorgusu sağlayıcının kaynak sınırına ulaştı. Daha küçük bir bölge veya daha belirgin bir arama kullanın.","query_resources");
+      fail(502,"Açık veri sağlayıcısı eksik sonuç döndürdü. Daha sonra yeniden deneyin.","partial_response");
+    }
+    if(!Array.isArray(response?.elements))fail(502,"Açık veri kaynağından geçerli sonuç alınamadı.","invalid_response");
+    const hierarchy=[...(search.country==="TR"?[]:["Ülke"]),"İl","İlçe",...(search.neighborhood?["Mahalle"]:[])];
+    const counts=response.elements.filter((element:OsmElement)=>element?.type==="count");
+    if(counts.length!==hierarchy.length)fail(502,"Açık veri sağlayıcısı bölge doğrulamasını tamamlayamadı. Daha sonra yeniden deneyin.","incomplete_boundaries");
+    for(let i=0;i<counts.length;i++){
+      if(Number(counts[i]?.tags?.total)!==1)fail(422,`${hierarchy[i]} sınırı açık kaynakta kesin olarak eşleştirilemedi. Seçimi kontrol edin; arama başka bir bölgeye genişletilmedi.`,"ambiguous_boundary",{level:i+1});
+    }
     const records:OpenDiscoveryRecord[]=[];
     const observedAt=new Date().toISOString();
     for(const element of response.elements) {
-      const row=openRecord(element,search,observedAt,researchSite);
+      const row=element&&typeof element==="object"?openRecord(element,search,observedAt,researchSite):null;
       if(row&&!records.some(existing=>sameDiscoveryPlace(existing,row)))records.push(row);
       if(records.length===search.limit)break;
     }
+    console.info("[discovery/overpass]",{provider:"private.coffee",reason:"ok",elapsedMs:Date.now()-started,count:records.length});
     return records;
   } catch(error) {
+    if(signal?.aborted)throw new DiscoveryProviderError(499,"Tarama durduruldu.");
+    if(timeout.aborted||(error instanceof Error&&error.name==="TimeoutError"))return fail(504,"Açık veri bağlantısı zaman aşımına uğradı. Hizmet şu anda yavaş; biraz sonra yeniden deneyin.","client_timeout");
     if(error instanceof DiscoveryProviderError)throw error;
-    throw new DiscoveryProviderError(502,"Açık veri sorgusu yanıt vermedi veya zaman aşımına uğradı. Tekrar deneyin.");
+    if(error instanceof SyntaxError)return fail(502,"Açık veri sağlayıcısı okunamayan bir yanıt döndürdü. Daha sonra yeniden deneyin.","invalid_json");
+    const cause=error instanceof Error?error.cause:undefined;
+    const code=cause&&typeof cause==="object"&&"code" in cause&&typeof cause.code==="string"&&/^[A-Z0-9_]{1,40}$/.test(cause.code)?cause.code:null;
+    return fail(503,"Açık veri sağlayıcısına ağ bağlantısı kurulamadı. Daha sonra yeniden deneyin.","network_failure",code?{code}:{});
   }
 }
 

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { AlertCircle,ArrowDownToLine,ArrowRight,Building2,Camera,CheckCircle2,ExternalLink,Globe2,Loader2,Mail,MapPin,Search,Square,Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { DiscoveryLocationSelect } from "./DiscoveryLocationSelect";
 import { businessForms,type BusinessFormType } from "@/lib/business-forms";
 import {
   DISCOVERY_LIMIT,discoveryEligibility,discoverySearchSchema,foldDiscovery,GOOGLE_SETTINGS_PATH,mapSearchLink,OSM_CREDIT,OSM_LICENSE,
@@ -12,7 +13,7 @@ import {
 } from "@/lib/discovery-data";
 
 type Category={id:string;name:string;formType:BusinessFormType};
-type LocationList={key:number;items:LocationChoice[];error?:string};
+type LocationList={key:number;attempt:number;items:LocationChoice[];error?:string};
 type Phase="idle"|"searching"|"enriching"|"done"|"stopped"|"error";
 const selectClass="h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-slate-50 disabled:text-slate-400";
 const fieldClass="grid gap-1.5 text-sm font-medium text-slate-700 min-w-0";
@@ -30,16 +31,19 @@ function post<T>(body:object,signal?:AbortSignal){
 }
 function useLocations(kind:"district"|"neighborhood",key:number|undefined){
   const [result,setResult]=useState<LocationList|null>(null);
+  const [attempt,setAttempt]=useState(0);
   useEffect(()=>{
     if(!key)return;
     const controller=new AbortController();
     fetch(`/api/discovery?kind=${kind}&id=${key}`,{signal:controller.signal,cache:"no-store"}).then(requestJson<{locations:LocationChoice[]}>)
-      .then(data=>{if(!controller.signal.aborted)setResult({key,items:data.locations});})
-      .catch(()=>{if(!controller.signal.aborted)setResult({key,items:[],error:"Bölge listesi alınamadı; adını yazabilirsiniz."});});
+      .then(data=>{if(!controller.signal.aborted)setResult({key,attempt,items:data.locations});})
+      .catch(()=>{if(!controller.signal.aborted)setResult({key,attempt,items:[],error:"Liste alınamadı. Bölge adını yazabilirsiniz."});});
     return()=>controller.abort();
-  },[kind,key]);
-  return {items:result?.key===key?result?.items||[]:[],error:result?.key===key?result?.error:undefined,loading:!!key&&result?.key!==key};
+  },[kind,key,attempt]);
+  const current=result?.key===key&&result?.attempt===attempt;
+  return {items:current?result.items:[],error:current?result.error:undefined,loading:!!key&&!current,retry:()=>setAttempt(value=>value+1)};
 }
+const locationOptions=(items:LocationChoice[])=>items.map(item=>({value:item.name,label:item.name}));
 function waitForNext(signal:AbortSignal){
   return new Promise<void>(resolve=>{
     if(signal.aborted){resolve();return;}
@@ -118,7 +122,7 @@ export function DiscoveryClient({categories,canExport,googleConfigured,countries
       if(!signal.aborted){setPhase("error");setScanError(error instanceof Error?error.message:"Tarama tamamlanamadı.");}
     }finally{if(scan.current===controller)scan.current=null;}
   }
-  function stop(){scan.current?.abort();setPhase("stopped");}
+  function stop(){scan.current?.abort();scan.current=null;setPhase("stopped");}
 
   async function checkGoogle(){
     if(!googleConfigured||!queryValid||scan.current||google.current||importLock.current)return;
@@ -163,7 +167,7 @@ export function DiscoveryClient({categories,canExport,googleConfigured,countries
   }
 
   const disableSearch=running||googleBusy||importing;
-  const phaseText=phase==="searching"?"Açık veri kaynağında işletmeler aranıyor…":phase==="enriching"?`${scanned} / ${rows.length} işletme kontrol edildi.`:phase==="done"?"Tarama tamamlandı.":phase==="stopped"?"Tarama durduruldu. Bulunan sonuçlar korundu.":phase==="error"?"Tarama tamamlanamadı. Bulunan sonuçları kullanabilirsiniz.":"Aramaya başlamak için bölge ve anahtar kelime seçin.";
+  const phaseText=phase==="searching"?"Açık veri kaynağında işletmeler aranıyor…":phase==="enriching"?`${scanned} / ${rows.length} işletme kontrol edildi.`:phase==="done"?"Tarama tamamlandı.":phase==="stopped"?"Tarama durduruldu. Bulunan sonuçlar korundu.":phase==="error"?(rows.length?"Tarama tamamlanamadı. Bulunan sonuçları kullanabilirsiniz.":"İşletme araması tamamlanamadı."):"Aramaya başlamak için bölge ve anahtar kelime seçin.";
   const stats=[{label:"Bulunan işletme",value:rows.length,Icon:Building2},{label:"Taranan işletme",value:scanned,Icon:Search},{label:"Bulunan e-posta",value:emailCount,Icon:Mail},{label:"Instagram hesabı",value:instagramCount,Icon:Camera}];
 
   return <div className="mx-auto max-w-[1700px] min-w-0 p-4 space-y-5 lg:p-7">
@@ -172,23 +176,22 @@ export function DiscoveryClient({categories,canExport,googleConfigured,countries
     <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4" aria-labelledby="discovery-search-heading">
       <div className="flex flex-wrap items-start justify-between gap-2"><div><h2 id="discovery-search-heading" className="text-base font-semibold text-slate-900">İşletme ara</h2><p className="text-sm text-slate-500 mt-1">Serbest arama yapabilirsiniz: diş hekimi, oto galeri, hastane, lojistik veya doğrudan firma adı.</p></div><span className="rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-800">Aktarılabilir açık veri</span></div>
       <form onSubmit={e=>{e.preventDefault();void start();}} className="space-y-4">
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
-          <label className={fieldClass}>Ülke<select aria-label="Ülke" required disabled={disableSearch} value={search.country} className={selectClass} onChange={e=>patch({country:e.target.value,province:"",district:"",neighborhood:""})}>{countries.map(c=><option key={c.code} value={c.code}>{c.name}</option>)}</select></label>
-          <label className={fieldClass}>İl / şehir{search.country==="TR"?<select aria-label="İl / şehir" required value={search.province} disabled={disableSearch} className={selectClass} onChange={e=>patch({province:e.target.value,district:"",neighborhood:""})}><option value="">İl seçin</option>{provinces.map(p=><option key={p.id} value={p.name}>{p.name}</option>)}</select>:<Input aria-label="İl / şehir" required maxLength={120} disabled={disableSearch} value={search.province} placeholder="Yerel şehir adı" onChange={e=>patch({province:e.target.value,district:"",neighborhood:""})}/>}</label>
-          <label className={fieldClass}>İlçe<Input aria-label="İlçe" list={districts.items.length?"discovery-districts":undefined} required maxLength={120} value={search.district} placeholder={districts.loading?"İlçeler yükleniyor…":"İlçe seçin veya yazın"} disabled={disableSearch||!search.province} onChange={e=>patch({district:e.target.value,neighborhood:""})}/><datalist id="discovery-districts">{districts.items.map(item=><option key={item.id} value={item.name}/>)}</datalist></label>
-          <label className={fieldClass}><span>Mahalle <span className="inline text-xs font-normal text-slate-400">(isteğe bağlı)</span></span><Input aria-label="Mahalle" list={neighborhoods.items.length?"discovery-neighborhoods":undefined} maxLength={120} value={search.neighborhood} placeholder={neighborhoods.loading?"Mahalleler yükleniyor…":"Tüm ilçede ara / mahalle seç"} disabled={disableSearch||!search.district} onChange={e=>patch({neighborhood:e.target.value})}/><datalist id="discovery-neighborhoods">{neighborhoods.items.map(item=><option key={item.id} value={item.name}/>)}</datalist></label>
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
+          <DiscoveryLocationSelect label="Ülke" clearLabel="Ülke seçimini temizle" placeholder="Ülke seçin" value={search.country} options={countries.map(c=>({value:c.code,label:c.name}))} disabled={disableSearch} icon={<Globe2 className="size-4"/>} onChange={country=>patch({country,province:"",district:"",neighborhood:""})}/>
+          <DiscoveryLocationSelect key={"province-"+search.country} label="İl / şehir" clearLabel="İl seçimini temizle" placeholder={search.country==="TR"?"İl seçin":"Şehir adı girin"} value={search.province} options={search.country==="TR"?locationOptions(provinces):[]} manual={search.country!=="TR"} disabled={disableSearch||!search.country} onChange={province=>patch({province,district:"",neighborhood:""})}/>
+          <DiscoveryLocationSelect key={"district-"+search.country+"-"+search.province} label="İlçe" clearLabel="İlçe seçimini temizle" placeholder="İlçe seçin" options={locationOptions(districts.items)} value={search.district} loading={districts.loading} manual error={districts.error} retry={districts.retry} disabled={disableSearch||!search.province} onChange={district=>patch({district,neighborhood:""})}/>
+          <DiscoveryLocationSelect key={"neighborhood-"+search.country+"-"+search.province+"-"+search.district} label="Mahalle" clearLabel="Mahalle seçimini temizle" placeholder="Tüm ilçede ara" options={locationOptions(neighborhoods.items)} value={search.neighborhood} loading={neighborhoods.loading} manual optional error={neighborhoods.error} retry={neighborhoods.retry} disabled={disableSearch||!search.district} onChange={neighborhood=>patch({neighborhood})}/>
         </div>
-        {(districts.error||neighborhoods.error)&&<p className="text-xs text-amber-700" role="status">{districts.error||neighborhoods.error}</p>}
         <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_190px] gap-3 items-end">
-          <label className={fieldClass}>Sektör veya işletme adı<div className="relative"><Search className="absolute size-4 text-slate-400 left-3 top-3"/><Input aria-label="Sektör veya işletme adı" className="pl-9" required minLength={2} maxLength={120} disabled={disableSearch} value={search.query} onChange={e=>patch({query:e.target.value})} placeholder="Örn. seyahat acentesi, hastane, oto galeri"/></div></label>
-          <label className={fieldClass}>Maksimum işletme<Input aria-label="Maksimum işletme" type="number" required min={1} max={DISCOVERY_LIMIT} step={1} value={search.limit||""} disabled={disableSearch} onChange={e=>patch({limit:e.target.valueAsNumber||0})}/></label>
+          <label className={fieldClass}>Sektör veya işletme adı<div className="relative"><Search className="absolute size-4 text-slate-400 left-3 top-3.5"/><Input aria-label="Sektör veya işletme adı" className="pl-9 h-11" required minLength={2} maxLength={120} disabled={disableSearch} value={search.query} onChange={e=>patch({query:e.target.value})} placeholder="Örn. seyahat acentesi, hastane, oto galeri"/></div></label>
+          <label className={fieldClass}>Maksimum işletme<Input aria-label="Maksimum işletme" className="h-11" type="number" required min={1} max={DISCOVERY_LIMIT} step={1} value={search.limit||""} disabled={disableSearch} onChange={e=>patch({limit:e.target.valueAsNumber||0})}/></label>
         </div>
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <label className="flex items-start gap-2.5 text-sm text-slate-700"><input type="checkbox" className="size-4 mt-0.5 accent-blue-600 shrink-0" checked={researchSite} disabled={disableSearch} onChange={e=>setResearchSite(e.target.checked)}/><span>İzinli web sitelerinden iletişimi araştır<span className="block text-xs font-normal leading-5 text-slate-500">Ana sayfa, iletişim ve footer. Yalnızca açık kurumsal bilgiler; Instagram’a otomatik istek gönderilmez.</span></span></label>
           <div className="flex flex-wrap gap-2 shrink-0"><Button type="submit" disabled={!queryValid||disableSearch} className="bg-blue-600 hover:bg-blue-700">{running?<Loader2 className="size-4 animate-spin"/>:<Search className="size-4"/>} Taramayı başlat</Button><Button type="button" variant="outline" disabled={!running} onClick={stop}><Square className="size-3.5"/> Durdur</Button></div>
         </div>
       </form>
-      <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs leading-5 text-slate-600"><p>Kaynak: <a href={OSM_LICENSE} target="_blank" rel="noopener noreferrer" className="font-medium text-blue-700 hover:underline">{OSM_CREDIT}</a> (ODbL). Sonuç sayısı bölgedeki açık veri kapsamına bağlıdır. Tek aramada en fazla {DISCOVERY_LIMIT} kayıt alınır.</p><span className="shrink-0">Kamuya açık bilgi, gönderim izni değildir.</span></div>
+      <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs leading-5 text-slate-600"><p>Kaynak: <a href={OSM_LICENSE} target="_blank" rel="noopener noreferrer" className="font-medium text-blue-700 hover:underline">{OSM_CREDIT}</a> (ODbL) · <a href="https://overpass.private.coffee/" target="_blank" rel="noopener noreferrer" className="text-blue-700 hover:underline">Overpass kullanım / gizlilik koşulları</a>. Sonuçlar bölgedeki veri kapsamına bağlıdır; tek aramada en fazla {DISCOVERY_LIMIT} kayıt alınır.</p><span className="shrink-0">Kamuya açık bilgi, gönderim izni değildir.</span></div>
     </section>
 
     <section className="rounded-xl border border-slate-200 bg-white px-4 py-3 sm:px-5 space-y-3" aria-label="Google Places konum kontrolü">
