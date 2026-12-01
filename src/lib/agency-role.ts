@@ -17,6 +17,7 @@ export function agencyRolePermissions(role: AgencyRole) {
     canImport: allModules,
     canDelete: superAdmin,
     canMail: can("campaigns:manage"),
+    canViewOffers: can("offers:create") || can("offers:manage"),
     canManageBulkSettings: allModules && allCategories,
     allowedCategoryIds: allCategories ? undefined : role.reportCategoryIds,
   };
