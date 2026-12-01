@@ -12,8 +12,8 @@ import { turkeyBoundaryIds,turkeyDistrictChoices } from "./tr-boundaries";
 // never a retry/failover after a provider refuses or times out.
 export const OVERPASS_TURKEY_ENDPOINT = "https://ovp.dresel.systems/api/interpreter";
 export const OVERPASS_WORLD_ENDPOINT = "https://overpass.private.coffee/api/interpreter";
-export const OVERPASS_QUERY_SECONDS = 18;
-export const OVERPASS_REQUEST_MS = 42000; // Includes upstream admission/queue time and response transfer; route has 60s.
+export const OVERPASS_QUERY_SECONDS = 30;
+export const OVERPASS_REQUEST_MS = 50000; // Includes upstream admission/queue time and response transfer; route has 60s.
 const CACHE_TTL_MS=5*60*1000;
 const CACHE_LIMIT=32;
 // Cache successful, public-only observations briefly, per running worker. This

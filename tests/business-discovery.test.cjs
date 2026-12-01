@@ -130,7 +130,7 @@ test("Overpass has a bounded timeout including admission time and distinct actio
   assert.ok(osm.OVERPASS_REQUEST_MS >= (osm.OVERPASS_QUERY_SECONDS+15)*1000);
   assert.ok(osm.OVERPASS_REQUEST_MS<60000);
   const cases=[
-    [async()=>{throw new DOMException("elapsed","TimeoutError");},504,/Sağlayıcıdan 42 saniye içinde HTTP yanıtı alınamadı/],
+    [async()=>{throw new DOMException("elapsed","TimeoutError");},504,new RegExp(`Sağlayıcıdan ${osm.OVERPASS_REQUEST_MS/1000} saniye içinde HTTP yanıtı alınamadı`)],
     [async()=>new Response(new ReadableStream({start(controller){controller.error(new DOMException("elapsed","TimeoutError"));}})),504,/yanıtı alınırken zaman aşımı/],
     [async()=>{throw new TypeError("fetch failed",{cause:{code:"ENOTFOUND"}});},503,/ağ bağlantısı kurulamadı/],
     [async()=>new Response("html",{status:200}),502,/okunamayan bir yanıt/],
