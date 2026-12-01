@@ -13,7 +13,7 @@ type Account = TestState & {
   fromName: string; host: string; port: number; username: string; security: string; replyTo: string | null;
 };
 type Editor = { id?: string; version: string; values: Fields; secrets: string[]; test: TestState };
-type Target = { tab: Integration } | { editor: Editor };
+type Target = { tab: Integration } | { editor: Editor } | { href: string };
 const newAccount = (): Editor => ({ version: "", values: {dailyLimit:"150", dkimSelector:"", port: "587", security: "STARTTLS", active: "true" }, secrets: [], test: untested });
 function fromAccount(account: Account): Editor {
   const values: Fields = { active: String(account.active) };
@@ -79,6 +79,21 @@ export function IntegrationTabs() {
     window.addEventListener("beforeunload", beforeUnload);
     return () => window.removeEventListener("beforeunload", beforeUnload);
   }, [dirty]);
+  useEffect(() => {
+    if (!dirty && !pending) return;
+    const onLink = (event: MouseEvent) => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
+      if (!link || link.hasAttribute("download") || (link.target && link.target !== "_self")) return;
+      const next = new URL(link.href, window.location.href);
+      if (next.origin !== window.location.origin || next.pathname === pathname || tabs.some(t => url(t.id) === next.pathname)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!pending) setTarget({ href: next.pathname + next.search + next.hash });
+    };
+    document.addEventListener("click", onLink, true);
+    return () => document.removeEventListener("click", onLink, true);
+  }, [dirty, pending, pathname]);
   // The shared layout survives tab and browser history navigation.
   useEffect(() => {
     if (routeTab === tab) return;
@@ -90,6 +105,7 @@ export function IntegrationTabs() {
   function navigate(dest: Target) {
     setTarget(null); setNotice("");
     if ("editor" in dest) { openEditor(dest.editor); return; }
+    if ("href" in dest) { openEditor(null); router.push(dest.href); return; }
     openEditor(null);
     window.history.pushState(null, "", url(dest.tab));
     setTab(dest.tab);
