@@ -13,3 +13,11 @@ test("both form types validate every supplied phone and email, including rows wi
     assert.equal(prepareBusiness(type, input).contacts[0].phone, input.phone);
   }
 });
+
+test("conflicting companies cannot share a document just because both legacy identities lack contacts", () => {
+  const { identityMatches, identityKey } = require("../src/services/BusinessIdentityService.ts");
+  const partial = { companyName: "Bir", documentNo: "003", matchKey: null };
+  assert.throws(() => identityMatches(partial, [{ ...partial, companyName: "İki" }]), /çelişiyor/);
+  const local = { email: "info@example.test", phone: "02125550123" };
+  assert.equal(identityKey("ŞEKER İŞLETMESİ", local), identityKey("Şeker İşletmesi", { ...local, phone: "+90 212 555 01 23" }));
+});

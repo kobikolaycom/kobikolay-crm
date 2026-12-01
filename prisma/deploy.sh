@@ -20,6 +20,7 @@ if [ -n "${CRM_YENI_DATABASE_URL:-}" ] && [ "${VERCEL_ENV:-}" = production ]; th
   npx --no-install prisma db execute --schema prisma/schema.prisma --file prisma/migrations/20261130_category_document_numbers/migration.sql
   npx --no-install prisma db execute --schema prisma/schema.prisma --file prisma/migrations/20261130_agency_sector/migration.sql
   npx --no-install prisma db execute --schema prisma/schema.prisma --file prisma/migrations/20261201_business_workspace/migration.sql
+  npx --no-install prisma db execute --schema prisma/schema.prisma --file prisma/migrations/20261202_business_identity_lookup/migration.sql
   npx --no-install prisma db execute --schema prisma/schema.prisma --file prisma/migrations/20261201_business_discovery/migration.sql
   exit 0
 fi
@@ -32,4 +33,5 @@ node prisma/migrations/20261130_category_reports/apply.cjs
 npx --no-install prisma db execute --schema prisma/schema.prisma --file prisma/migrations/20261130_category_document_numbers/migration.sql
 npx --no-install prisma db execute --schema prisma/schema.prisma --file prisma/migrations/20261130_agency_sector/migration.sql
 npx --no-install prisma db execute --schema prisma/schema.prisma --file prisma/migrations/20261201_business_workspace/migration.sql
+npx --no-install prisma db execute --schema prisma/schema.prisma --file prisma/migrations/20261202_business_identity_lookup/migration.sql
 npx --no-install prisma db execute --schema prisma/schema.prisma --file prisma/migrations/20261201_business_discovery/migration.sql

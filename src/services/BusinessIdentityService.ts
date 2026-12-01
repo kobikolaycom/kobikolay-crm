@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Business, Prisma, BusinessFormType } from "@prisma/client";
 import { businessForms, formValues, missingRequiredFields, type BusinessFormValues } from "@/lib/business-forms";
-import { emailValue, phoneValue } from "@/lib/discovery-data";
+import { emailValue, phoneIdentity, phoneValue } from "@/lib/discovery-data";
 
 export class BusinessInputError extends Error {}
 export type SharedContact = {
@@ -22,10 +22,14 @@ export const realDocument = (value?: string | null) => {
 export const lockBusinessIdentities = (tx: Tx) =>
   tx.$queryRaw`SELECT 1::int FROM (SELECT pg_advisory_xact_lock(461903822)) AS locked`;
 
+function normalizedCompany(value: string) {
+  return value.normalize("NFC").trim().replace(/\s+/g, " ").toLocaleLowerCase("tr-TR");
+}
+
 export function identityKey(companyName: string, contact?: SharedContact) {
-  const name = companyName.trim().normalize("NFC");
+  const name = normalizedCompany(companyName);
   const email = contact?.email?.trim().toLowerCase() || "";
-  const phone = contact?.phone?.replace(/[^0-9]/g, "") || "";
+  const phone = phoneIdentity(contact?.phone);
   return name && !name.includes("\u001f") && /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email) && phone.length >= 7
     ? [name, email, phone].join("\u001f") : null;
 }
@@ -39,7 +43,8 @@ export function sharedContacts(raw: Prisma.JsonValue): SharedContact[] {
 }
 
 export function toSharedBusiness(row: Business): SharedBusiness {
-  return { ...row, contacts: sharedContacts(row.contacts) };
+  const contacts = sharedContacts(row.contacts);
+  return { ...row, contacts, matchKey: identityKey(row.companyName, contacts[0]) };
 }
 
 export function contactsFromValues(values: BusinessFormValues): SharedContact[] {
@@ -92,17 +97,22 @@ export function identityMatches(input: SharedBusiness, candidates: SharedBusines
   const match = exact[0];
   if (match && (
     (input.documentNo && match.documentNo && input.documentNo !== match.documentNo) ||
-    (input.documentNo && match.documentNo === input.documentNo && input.companyName !== match.companyName && input.matchKey !== match.matchKey)
+    (input.documentNo && match.documentNo === input.documentNo && normalizedCompany(input.companyName) !== normalizedCompany(match.companyName) && (!input.matchKey || input.matchKey !== match.matchKey))
   )) throw new BusinessInputError("Belge numarası ile işletme kimliği çelişiyor. Eşleşme belirsiz.");
   return match;
 }
 
 export async function findIdentityCandidates(db: Tx, inputs: SharedBusiness[]) {
   const docs = [...new Set(inputs.flatMap(row => row.documentNo ? [row.documentNo] : []))];
-  const keys = [...new Set(inputs.flatMap(row => row.matchKey ? [row.matchKey] : []))];
-  if (!docs.length && !keys.length) return [];
+  const keys = new Set(inputs.flatMap(row => row.matchKey ? [row.matchKey] : []));
+  if (!docs.length && !keys.size) return [];
+  // Older versions stored the original case and national phone prefix. Retrieve
+  // candidates by the indexed email part; only a complete identity can match.
+  const emails = [...new Set([...keys].map(key => key.split("\u001f")[1]))];
+  const compatible = emails.length ? await db.$queryRaw<{ id: string }[]>`
+    SELECT id FROM businesses WHERE split_part(match_key, chr(31), 2) = ANY(${emails}::text[])` : [];
   return db.business.findMany({ where: { OR: [
-    { documentNo: { in: docs } }, { matchKey: { in: keys } },
+    { documentNo: { in: docs } }, { id: { in: compatible.map(row => row.id) } },
   ] }, include: { memberships: { select: { id: true, categoryId: true, status: true } } } });
 }
 
@@ -159,7 +169,7 @@ export async function writeSharedBusiness(tx: Tx, next: SharedBusiness) {
   const previous = await tx.business.findUniqueOrThrow({ where: { id: next.id } });
   next.matchKey = identityKey(next.companyName, next.contacts[0]);
   const matches = await findIdentityCandidates(tx, [next]);
-  if (matches.some(row => row.id !== next.id && (
+  if (matches.map(toSharedBusiness).some(row => row.id !== next.id && (
     (next.documentNo !== previous.documentNo && row.documentNo === next.documentNo && next.documentNo) ||
     (next.matchKey !== previous.matchKey && row.matchKey === next.matchKey && next.matchKey)
   ))) {
