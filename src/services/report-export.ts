@@ -1,3 +1,4 @@
+import { excelDownloadStream } from "@/lib/excel-transfer";
 import prisma from "@/lib/prisma";
 import { Prisma, ReportExportKind } from "@prisma/client";
 import { authorizeReportCategory, reportAccessForUser, ReportAccessError, type ReportAccess } from "@/lib/report-access";
@@ -67,14 +68,6 @@ export async function reportExportStatus(access: ReportAccess, categoryId: strin
 export async function downloadReportExport(access: ReportAccess, categoryId: string, id: string) {
   const job = await prisma.reportExport.findFirst({ where: { id, ownerId: access.userId, categoryId, status: "READY", expiresAt: { gt: new Date() } }, select: { file: true, kind: true, rowCount: true } });
   if (!job?.file) throw new ReportAccessError(404, "Hazır Excel dosyası bulunamadı ya da süresi doldu.");
-  const file = job.file;
-  let offset = 0;
-  // Stream the generated file through the authenticated route, never via a public Blob URL.
-  const stream = new ReadableStream<Uint8Array>({ pull(controller) {
-    if (offset >= file.length) { controller.close(); return; }
-    const next = Math.min(offset + 65536, file.length);
-    controller.enqueue(file.slice(offset, next)); offset = next;
-  } });
   const filename = job.kind === "DASHBOARD" ? "dashboard-kategori.xlsx" : "islem-gecmisi-kategori.xlsx";
-  return new Response(stream, { headers: { "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Content-Disposition": `attachment; filename="${filename}"`, "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff", "X-Report-Row-Count": String(job.rowCount ?? 0) } });
+  return new Response(excelDownloadStream(job.file), { headers: { "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Content-Disposition": `attachment; filename="${filename}"`, "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff", "X-Report-Row-Count": String(job.rowCount ?? 0) } });
 }

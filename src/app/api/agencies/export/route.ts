@@ -1,3 +1,4 @@
+import { excelDownloadStream } from "@/lib/excel-transfer";
 import * as XLSX from "xlsx";
 import prisma from "@/lib/prisma";
 import { requireAgencyActor,agencyCategory,AgencyAccessError } from "@/lib/agency-access";
@@ -51,7 +52,7 @@ async function exportList(categoryId:string,params:URLSearchParams,selection?:un
   appendDiscoverySources(workbook,sources);
   const bytes=XLSX.write(workbook,{type:"buffer",bookType:"xlsx",compression:true}) as Buffer;
   const slug=(category?.slug||"tum-isletmeler").replace(/[^a-z0-9_-]/gi,"-");
-  return new Response(new Uint8Array(bytes),{headers:{"Content-Type":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  return new Response(excelDownloadStream(bytes),{headers:{"Content-Type":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     "Content-Disposition":'attachment; filename="isletmeler-'+slug+'.xlsx"',"Cache-Control":"private, no-store","X-Export-Row-Count":String(rows.length)}});
 }
 

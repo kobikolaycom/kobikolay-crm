@@ -1,3 +1,4 @@
+import { importByteLimit } from "@/lib/excel-transfer";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import prisma from "@/lib/prisma";
@@ -42,7 +43,7 @@ export default async function AgentsPage({ searchParams }:{searchParams:Promise<
     actor.canEdit ? prisma.user.findMany({where:{isActive:true},select:{id:true,name:true,email:true},orderBy:[{name:"asc"},{id:"asc"}]}) : [],
   ]);
   const {canEdit,canImport,canExport,canDelete,canMail}=actor;
-  return <AgentsTableClient key={categoryId} list={list} categories={categories} filters={filters}
+  return <AgentsTableClient key={categoryId} importLimit={importByteLimit(process.env)} list={list} categories={categories} filters={filters}
     options={options} users={users.map(user=>({id:user.id,name:user.name||user.email}))}
     permissions={{canEdit,canImport,canExport,canDelete,canMail}}
     initialPreferences={normalizeAgencyPreferences(actor.preferences)}/>;

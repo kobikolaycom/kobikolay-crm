@@ -23,7 +23,7 @@ type DialogState={type:"filters"|"columns"|"views"|"new"|"import"|"template"}|
   {type:"export";preferSelected:boolean;target:SelectionTarget|null}|
   {type:"bulk";kind:BulkKind;target:SelectionTarget};
 
-export function AgentsTableClient({list,categories,filters,options,users,permissions,initialPreferences}:WorkspaceProps){
+export function AgentsTableClient({list,categories,filters,options,users,permissions,initialPreferences,importLimit}:WorkspaceProps){
   const router=useRouter();
   const currentParams=useSearchParams();
   const [pending,startTransition]=useTransition();
@@ -200,7 +200,7 @@ export function AgentsTableClient({list,categories,filters,options,users,permiss
     {dialog?.type==="columns"&&<ColumnDialog preferences={preferences} view={filters.view} all={all} onClose={()=>setDialog(null)} onSave={savePreferences}/>}
     {dialog?.type==="views"&&<SavedViewsDialog preferences={preferences} query={query} onClose={()=>setDialog(null)} onSave={savePreferences} onNavigate={saved=>navigate(new URLSearchParams(saved))}/>}
     {dialog?.type==="new"&&<NewBusinessDialog categories={categories} initialCategoryId={categoryId} onClose={()=>setDialog(null)} onDone={(id,message)=>{setDialog(null);if(id!==categoryId)chooseCategory(id);else mutateList();setNotice(message);}}/>}
-    {dialog?.type==="import"&&<ImportDialog categories={categories} initialCategoryId={categoryId} onClose={closeImport} onDone={id=>{importTarget.current=id;mutateList();}}/>}
+    {dialog?.type==="import"&&<ImportDialog limit={importLimit} categories={categories} initialCategoryId={categoryId} onClose={closeImport} onDone={id=>{importTarget.current=id;mutateList();}}/>}
     {dialog?.type==="template"&&<TemplateDialog categories={categories} initialCategoryId={categoryId} onClose={()=>setDialog(null)}/>}
     {dialog?.type==="export"&&<ExportDialog categoryId={categoryId} categoryName={categoryName} query={query} total={list.total} selected={dialog.target} preferSelected={dialog.preferSelected} onClose={()=>setDialog(null)}/>}
     {dialog?.type==="bulk"&&<BulkDialog kind={dialog.kind} categoryId={categoryId} categoryName={categoryName} target={dialog.target} users={users} onClose={()=>setDialog(null)} onDone={mutateList}/>}
