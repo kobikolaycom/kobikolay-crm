@@ -49,6 +49,15 @@ async function run() {
     { category: "corporate", key: "name", value: "Fixture company" },
     { category: "quick_replies", key: "list", value: "[]" },
   ] });
+  const master = await db.business.create({ data: { companyName: "Fixture identity" } });
+  await db.businessDiscoverySource.create({ data: { id: "fixture", businessId: master.id, data: {}, observedAt: new Date() } });
+  await db.reportExport.create({ data: { ownerId: user.id, categoryId: cat.id, kind: "ACTIVITIES", filters: {}, expectedRows: 1, expiresAt: new Date() } });
+  const run = await db.bulkRun.create({ data: { id: "fixture-run", ownerId: user.id, categoryId: cat.id, categoryName: cat.name,
+    templateId: template.id, templateName: template.name, subject: "Fixture", content: "Fixture", accountIds: [sender.id] } });
+  await db.bulkJob.create({ data: { runId: run.id, agencyId: agency.id, categoryId: cat.id, templateId: template.id,
+    email: "recipient@example.invalid", companyName: agency.companyName } });
+  await db.bulkAudit.create({ data: { actor: user.id, action: "FIXTURE", detail: {} } });
+  await db.bulkSuppression.create({ data: { email: "optout@example.invalid", reason: "UNSUBSCRIBED" } });
   await db.$executeRawUnsafe("CREATE SEQUENCE public.fixture_contact_seq OWNED BY public.contacts.id");
   await db.$executeRawUnsafe("CREATE SEQUENCE public.fixture_user_seq OWNED BY public.users.id");
   await db.$queryRaw`SELECT nextval('public.fixture_contact_seq'), nextval('public.fixture_user_seq')`;
@@ -116,7 +125,7 @@ async function run() {
   assert.deepEqual(await db.$queryRaw`SELECT is_called FROM public.fixture_contact_seq`, [{ is_called: false }]);
   assert.deepEqual(await db.$queryRaw`SELECT is_called FROM public.fixture_user_seq`, [{ is_called: true }]);
   await verify(db, storage);
-  console.log("PASS: all 13 CRM tables empty, protected rows unchanged, files cleared last, only targeted sequence reset");
+  console.log("PASS: all targeted CRM tables empty, protected rows unchanged, files cleared last, only targeted sequence reset");
   const newCategory = await db.businessCategory.create({ data: { name: "After reset", slug: "after-reset", formType: "SHORT" } });
   await execute(db, storage);
   await prepare(db, storage);
