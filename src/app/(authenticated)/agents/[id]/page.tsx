@@ -3,7 +3,7 @@ import { AgencyService } from "@/services/AgencyService";
 import { notFound } from "next/navigation";
 import { AgencyDetailClient } from "./AgencyDetailClient";
 import prisma from "@/lib/prisma";
-import { agencyActor,requireAgencyMembership,allowedAgencyCategories } from "@/lib/agency-access";
+import { agencyActor, requireAgencyMembership, allowedAgencyCategories, AgencyAccessError } from "@/lib/agency-access";
 
 export const dynamic = "force-dynamic";
 
@@ -15,7 +15,12 @@ export default async function AgencyDetailPage({ params }: PageProps) {
   const { id } = await params;
   const actor=await agencyActor();
   if (!actor?.canView) notFound();
-  try { await requireAgencyMembership(actor,id); } catch { notFound(); }
+  try {
+    await requireAgencyMembership(actor, id);
+  } catch (error) {
+    if (error instanceof AgencyAccessError) notFound();
+    throw error;
+  }
   const agency = await AgencyService.getById(id);
 
   if (!agency) notFound();

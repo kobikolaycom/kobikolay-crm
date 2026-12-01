@@ -19,28 +19,23 @@ export class AgencyService {
    * Retrieves a single agency by ID.
    */
   static async getById(id: string): Promise<AgencyWithRelations | null> {
-    try {
-      return await prisma.agency.findUnique({
-        where: { id },
-        include: {
-          category: true,
-          contacts: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
-          taxInfo: true,
-          offers: { orderBy: { createdAt: "desc" } },
-          mailLogs: { orderBy: [{ createdAt: "desc" }, { id: "desc" }], include: { delivery: { select: { accountName: true, fromEmail: true } } } },
-          activities: { 
-            include: {
-              creator: { select: { id: true, name: true, role: { select: { name: true } } } },
-              assignedTo: { select: { id: true, name: true, role: { select: { name: true } } } }
-            },
-            orderBy: [{ createdAt: "desc" }, { id: "desc" }]
+    return prisma.agency.findUnique({
+      where: { id },
+      include: {
+        category: true,
+        contacts: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
+        taxInfo: true,
+        offers: { orderBy: { createdAt: "desc" } },
+        mailLogs: { orderBy: [{ createdAt: "desc" }, { id: "desc" }], include: { delivery: { select: { accountName: true, fromEmail: true } } } },
+        activities: { 
+          include: {
+            creator: { select: { id: true, name: true, role: { select: { name: true } } } },
+            assignedTo: { select: { id: true, name: true, role: { select: { name: true } } } }
           },
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }]
         },
-      });
-    } catch (error) {
-      console.warn("Database connection failed, returning null.");
-      return null;
-    }
+      },
+    });
   }
 
   /**

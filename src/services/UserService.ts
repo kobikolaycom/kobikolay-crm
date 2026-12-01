@@ -5,86 +5,68 @@ export class UserService {
    * Get all active users in the system.
    */
   static async getActiveUsers() {
-    try {
-      return await prisma.user.findMany({
-        where: {
-          isActive: true,
-        },
-        select: {
-          id: true,
-          name: true,
-          email: true,
-          role: true,
-          isActive: true,
-        },
-        orderBy: {
-          name: "asc",
-        },
-      });
-    } catch (error) {
-      console.warn("Database connection failed in getActiveUsers, returning empty list.");
-      return [];
-    }
+    return prisma.user.findMany({
+      where: {
+        isActive: true,
+      },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        role: true,
+        isActive: true,
+      },
+      orderBy: {
+        name: "asc",
+      },
+    });
   }
 
   /**
    * Get all users (including inactive ones) for administrative management.
    */
   static async getAllUsers() {
-    try {
-      return await prisma.user.findMany({
-        select: {
-          id: true,
-          name: true,
-          email: true,
-          isActive: true,
-          receivesReports: true,
-          createdAt: true,
-          updatedAt: true,
-          roleId: true,
-          role: true,
-        },
-        orderBy: {
-          createdAt: "desc",
-        },
-      });
-    } catch (error) {
-      console.warn("Database connection failed in getAllUsers, returning empty list.");
-      return [];
-    }
+    return prisma.user.findMany({
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        isActive: true,
+        receivesReports: true,
+        createdAt: true,
+        updatedAt: true,
+        roleId: true,
+        role: true,
+      },
+      orderBy: {
+        createdAt: "desc",
+      },
+    });
   }
 
   /**
    * Get all active managers.
    * Dynamic check: Any user with '*' or 'offers:manage' or similar manager permissions.
-   * For simplicity, we can fetch all and filter or just fetch those with manager roles.
    */
   static async getActiveManagers() {
-    try {
-      return await prisma.user.findMany({
-        where: {
-          isActive: true,
-          role: {
-            permissions: {
-              hasSome: ["*", "offers:manage", "campaigns:manage"],
-            }
+    return prisma.user.findMany({
+      where: {
+        isActive: true,
+        role: {
+          permissions: {
+            hasSome: ["*", "offers:manage", "campaigns:manage"],
           }
-        },
-        select: {
-          id: true,
-          name: true,
-          email: true,
-          isActive: true,
-          roleId: true,
-          role: true,
-        },
-      });
-    } catch (error) {
-      // Fallback to all active users if permissions filter isn't supported or fails
-      return prisma.user.findMany({
-        where: { isActive: true },
-      });
-    }
+        }
+      },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        isActive: true,
+        roleId: true,
+        role: true,
+      },
+    });
   }
 
   /**
