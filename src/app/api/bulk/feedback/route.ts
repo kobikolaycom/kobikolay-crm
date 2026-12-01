@@ -5,6 +5,7 @@ const notification = z.object({
   email: z.string().email(),
   kind: z.enum(["BOUNCED", "REJECTED", "COMPLAINT"]),
   jobId: z.string().max(128).optional(),
+  messageId: z.string().min(1).max(512).optional(),
 });
 export async function POST(req: Request) {
   const key = process.env.BULK_FEEDBACK_SECRET,
@@ -26,7 +27,7 @@ export async function POST(req: Request) {
     return new Response(null, { status: 403 });
   try {
     const n = notification.parse(JSON.parse(body));
-    await recordFeedback("provider", n.email, n.kind, n.jobId);
+    await recordFeedback("provider", n.email, n.kind, n.jobId, n.messageId);
     return new Response(null, { status: 204 });
   } catch {
     return new Response(null, { status: 400 });

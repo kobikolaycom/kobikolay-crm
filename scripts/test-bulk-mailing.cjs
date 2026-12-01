@@ -25,6 +25,7 @@ const { dayStart, accountLimit } = require("../src/lib/bulk/policy");
 let received = 0,
   spam = false,
   recipientAttempts = 0;
+const wireMessageIds = [];
 const smtp = new SMTPServer({
   disabledCommands: ["STARTTLS"],
   onAuth: (a, s, cb) => cb(null, { user: "local" }),
@@ -37,8 +38,11 @@ const smtp = new SMTPServer({
     cb();
   },
   onData: (stream, s, cb) => {
-    stream.on("data", () => {});
+    const chunks = [];
+    stream.on("data", chunk => chunks.push(chunk));
     stream.on("end", () => {
+      const headers = Buffer.concat(chunks).toString("utf8").split("\r\n\r\n", 1)[0];
+      wireMessageIds.push(/^Message-ID:\s*(<[^<>\s]+>)/im.exec(headers)?.[1]);
       received++;
       cb();
     });
@@ -406,6 +410,22 @@ async function main() {
   }, actor.id, edge);
   assert.equal(shortForecast.today, 1);
   console.log("Eski 1–2 saniyelik ayarda işçi ve önizleme 60 saniyelik alt sınırı korudu PASS");
+  const pacedJob = await prisma.bulkJob.findFirstOrThrow({ where:{ agencyId:businesses[9].id,templateId:sharedTemplate.id } });
+  const wireId = wireMessageIds.at(-1);
+  assert.match(wireId, /^<crm\.[A-Za-z0-9_-]+@example\.invalid>$/);
+  const different = await prisma.bulkJob.create({data:{
+    runId:pacedJob.runId, agencyId:uuid(), categoryId:category.id, templateId:uuid(), state:"SENT",
+    email:pacedJob.email, companyName:"Ayrı kampanya", sender:pacedJob.sender, attemptedAt:now,
+  }});
+  await assert.rejects(recordFeedback("provider", pacedJob.email, "BOUNCED", different.id, wireId), /eşleşmedi/);
+  await assert.rejects(recordFeedback("provider", "other@example.invalid", "BOUNCED", undefined, wireId), /eşleşmedi/);
+  await assert.rejects(recordFeedback("provider", pacedJob.email, "BOUNCED", undefined, wireId.replace("@example.", "@different.")), /eşleşmedi/);
+  await recordFeedback("provider", pacedJob.email, "BOUNCED", undefined, wireId);
+  assert.equal((await prisma.bulkJob.findUniqueOrThrow({where:{id:pacedJob.id}})).state, "BOUNCED");
+  assert.equal((await prisma.bulkJob.findUniqueOrThrow({where:{id:different.id}})).state, "SENT");
+  await recordFeedback("admin", pacedJob.email, "REJECTED", different.id);
+  assert.equal((await prisma.bulkJob.findUniqueOrThrow({where:{id:different.id}})).state, "REJECTED");
+  console.log("SMTP'den okunan Message-ID ile doğru gönderim eşleşti; eski gönderim numarası desteği geçti PASS");
 }
 main()
   .catch((e) => {

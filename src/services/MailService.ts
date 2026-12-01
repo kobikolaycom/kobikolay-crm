@@ -17,13 +17,14 @@ export interface SendEmailArgs {
   attachments?: MailAttachment[];
   accountId?: string;
   mailLogId?: string;
+  messageId?: string;
 }
 export class MailDeliveryError extends Error {
   constructor(message:string, public rejected=false, public spam=false) { super(message); }
 }
 
 export class MailService {
-  static async sendEmail({ to, subject, html, text, attachments, accountId, mailLogId }: SendEmailArgs) {
+  static async sendEmail({ to, subject, html, text, attachments, accountId, mailLogId, messageId }: SendEmailArgs) {
     if (await crmResetPaused()) throw new MailDeliveryError(crmResetMessage);
     // Automated staff reports and task notifications keep the first active system account.
     const account = await prisma.smtpAccount.findFirst({
@@ -41,7 +42,7 @@ export class MailService {
     try {
       await transport.sendMail({
         from: { name: account.fromName, address: account.fromEmail },
-        replyTo: account.replyTo || undefined, to, subject, html, text, attachments,
+        replyTo: account.replyTo || undefined, to, subject, html, text, attachments, messageId,
       });
     } catch (error) {
       const reason = smtpFailure(error);

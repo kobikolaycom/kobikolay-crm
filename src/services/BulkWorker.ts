@@ -15,6 +15,7 @@ import { EmailTemplateService, mailingTemplateTypes } from "./EmailTemplateServi
 import { MailService, MailDeliveryError } from "./MailService";
 import { getBaseUrl } from "@/lib/utils";
 import { renderBulkEmail } from "@/lib/bulk/email";
+import { bulkMessageId, parseBulkMessageId } from "@/lib/bulk/message-id";
 
 type Tx = Prisma.TransactionClient;
 async function pause(tx: Tx, actor: string, reason: string) {
@@ -76,6 +77,7 @@ export async function recordFeedback(
   email: string,
   kind: string,
   jobId?: string,
+  messageId?: string,
 ) {
   email = email.trim().toLowerCase();
   if (
@@ -83,16 +85,22 @@ export async function recordFeedback(
     !email.includes("@")
   )
     throw new BulkError("Bildirim geçersiz.");
+  const reference = messageId === undefined ? null : parseBulkMessageId(messageId);
+  if (messageId !== undefined && (!reference || (jobId && jobId !== reference.jobId)))
+    throw new BulkError("E-posta ileti kimliği gönderim kaydıyla eşleşmedi.");
+  const targetId = reference?.jobId || jobId;
   await prisma.$transaction(async (tx) => {
     await lockPolicy(tx);
     const matches = await tx.bulkJob.findMany({
-      where: { email, ...(jobId ? { id: jobId } : {}), attemptedAt: { not: null } },
-      select: { id: true, state: true },
+      where: { ...(targetId ? { id: targetId } : { email }), attemptedAt: { not: null } },
+      select: { id: true, state: true, email: true, sender: true },
       take: 2,
     });
-    if (jobId && !matches.length)
-      throw new BulkError("Adres ve gönderim kaydı eşleşmedi.");
     const job = matches.length === 1 ? matches[0] : null;
+    if (targetId && (!job || job.email.trim().toLowerCase() !== email))
+      throw new BulkError("Adres ve gönderim kaydı eşleşmedi.");
+    if (reference && (!job?.sender || bulkMessageId(job.id, job.sender) !== reference.canonical))
+      throw new BulkError("E-posta ileti kimliği gönderim kaydıyla eşleşmedi.");
     if (job && job.state !== kind && job.state !== "COMPLAINT") {
       await tx.bulkJob.update({
         where: { id: job.id },
@@ -227,7 +235,7 @@ async function reserve(now: Date) {
           nextAt: new Date(+now + interval(p.minSeconds, p.maxSeconds) * 1000),
         },
       });
-      return { job, accountId: account.id };
+      return { job, accountId: account.id, messageSender: account.fromEmail };
     },
     { timeout: 20000 },
   );
@@ -378,6 +386,7 @@ export async function workOne(
     await MailService.sendEmail({
       to: job.email,
       accountId,
+      messageId: bulkMessageId(job.id, claim.messageSender),
       mailLogId: log.id,
       subject,
       html:
