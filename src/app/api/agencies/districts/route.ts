@@ -7,7 +7,7 @@ export async function GET(req:Request) {
     const params=new URL(req.url).searchParams;
     const categoryId=params.get("categoryId");
     if(!categoryId) throw new AgencyAccessError(400,"Kategori seçin.");
-    if(categoryId!=="all") await agencyCategory(actor,categoryId);
+    await agencyCategory(actor,categoryId);
     const options=await categoryFilterOptions(categoryId,params.get("btkZone")||undefined,params.get("province")||undefined,actor.allowedCategoryIds);
     return agencyJson({districts:options.districts,provinces:options.provinces});
   } catch(error) {return agencyApiError(error);}

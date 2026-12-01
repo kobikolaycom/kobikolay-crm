@@ -174,13 +174,13 @@ with sync_playwright() as pw:
     assert exported["Veri"].max_row == 2
     assert exported["Veri"]["A2"].value == "Şeker Çığ Firması"
     page.keyboard.press("Escape")
-    # All view deduplicates legacy identity and demands an explicit process category.
-    go("all", "&search=Legacy+Ortak")
+    # Legacy links now select the first permitted category and clear old filters.
+    page.goto(base+"/agents?categoryId=all&search=Legacy")
+    expect(page).to_have_url(re.compile("categoryId=" + A))
+    expect(page.get_by_role("button",name="Tüm işletmeler",exact=True)).to_have_count(0)
+    go(B, "&search=Legacy+Ortak")
     expect(count).to_have_text("1 kayıt")
-    expect(table.get_by_role("columnheader", name="Satış durumu")).to_have_count(0)
     table.get_by_role("button", name="Legacy Ortak", exact=True).click()
-    expect(panel.get_by_label("İşlem kategorisi")).to_have_value("")
-    panel.get_by_label("İşlem kategorisi").select_option(B)
     expect(panel.get_by_label("Satış aşaması", exact=True)).to_have_value("")
     panel.get_by_role("tab", name="Aramalar").click()
     expect(panel.get_by_text("Bu kategoride henüz görüşme kaydı yok.")).to_be_visible()

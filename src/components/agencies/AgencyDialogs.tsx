@@ -29,7 +29,7 @@ function Notice({message,ok=false}:{message:string;ok?:boolean}){
   return <div role={ok?"status":"alert"} className={"flex gap-2 items-start rounded-md p-3 text-sm whitespace-pre-line break-words "+(ok?"bg-emerald-50 text-emerald-800":"bg-red-50 text-red-800")}>{ok?<CheckCircle2 className="size-4 shrink-0 mt-0.5"/>:<AlertCircle className="size-4 shrink-0 mt-0.5"/>}<div className="min-w-0">{message}</div></div>;
 }
 export function NewBusinessDialog({categories,initialCategoryId,onClose,onDone}:{categories:WorkspaceCategory[];initialCategoryId:string;onClose:()=>void;onDone:(categoryId:string,message:string)=>void}){
-  const [categoryId,setCategory]=useState(initialCategoryId==="all"?"":initialCategoryId);
+  const [categoryId,setCategory]=useState(initialCategoryId);
   const [values,setValues]=useState<BusinessFormValues>({});
   const [busy,setBusy]=useState(false);
   const lock=useRef(false);
@@ -85,7 +85,7 @@ function SkippedExamples({rows}:{rows:ImportResult["examples"]}) {
 }
 
 export function ImportDialog({categories,initialCategoryId,onClose,onDone,limit}:{limit:number;categories:WorkspaceCategory[];initialCategoryId:string;onClose:()=>void;onDone:(id:string)=>void}){
-  const [categoryId,setCategory]=useState(initialCategoryId==="all"?"":initialCategoryId);
+  const [categoryId,setCategory]=useState(initialCategoryId);
   const [file,setFile]=useState<File|null>(null);
   const [preview,setPreview]=useState<ImportResult|null>(null);
   const [result,setResult]=useState<ImportResult|null>(null);
@@ -149,7 +149,7 @@ export function ImportDialog({categories,initialCategoryId,onClose,onDone,limit}
 }
 
 export function TemplateDialog({categories,initialCategoryId,onClose}:{categories:WorkspaceCategory[];initialCategoryId:string;onClose:()=>void}){
-  const [categoryId,setCategory]=useState(initialCategoryId==="all"?"":initialCategoryId);
+  const [categoryId,setCategory]=useState(initialCategoryId);
   return <Dialog open onOpenChange={open=>{if(!open)onClose();}}><DialogContent>
     <DialogHeader><DialogTitle>Örnek Excel şablonu</DialogTitle><DialogDescription>Dosya, seçili kategorinin form tipine göre hazırlanır.</DialogDescription></DialogHeader>
     <CategoryField categories={categories} value={categoryId} onChange={setCategory}/>

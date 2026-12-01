@@ -11,7 +11,7 @@
 ## İşletme ekranı
 
 - Genel, Mailing ve Satış ve arama görünümleri, kategori bazlı sunucu sorgusu ve 25/50/100/250 kayıtlık sayfalama.
-- Tüm işletmeler görünümünde ortak kimlikler bir kez listelenir ve yalnızca ortak alanlar gösterilir. Kategoriye bağlı işlem için kategori seçilir.
+- Ekran ilk erişilebilir kategoriyle açılır. Liste, filtreler, toplu seçim ve Excel çıktısı seçilen kategorideki kayıtları kullanır. Kategorisiz kayıtlar listelenmez.
 - Sütunlar, yoğunluk ve kaydedilmiş görünümler kullanıcı hesabında saklanır. Aktif kategori, arama ve filtreler URL'de tutulur.
 - Detay panelinde ortak düzenleme, kategoriye bağlı temsilci, satış aşaması, arama, not ve takip işlemleri.
 - Mevcut sayfa seçimi, açık filtreli tüm kayıt seçimi ve hariç tutmalar ayrı tutulur. Filtreli seçim sunucuda çözülür. Silme/kategori çıkarma/atama işlemleri sunucu önizlemesi ve onay imzasıyla yapılır.

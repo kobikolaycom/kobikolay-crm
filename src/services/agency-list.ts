@@ -5,7 +5,7 @@ import { agencyPageSizes, type AgencyListParams } from "@/lib/agency-list-params
 
 export type AgencyListFilters = Partial<AgencyListParams> & {
   categoryId: string;
-  // undefined means access to every category, including uncategorized firms.
+  // An omitted role restriction still requires a selected category.
   allowedCategoryIds?: string[];
 };
 type ListParams = AgencyListFilters & { skip?: number };
@@ -20,9 +20,8 @@ const common = (field: string) => {
 };
 
 function categoryScope(filters: AgencyListFilters) {
-  const all = filters.categoryId === "all";
+  if (!filters.categoryId?.trim() || filters.categoryId === "all") throw new Error("Bir işletme kategorisi seçin.");
   const allowed = filters.allowedCategoryIds;
-  const condition = all ? sql`TRUE` : sql`a.category_id = ${filters.categoryId}`;
   return sql`
     SELECT a.id AS membership_id, COALESCE(a.business_id, a.id) AS identity_id, a.category_id,
       ${common("company_name")} AS company_name, ${document(common("document_no"))} AS document_no,
@@ -37,14 +36,8 @@ function categoryScope(filters: AgencyListFilters) {
         'province', province, 'district', district) ORDER BY created_at, id) AS contacts
       FROM contacts WHERE agency_id=a.id AND a.business_id IS NULL
     ) c ON TRUE
-    WHERE a.status <> 'DELETED' AND ${condition}
+    WHERE a.status <> 'DELETED' AND a.category_id = ${filters.categoryId}
       ${allowed === undefined ? empty : sql`AND a.category_id = ANY(${allowed}::text[])`}
-    ${all && allowed === undefined ? sql`
-      UNION ALL SELECT NULL::text, m.id, NULL::text, m.company_name, m.document_no,
-        m.authorized_person, m.website, m.instagram_url, m.btk_zone, m.sector, m.contacts, m.created_at,
-        NULL::timestamp, NULL::timestamp, NULL::text, NULL::text, NULL::text, false
-      FROM businesses m WHERE NOT EXISTS (SELECT 1 FROM agencies a WHERE a.business_id=m.id)
-    ` : empty}
   `;
 }
 
@@ -198,12 +191,9 @@ function filtered(filters: AgencyListFilters) {
   if (filters.followFrom || filters.followTo) predicates.push(sql`b.follow_up IS NOT NULL ${dateBounds(sql`b.follow_up`,filters.followFrom,filters.followTo)}`);
   const sent = sentPeriod(filters);
   if (sent) predicates.push(sent);
-  const rowKey = filters.categoryId === "all" ? sql`identity_id` : sql`membership_id`;
-  return sql`${projections(filters)}, matched AS (
-    SELECT b.*, ${rowKey} AS row_id FROM businesses b
+  return sql`${projections(filters)}, result_rows AS (
+    SELECT b.*, membership_id AS row_id FROM businesses b
     ${predicates.length ? sql`WHERE ${Prisma.join(predicates," AND ")}` : empty}
-  ), result_rows AS (
-    ${filters.categoryId === "all" ? sql`SELECT DISTINCT ON (row_id) * FROM matched ORDER BY row_id, membership_id NULLS LAST` : sql`SELECT * FROM matched`}
   )`;
 }
 
@@ -212,8 +202,7 @@ function order(filters: AgencyListFilters) {
     name:"company_name", documentNo:"document_no", createdAt:"created_at", mailDate:"sent_at",
     callDate:"call_date", followUp:"follow_up", stage:"sales_stage", representative:"representative_name",
   };
-  const basic = ["name","documentNo","createdAt"];
-  const key = filters.categoryId === "all" && !basic.includes(filters.sortBy || "") ? "name" : filters.sortBy || "name";
+  const key = filters.sortBy || "name";
   const col = Object.hasOwn(cols,key) ? cols[key] : "company_name";
   return sql`r.${Prisma.raw(col)} ${filters.sortOrder === "desc" ? sql`DESC` : sql`ASC`} NULLS LAST, r.row_id ASC`;
 }
@@ -230,22 +219,20 @@ export type AgencyListRow = {
   followUp: string | null; nextAction: string | null; taskId: string | null; lastActivity: string | null;
 };
 
-function rowProjection(filters: AgencyListFilters) {
-  const all = filters.categoryId === "all";
-  const member = (col: Prisma.Sql) => all ? sql`NULL::text` : col;
-  const date = (col: Prisma.Sql) => member(sql`to_char(${col},'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`);
-  return sql`r.row_id AS id,r.identity_id AS "businessId",${member(sql`r.membership_id`)} AS "agencyId",
+function rowProjection() {
+  const date = (col: Prisma.Sql) => sql`to_char(${col},'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
+  return sql`r.row_id AS id,r.identity_id AS "businessId",r.membership_id AS "agencyId",
     r.company_name AS "companyName",r.document_no AS "documentNo",r.authorized_person AS "authorizedPerson",
     r.website,r.instagram_url AS "instagramUrl",r.btk_zone AS "btkZone",r.sector,r.contacts,r.province,r.district,
     COALESCE(mc.memberships,'[]'::jsonb) AS memberships,
-    ${member(sql`r.representative_id`)} AS "representativeId",${member(sql`r.representative_name`)} AS "representativeName",
-    ${member(sql`r.sales_stage`)} AS "salesStage",${member(sql`r.status`)} AS status,
-    ${all ? sql`false` : sql`r.is_unsubscribed`} AS "isUnsubscribed",
-    ${member(sql`r.mail_state`)} AS "mailStatus",${member(sql`CASE WHEN r.is_unsubscribed THEN 'unsubscribed' ELSE r.engagement END`)} AS "mailInteraction",
+    r.representative_id AS "representativeId",r.representative_name AS "representativeName",
+    r.sales_stage AS "salesStage",r.status AS status,
+    r.is_unsubscribed AS "isUnsubscribed",
+    r.mail_state AS "mailStatus",CASE WHEN r.is_unsubscribed THEN 'unsubscribed' ELSE r.engagement END AS "mailInteraction",
     ${date(sql`CASE WHEN r.mail_state='SENT' THEN r.sent_at END`)} AS "mailDate",${date(sql`CASE WHEN r.mail_state='SENT' THEN r.opened_at END`)} AS "openedAt",
-    ${date(sql`CASE WHEN r.mail_state='SENT' THEN r.clicked_at END`)} AS "clickedAt",${member(sql`r.campaign_name`)} AS "campaignName",
-    ${date(sql`r.call_date`)} AS "callDate",${member(sql`r.call_result`)} AS "callStatus",${member(sql`r.call_content`)} AS "callContent",
-    ${date(sql`r.follow_up`)} AS "followUp",${member(sql`r.next_action`)} AS "nextAction",${member(sql`r.task_id`)} AS "taskId",
+    ${date(sql`CASE WHEN r.mail_state='SENT' THEN r.clicked_at END`)} AS "clickedAt",r.campaign_name AS "campaignName",
+    ${date(sql`r.call_date`)} AS "callDate",r.call_result AS "callStatus",r.call_content AS "callContent",
+    ${date(sql`r.follow_up`)} AS "followUp",r.next_action AS "nextAction",r.task_id AS "taskId",
     ${date(sql`r.last_activity`)} AS "lastActivity"`;
 }
 
@@ -257,7 +244,7 @@ export async function listCategoryAgencies(params: ListParams) {
     paging AS (SELECT total, CASE WHEN ${(page-1)*size} < total THEN ${page}::int ELSE 1 END AS current_page FROM totals),
     page_items AS (SELECT r.* FROM result_rows r ORDER BY ${order(params)}
       LIMIT ${size} OFFSET (SELECT (current_page-1)::bigint*${size} FROM paging)),
-    hydrated AS (SELECT ${rowProjection(params)}, row_number() OVER (ORDER BY ${order(params)}) AS ordinal
+    hydrated AS (SELECT ${rowProjection()}, row_number() OVER (ORDER BY ${order(params)}) AS ordinal
       FROM page_items r LEFT JOIN membership_choices mc ON mc.identity_id=r.identity_id)
     SELECT total,current_page AS "currentPage",
       COALESCE((SELECT jsonb_agg(to_jsonb(h)-'ordinal' ORDER BY h.ordinal) FROM hydrated h),'[]'::jsonb) AS data FROM paging
@@ -267,7 +254,7 @@ export async function listCategoryAgencies(params: ListParams) {
 
 export async function exportCategoryAgencies(filters: AgencyListFilters, db: Prisma.TransactionClient = prisma, ids?: string[]) {
   return db.$queryRaw<AgencyListRow[]>(sql`
-    ${filtered(filters)} SELECT ${rowProjection(filters)} FROM result_rows r
+    ${filtered(filters)} SELECT ${rowProjection()} FROM result_rows r
     LEFT JOIN membership_choices mc ON mc.identity_id=r.identity_id
     ${ids ? sql`WHERE r.row_id = ANY(${ids}::text[])` : empty} ORDER BY ${order(filters)}
   `);

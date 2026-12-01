@@ -43,7 +43,6 @@ export function AgencyTable({rows,columns,density,filters,total,page,pending,per
   {rows:AgencyListRow[];columns:AgencyColumn[];density:"normal"|"compact";filters:AgencyListParams;total:number;page:number;pending:boolean;permissions:WorkspacePermissions;
     isSelected:(id:string)=>boolean;onToggle:(id:string)=>void;onPageToggle:()=>void;onOpen:(row:AgencyListRow,element?:HTMLElement)=>void;
     onBulk:(kind:BulkKind,row:AgencyListRow)=>void;onMail:(row:AgencyListRow)=>void;onSort:(key:string)=>void;onPage:(page:number)=>void;onSize:(size:number)=>void;onClearFilters:()=>void;hasFilters:boolean}) {
-  const all=filters.categoryId==="all";
   const canSelect=Object.values(permissions).some(Boolean);
   const pageSelected=rows.filter(row=>isSelected(row.id)).length;
   const pageChecked=rows.length>0&&pageSelected===rows.length?true:pageSelected>0?"indeterminate":false;
@@ -113,9 +112,9 @@ export function AgencyTable({rows,columns,density,filters,total,page,pending,per
                   <DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="size-8 text-slate-600" aria-label={row.companyName+" işlemleri"}><Ellipsis className="size-4"/></Button></DropdownMenuTrigger>
                     <DropdownMenuContent align="end" className="min-w-48">
                       <DropdownMenuItem onSelect={()=>onOpen(row)}><PanelRightOpen className="mr-2 size-4"/>Detayı aç</DropdownMenuItem>
-                      {!all&&permissions.canMail&&<DropdownMenuItem onSelect={()=>onMail(row)}><Mail className="mr-2 size-4"/>Mail gönder</DropdownMenuItem>}
-                      {!all&&permissions.canEdit&&<DropdownMenuItem onSelect={()=>onBulk("assign",row)}><UsersRound className="mr-2 size-4"/>Temsilci ata</DropdownMenuItem>}
-                      {permissions.canDelete&&<><DropdownMenuSeparator/>{!all&&<DropdownMenuItem onSelect={()=>onBulk("remove",row)}><Unlink className="mr-2 size-4"/>Kategoriden çıkar</DropdownMenuItem>}
+                      {permissions.canMail&&<DropdownMenuItem onSelect={()=>onMail(row)}><Mail className="mr-2 size-4"/>Mail gönder</DropdownMenuItem>}
+                      {permissions.canEdit&&<DropdownMenuItem onSelect={()=>onBulk("assign",row)}><UsersRound className="mr-2 size-4"/>Temsilci ata</DropdownMenuItem>}
+                      {permissions.canDelete&&<><DropdownMenuSeparator/><DropdownMenuItem onSelect={()=>onBulk("remove",row)}><Unlink className="mr-2 size-4"/>Kategoriden çıkar</DropdownMenuItem>
                         <DropdownMenuItem className="text-red-700" onSelect={()=>onBulk("delete",row)}><Trash2 className="mr-2 size-4"/>İşletmeyi tamamen sil</DropdownMenuItem></>}
                     </DropdownMenuContent>
                   </DropdownMenu>

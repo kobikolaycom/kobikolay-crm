@@ -20,18 +20,18 @@ test("selection scope is independent of pagination, ordering and working view, b
   other.set("categoryId","B");assert.notEqual(list.selectionFingerprint(baseline),list.selectionFingerprint(other));
   other.set("categoryId","A");other.set("province","Ankara");assert.notEqual(list.selectionFingerprint(baseline),list.selectionFingerprint(other));
 });
-test("All scope does not allow ambiguous category process filters; date ranges reject invalid and reversed days",()=>{
+test("A category is required for all filters; date ranges reject invalid and reversed days",()=>{
   const all=list.parseAgencyListParams(new URLSearchParams("salesStage=NEW"),"all");
   assert.match(list.validateAgencyScope(all),/tek bir kategori/);
-  assert.equal(list.validateAgencyScope(list.parseAgencyListParams(new URLSearchParams("sector=Sağlık"),"all")),null);
+  assert.match(list.validateAgencyScope(list.parseAgencyListParams(new URLSearchParams("sector=Sağlık"),"all")),/tek bir kategori/);
   assert.ok(list.getAgencyDateError("2026-02-30",""));
   assert.ok(list.getAgencyDateError("2026-12-02","2026-12-01"));
   assert.equal(list.getAgencyDateError("2026-12-01","2026-12-01"),null);
 });
-test("user column preferences retain pinned business, active order and only real shared columns in All",()=>{
-  const p=prefs.normalizeAgencyPreferences({density:"compact",columns:{general:["sector","business","sector","missing"]},allColumns:{sales:["stage","phone","representative","sector"]},savedViews:[{id:"f",name:"  Görünüm  ",query:"categoryId=A"}]});
+test("user column preferences retain pinned business, active order and discard a legacy aggregate view",()=>{
+  const p=prefs.normalizeAgencyPreferences({density:"compact",columns:{general:["sector","business","sector","missing"]},allColumns:{sales:["stage","phone","representative","sector"]},savedViews:[{id:"old",name:"Eski",query:"categoryId=all"},{id:"f",name:"  Görünüm  ",query:"categoryId=A"}]});
   assert.equal(p.density,"compact");
   assert.deepEqual(p.columns.general,["business","sector"]);
-  assert.deepEqual(p.allColumns.sales,["business","phone","sector"]);
+  assert.equal(p.savedViews.length,1);
   assert.equal(p.savedViews[0].name,"Görünüm");
 });

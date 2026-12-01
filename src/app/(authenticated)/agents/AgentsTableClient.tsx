@@ -51,8 +51,7 @@ export function AgentsTableClient({list,categories,filters,options,users,permiss
       if(rect.left<viewport.left)nav.scrollLeft-=viewport.left-rect.left+8;
     }
   },[categoryId]);
-  const all=categoryId==="all";
-  const categoryName=all?"Tüm işletmeler":categories.find(c=>c.id===categoryId)?.name||"Kategori";
+  const categoryName=categories.find(c=>c.id===categoryId)?.name||"Kategori";
   const queryParams=new URLSearchParams(currentParams.toString());queryParams.set("categoryId",categoryId);
   const query=queryParams.toString();
   const scope=selectionFingerprint(queryParams);
@@ -63,7 +62,7 @@ export function AgentsTableClient({list,categories,filters,options,users,permiss
   }:null;
   const active=agencyFilterKeys.filter(key=>activeFilter(key,filters[key]));
   const hasFilters=!!filters.search||active.length>0;
-  const columns=all?preferences.allColumns[filters.view]:preferences.columns[filters.view].filter(key=>key!=="categories");
+  const columns=preferences.columns[filters.view].filter(key=>key!=="categories");
   function clearSelection(){setSelection({scope:"",mode:"ids",members:new Set()});}
   useEffect(()=>{
     if(wantedSearch.current===null||filters.search===wantedSearch.current.trim()){wantedSearch.current=null;setSearch(filters.search);}
@@ -142,13 +141,13 @@ export function AgentsTableClient({list,categories,filters,options,users,permiss
       </div>
     </header>
     <nav aria-label="İşletme kategorileri" className="flex shrink-0 items-center overflow-x-auto border-b border-slate-200 gap-1">
-      {[{id:"all",name:"Tüm işletmeler"},...categories].map(category=><button key={category.id} type="button" ref={categoryId===category.id?activeCategoryRef:undefined} aria-current={categoryId===category.id?"page":undefined} title={category.name}
+      {categories.map(category=><button key={category.id} type="button" ref={categoryId===category.id?activeCategoryRef:undefined} aria-current={categoryId===category.id?"page":undefined} title={category.name}
         onClick={()=>chooseCategory(category.id)} className={cn("max-w-[290px] shrink-0 truncate px-3.5 py-2.5 text-sm font-medium border-b-2 whitespace-nowrap rounded-t",categoryId===category.id?"border-blue-600 text-blue-700 bg-blue-50/60":"border-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900",focusClass)}>{category.name}</button>)}
     </nav>
     {!categories.length&&<p className="text-sm text-slate-600">Henüz erişebildiğiniz kategori yok. {permissions.canEdit&&<Link className="text-blue-700 underline" href="/categories">Kategorilere git</Link>}</p>}
     <div className="flex shrink-0 flex-wrap items-center gap-2.5">
       <div className="flex flex-wrap gap-0.5 rounded-lg border border-slate-200 bg-white p-0.5" aria-label="Çalışma görünümü">
-        {agencyViews.map(view=><button key={view} type="button" aria-pressed={view===filters.view} title={all&&view!=="general"?"Kategoriye özel alanlar yalnızca seçili kategoride görünür":undefined} onClick={()=>patch({view},false)}
+        {agencyViews.map(view=><button key={view} type="button" aria-pressed={view===filters.view} onClick={()=>patch({view},false)}
           className={cn("rounded-md px-3 py-1.5 text-[13px] font-medium whitespace-nowrap",view===filters.view?"bg-blue-50 text-blue-700":"text-slate-600 hover:bg-slate-50",focusClass)}>{viewLabels[view]}</button>)}
       </div>
       <div className="relative flex-1 min-w-[min(100%,260px)] max-w-[600px]">
@@ -167,7 +166,6 @@ export function AgentsTableClient({list,categories,filters,options,users,permiss
       {active.map(key=><button key={key} onClick={()=>patch({[key]:"",...(key==="btkZone"?{province:"",district:""}:key==="province"?{district:""}:{})})} aria-label={filterLabels[key]+" filtresini kaldır"} className="flex items-center gap-1 rounded-full bg-blue-50 px-2.5 py-1.5 text-blue-800 hover:bg-blue-100"><span>{filterValueLabel(options,key,filters[key])}</span><X className="size-3"/></button>)}
       <button className="px-2 py-1 text-slate-600 hover:text-blue-700 underline underline-offset-2" onClick={clearFilters}>Filtreleri temizle</button>
     </div>}
-    {all&&<p className="text-xs text-slate-500">Ortak işletme kayıtları · Satış, arama ve mailing işlemleri için bir kategori seçin.</p>}
     {target&&canSelect&&<div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2.5" aria-label="Toplu işlemler">
       <div className="min-w-0 text-xs text-blue-900">
         <div className="font-semibold text-sm tabular-nums" data-testid="selection-count">{fmt(target.count)} seçili <span className="font-normal">· {categoryName}</span></div>
@@ -175,12 +173,12 @@ export function AgentsTableClient({list,categories,filters,options,users,permiss
         {validSelection.mode==="ids"&&list.total>selectionCount&&<button className={cn("font-medium underline underline-offset-2 mt-0.5",focusClass)} disabled={pending} onClick={()=>setSelection({scope,mode:"filtered",members:new Set()})}>Filtreye uyan tüm {fmt(list.total)} kaydı seç</button>}
       </div>
       <div className="flex items-center flex-wrap gap-1.5">
-        {!all&&permissions.canMail&&<Button size="sm" variant="outline" disabled={pending} onClick={()=>setMailing({categoryId,selection:target.selection})}><Mail className="size-4 mr-1.5"/>Mailing</Button>}
-        {!all&&permissions.canEdit&&<><Button size="sm" variant="outline" disabled={pending} onClick={()=>setDialog({type:"bulk",kind:"assign",target})}><UserRoundPlus className="size-4 mr-1.5"/>Temsilci ata</Button><Button size="sm" variant="outline" disabled={pending} onClick={()=>setDialog({type:"bulk",kind:"stage",target})}>Satış aşaması</Button></>}
+        {permissions.canMail&&<Button size="sm" variant="outline" disabled={pending} onClick={()=>setMailing({categoryId,selection:target.selection})}><Mail className="size-4 mr-1.5"/>Mailing</Button>}
+        {permissions.canEdit&&<><Button size="sm" variant="outline" disabled={pending} onClick={()=>setDialog({type:"bulk",kind:"assign",target})}><UserRoundPlus className="size-4 mr-1.5"/>Temsilci ata</Button><Button size="sm" variant="outline" disabled={pending} onClick={()=>setDialog({type:"bulk",kind:"stage",target})}>Satış aşaması</Button></>}
         {permissions.canExport&&<Button size="sm" variant="outline" disabled={pending} onClick={()=>setDialog({type:"export",preferSelected:true,target})}><Download className="size-4 mr-1.5"/>Dışa aktar</Button>}
         {permissions.canDelete&&<DropdownMenu>
           <DropdownMenuTrigger asChild><Button size="sm" variant="outline" disabled={pending} className="text-red-700 hover:text-red-800"><Trash2 className="size-4 mr-1.5"/>Kaldır / sil<ChevronDown className="size-3 ml-1"/></Button></DropdownMenuTrigger>
-          <DropdownMenuContent align="end">{!all&&<DropdownMenuItem onSelect={()=>setDialog({type:"bulk",kind:"remove",target})}><Unlink className="size-4 mr-2"/>{bulkLabels.remove}</DropdownMenuItem>}
+          <DropdownMenuContent align="end"><DropdownMenuItem onSelect={()=>setDialog({type:"bulk",kind:"remove",target})}><Unlink className="size-4 mr-2"/>{bulkLabels.remove}</DropdownMenuItem>
             <DropdownMenuItem className="text-red-700" onSelect={()=>setDialog({type:"bulk",kind:"delete",target})}><Trash2 className="size-4 mr-2"/>{bulkLabels.delete}</DropdownMenuItem></DropdownMenuContent>
         </DropdownMenu>}
         <Button size="icon" variant="ghost" className="size-8" aria-label="Seçimi temizle" onClick={clearSelection}><X className="size-4"/></Button>
@@ -197,7 +195,7 @@ export function AgentsTableClient({list,categories,filters,options,users,permiss
         onPage={page=>patch({page},false)} onSize={size=>patch({pageSize:size})} onClearFilters={clearFilters} hasFilters={hasFilters}/>
     </div>
     {dialog?.type==="filters"&&<AgencyFilterDialog filters={filters} options={options} onClose={()=>setDialog(null)} onApply={draft=>{setDialog(null);patch(draft as Record<string,string>);}}/>}
-    {dialog?.type==="columns"&&<ColumnDialog preferences={preferences} view={filters.view} all={all} onClose={()=>setDialog(null)} onSave={savePreferences}/>}
+    {dialog?.type==="columns"&&<ColumnDialog preferences={preferences} view={filters.view} onClose={()=>setDialog(null)} onSave={savePreferences}/>}
     {dialog?.type==="views"&&<SavedViewsDialog preferences={preferences} query={query} onClose={()=>setDialog(null)} onSave={savePreferences} onNavigate={saved=>navigate(new URLSearchParams(saved))}/>}
     {dialog?.type==="new"&&<NewBusinessDialog categories={categories} initialCategoryId={categoryId} onClose={()=>setDialog(null)} onDone={(id,message)=>{setDialog(null);if(id!==categoryId)chooseCategory(id);else mutateList();setNotice(message);}}/>}
     {dialog?.type==="import"&&<ImportDialog limit={importLimit} categories={categories} initialCategoryId={categoryId} onClose={closeImport} onDone={id=>{importTarget.current=id;mutateList();}}/>}

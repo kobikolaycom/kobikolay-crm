@@ -21,8 +21,9 @@ interface Category {
   createdAt: Date;
 }
 
-export function CategoriesClient({ initialCategories: categories, permissions }: {
+export function CategoriesClient({ initialCategories: categories, permissions, unassignedCount }: {
   initialCategories: Category[];
+  unassignedCount: number | null;
   permissions: ReturnType<typeof categoryManagementPermissions>;
 }) {
   const [isPending, startTransition] = useTransition();
@@ -254,7 +255,7 @@ export function CategoriesClient({ initialCategories: categories, permissions }:
           <DialogHeader>
             <DialogTitle>Eski Kayıtları Aktar</DialogTitle>
             <DialogDescription>
-              Sistemdeki <strong>Kategorisiz</strong> tüm işletmeleri (eski kayıtları) aşağıdaki kategoriye aktarmak üzeresiniz. Lütfen hedef kategoriyi seçin.
+              Kategorisiz işletme kaydı: {unassignedCount?.toLocaleString("tr-TR")}. Sistemdeki <strong>Kategorisiz</strong> tüm işletmeleri (eski kayıtları) aşağıdaki kategoriye aktarmak üzeresiniz. Lütfen hedef kategoriyi seçin.
             </DialogDescription>
           </DialogHeader>
           <div className="py-4">

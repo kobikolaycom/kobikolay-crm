@@ -145,7 +145,7 @@ export function Sidebar({ logoUrl: defaultLogo, categories = [], canDiscover = f
                   </div>
                   {!isCollapsed && isIsletmelerOpen && (
                     <div className="flex flex-col ml-6 space-y-1 mt-1 border-l pl-2">
-                      {[{id:"all",name:"Tüm işletmeler"},...categories].map(cat => (
+                      {categories.map(cat => (
                         <Link key={cat.id} href={`/agents?categoryId=${cat.id}`}>
                           <div className={cn("px-3 py-2 rounded-lg text-sm transition-all hover:bg-accent hover:text-accent-foreground", pathname === "/agents" && categoryId === cat.id ? "bg-accent/50 text-accent-foreground font-medium" : "text-muted-foreground")}>
                             {cat.name}
@@ -218,7 +218,7 @@ export function Sidebar({ logoUrl: defaultLogo, categories = [], canDiscover = f
                       </div>
                       {isIsletmelerOpen && (
                         <div className="flex flex-col ml-8 space-y-2 border-l-2 pl-4">
-                          {[{id:"all",name:"Tüm işletmeler"},...categories].map(cat => (
+                          {categories.map(cat => (
                             <Link key={cat.id} href={`/agents?categoryId=${cat.id}`} onClick={toggleMobile}>
                               <div className="py-2 text-base text-muted-foreground hover:text-primary">{cat.name}</div>
                             </Link>

@@ -159,8 +159,7 @@ async function api(){
   const combined=await listCategoryAgencies(f);
   assert.equal(combined.total,1);assert.equal(combined.data[0].id,a.id);
   assert.equal(combined.data[0].followUp.slice(0,10),"2026-12-14"); // midnight Istanbul stored UTC
-  const overall=await listCategoryAgencies({categoryId:"all",search:"seker",take:25});
-  assert.equal(overall.total,1);assert.equal(overall.data[0].memberships.length,2);assert.equal(overall.data[0].salesStage,null);
+  await assert.rejects(listCategoryAgencies({categoryId:"all",search:"seker",take:25}),/kategori/);
   assert.equal((await listCategoryAgencies({categoryId:B,search:"seker",salesStage:"OFFERED"})).total,0);
   const expected=await db.agency.count({where:{categoryId:A,companyName:{startsWith:"Kapasite"},sector:"Lojistik",representativeId:REP,contacts:{some:{province:"İstanbul"}}}});
   const params={categoryId:A,search:"Kapasite",sector:"lojistik",province:"İstanbul",salesStage:"INTERESTED",representativeId:REP,take:25,sortBy:"name",sortOrder:"desc",page:2};
@@ -212,7 +211,7 @@ async function api(){
   assert.notEqual((await restricted("/api/agencies/workspace?businessId="+shared.id+"&categoryId="+A)).status,200);
   assert.equal((await restricted("/api/agencies/districts?categoryId="+A)).status,403);
   const restrictedAll=await restricted("/api/agencies/export?categoryId=all");
-  assert.equal(restrictedAll.status,200);assert.equal(restrictedAll.headers.get("X-Export-Row-Count"),String(await db.agency.count({where:{categoryId:B}})));
+  assert.equal(restrictedAll.status,400);
   assert.equal(await db.bulkJob.count(),0);
   console.log("PASS scoped removal vs protected full deletion, partial results, signed approval and category authorization. No mails queued or sent.");
 }

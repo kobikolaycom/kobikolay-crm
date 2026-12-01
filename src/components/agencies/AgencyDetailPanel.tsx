@@ -67,7 +67,7 @@ export function AgencyDetailPanel({row,initialCategoryId,categories,users,permis
   opener?:HTMLElement;onClose:()=>void;onMutate:()=>void;onMail:(categoryId:string,selection:AgencySelection)=>void;
 }){
   const [identityId,setIdentityId]=useState(row.businessId);
-  const [categoryId,setCategoryId]=useState(initialCategoryId==="all"?"":initialCategoryId);
+  const categoryId=initialCategoryId;
   const [detail,setDetail]=useState<Detail|null>(null);
   const [tab,setTab]=useState<Tab>("general");
   const [reload,setReload]=useState(0);
@@ -91,7 +91,7 @@ export function AgencyDetailPanel({row,initialCategoryId,categories,users,permis
   useEffect(()=>{
     const controller=new AbortController();
     const params=new URLSearchParams({businessId:identityId});
-    if(categoryId)params.set("categoryId",categoryId);
+    params.set("categoryId",categoryId);
     fetch("/api/agencies/workspace?"+params,{signal:controller.signal,cache:"no-store"})
       .then(readResponse<Detail>).then(data=>{if(!controller.signal.aborted){setDetail(data);setLoading(false);}})
       .catch(e=>{if(!controller.signal.aborted){setLoadError(errorText(e));setDetail(null);setLoading(false);}});
@@ -105,7 +105,6 @@ export function AgencyDetailPanel({row,initialCategoryId,categories,users,permis
   function clearDrafts(){setEditing(false);setNote("");setCall("");setCallStatus("");setFollowDate("");setFollowContent("");setFollowOwner("");}
   function discard(){return !dirty||window.confirm("Kaydedilmemiş değişiklikler var. Vazgeçmek istiyor musunuz?");}
   function close(){if(!lock.current&&discard())onClose();}
-  function changeCategory(id:string){if(!lock.current&&discard()){clearDrafts();setDetail(null);setCategoryId(id);setTab("general");setError("");setSuccess("");setLoadError("");setLoading(true);}}
   function changeTab(value:Tab){if(value===tab||lock.current)return;if(discard()){clearDrafts();setTab(value);setError("");setSuccess("");}}
   async function mutate(body:object,message:string,after?:(data:{businessId?:string;id?:string;created?:boolean})=>void){
     if(lock.current)return;lock.current=true;setBusy(true);setError("");setSuccess("");
@@ -132,9 +131,7 @@ export function AgencyDetailPanel({row,initialCategoryId,categories,users,permis
           <Dialog.Close asChild><Button variant="ghost" size="icon" className="absolute right-3 top-3" disabled={busy} aria-label="Detay panelini kapat"><X className="size-5"/></Button></Dialog.Close>
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="font-medium text-slate-600">Kategori:</span>
-            {initialCategoryId==="all"?<select aria-label="İşlem kategorisi" className={selectClass+" h-8 w-auto max-w-full"} disabled={busy||!detail} value={categoryId} onChange={e=>changeCategory(e.target.value)}>
-              <option value="">Ortak bilgiler — kategori seçin</option>{(detail?.memberships||[]).map(member=><option key={member.id} value={member.categoryId}>{member.name}</option>)}
-            </select>:<strong className="text-blue-700 rounded-md bg-blue-50 px-2 py-1">{currentCategory?.name||"Kategori"}</strong>}
+            <strong className="text-blue-700 rounded-md bg-blue-50 px-2 py-1">{currentCategory?.name||"Kategori"}</strong>
             {process&&!loading&&<StageLabel value={process.salesStage}/>}
           </div>
         </header>
@@ -151,7 +148,7 @@ export function AgencyDetailPanel({row,initialCategoryId,categories,users,permis
             <section className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
               <div className="flex items-center justify-between gap-3"><h3 className="font-semibold text-sm">Ortak işletme bilgileri</h3>
                 {permissions.canEdit&&!editing&&<Button size="sm" variant="outline" onClick={()=>{setValues(commonValues(detail));setEditing(true);setError("");setSuccess("");}}><Pencil className="size-3.5 mr-1.5"/>Düzenle</Button>}</div>
-              {editing?<form className="space-y-3" onSubmit={e=>{e.preventDefault();void mutate({action:"update",businessId:identityId,categoryId:categoryId||"all",agencyId:process?.id,version:detail.version,values},"Ortak bilgiler güncellendi.",data=>{setEditing(false);if(data.businessId)setIdentityId(data.businessId);});}}>
+              {editing?<form className="space-y-3" onSubmit={e=>{e.preventDefault();void mutate({action:"update",businessId:identityId,categoryId,agencyId:process?.id,version:detail.version,values},"Ortak bilgiler güncellendi.",data=>{setEditing(false);if(data.businessId)setIdentityId(data.businessId);});}}>
                 <p className="text-xs bg-blue-50 text-blue-800 p-2 rounded-md">Bu değişiklik, işletmenin bulunduğu tüm kategorilerdeki ortak bilgilere uygulanır. Satış ve iletişim geçmişleri değişmez. İlk iletişim kaydını düzenliyorsunuz.</p>
                 {detail.formType==="SHORT"&&detail.discoverySources?.length>0&&(!detail.common.contacts[0]?.phone||!detail.common.contacts[0]?.email)&&<p className="text-xs text-slate-600">Keşiften aktarılan bu kayıtta en az bir geçerli telefon veya e-posta zorunludur.</p>}
                 <BusinessFields type={detail.formType} values={values} onChange={setValues} disabled={busy} partialContact={detail.formType==="SHORT"&&detail.discoverySources?.length>0&&(!detail.common.contacts[0]?.phone||!detail.common.contacts[0]?.email)}/>

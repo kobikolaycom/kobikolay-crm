@@ -12,7 +12,6 @@ export const agencyFilterKeys = [
   "followFrom", "followTo", "btkZone", "campaignFilter", "pitchStatus",
 ] as const;
 export const agencySortKeys = ["name", "documentNo", "createdAt", "mailDate", "callDate", "followUp", "stage", "representative"] as const;
-export const commonAgencyFilterKeys = new Set<string>(["province","district","sector","btkZone"]);
 
 export function parseAgencyListParams(params: URLSearchParams, categoryId: string) {
   const value = (key: string) => params.get(key)?.trim().slice(0, key === "search" ? 300 : 500) || "";
@@ -49,8 +48,8 @@ export function validateAgencyDates(params: AgencyListParams) {
     getAgencyDateError(params.followFrom, params.followTo);
 }
 export function validateAgencyScope(params:AgencyListParams){
-  return params.categoryId==="all"&&agencyFilterKeys.some(key=>!commonAgencyFilterKeys.has(key)&&params[key]&&params[key]!=="all")
-    ?"Kategoriye özel filtreler için tek bir kategori seçin.":validateAgencyDates(params);
+  return !params.categoryId.trim() || params.categoryId==="all"
+    ?"İşlem için tek bir kategori seçin.":validateAgencyDates(params);
 }
 
 export type AgencySelection = {
@@ -66,7 +65,6 @@ export function selectionFingerprint(params: URLSearchParams) {
     const value = params.get(key)?.trim();
     if (value) scope.set(key, value);
   }
-  scope.set("categoryId", params.get("categoryId") || "all");
   scope.sort();
   return scope.toString();
 }
