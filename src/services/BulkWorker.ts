@@ -11,7 +11,7 @@ import {
   recipientProblem,
 } from "@/lib/bulk/policy";
 import { checkDomain } from "@/lib/bulk/dns";
-import { EmailTemplateService } from "./EmailTemplateService";
+import { EmailTemplateService, mailingTemplateTypes } from "./EmailTemplateService";
 import { MailService, MailDeliveryError } from "./MailService";
 import { getBaseUrl } from "@/lib/utils";
 import { renderBulkEmail } from "@/lib/bulk/email";
@@ -280,7 +280,7 @@ export async function workOne(
           include: { role: true },
         }),
         tx.emailTemplate.findFirst({
-          where: { id: job.templateId, categoryId: job.categoryId },
+          where: { id: job.templateId, categoryId: job.categoryId, category: { in: mailingTemplateTypes } },
         }),
       ]);
       let detail = "";

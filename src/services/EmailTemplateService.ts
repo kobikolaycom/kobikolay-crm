@@ -2,8 +2,8 @@ import prisma from "@/lib/prisma";
 import { escapeHtml, getBaseUrl } from "@/lib/utils";
 import type { Prisma } from "@prisma/client";
 
-const templateCategories = ["offer_intro", "promotion_intro"];
-const availableCategory = { in: templateCategories };
+export const mailingTemplateTypes = ["offer_intro", "promotion_intro"];
+const availableCategory = { in: mailingTemplateTypes };
 
 export class TemplateValidationError extends Error {}
 
@@ -12,7 +12,7 @@ export function templateScope(categoryIds: string[] | undefined) {
 }
 
 function validateCategory(category: string) {
-  if (!templateCategories.includes(category)) {
+  if (!mailingTemplateTypes.includes(category)) {
     throw new TemplateValidationError("Geçersiz şablon türü.");
   }
 }
@@ -84,7 +84,7 @@ export class EmailTemplateService {
    * Belirli bir kategori ve businessCategory için varsayılan şablonu getir
    */
   static async getDefault(category: string, categoryId?: string) {
-    if (!templateCategories.includes(category) || !categoryId) return null;
+    if (!mailingTemplateTypes.includes(category) || !categoryId) return null;
     try {
       const model = getModel();
       if (!model) return null;

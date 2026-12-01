@@ -300,6 +300,18 @@ async function main() {
   assert.equal(recipientAttempts, attemptsBeforeBlock);
   assert.equal(await prisma.mailLog.count({ where: { agencyId: blocked.id } }), 0);
   console.log("Onay sonrası engellenen işletme SMTP'ye ulaşmadan atlandı PASS");
+  const eligible = { ...input, ids: [businesses[0].id], accountIds: [accounts[1]] };
+  const templatePreview = await inspectSelection(prisma, eligible, actor.id);
+  await confirmRun(eligible, actor.id, uuid(), templatePreview.signature);
+  await prisma.emailTemplate.update({ where: { id: template.id }, data: { category: "unsupported-fixture" } });
+  await assert.rejects(inspectSelection(prisma, eligible, actor.id), /uygun şablon/);
+  now = new Date("2027-02-03T10:00:00+03:00");
+  const beforeTypeCheck = recipientAttempts;
+  await tick();
+  const outdated = await prisma.bulkJob.findFirstOrThrow({ where: { agencyId: businesses[0].id } });
+  assert.equal(outdated.state, "SKIPPED");
+  assert.equal(recipientAttempts, beforeTypeCheck);
+  console.log("Desteklenmeyen şablon türü önizleme ve kuyrukta reddedildi PASS");
 }
 main()
   .catch((e) => {

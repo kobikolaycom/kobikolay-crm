@@ -1,5 +1,5 @@
 "use server";
-import { EmailTemplateService, templateScope, TemplateValidationError } from "@/services/EmailTemplateService";
+import { EmailTemplateService, mailingTemplateTypes, templateScope, TemplateValidationError } from "@/services/EmailTemplateService";
 import { revalidatePath } from "next/cache";
 import prisma from "@/lib/prisma";
 import { AgencyAccessError,agencyCategory, requireAgencyActor } from "@/lib/agency-access";
@@ -107,10 +107,9 @@ export async function assignMailingTemplateAction(templateId:string, categoryId:
     const actor=await requireAgencyActor("canMail");
     await agencyCategory(actor,categoryId);
     await requireCrmWrites();
-    const types=["offer_intro","promotion_intro"];
     await prisma.$transaction(async tx=>{
       const original=await tx.emailTemplate.findFirst({where:{
-        id:templateId,category:{in:types},
+        id:templateId,category:{in:mailingTemplateTypes},
         ...templateScope(actor.allowedCategoryIds),
       }});
       if(!original)throw new TemplateValidationError("Atanabilecek şablon bulunamadı.");

@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
+import { mailingTemplateTypes } from "./EmailTemplateService";
 import {
   accountLimit,
   categoryLimit,
@@ -40,8 +41,8 @@ export async function inspectSelection(
   )
     throw new BulkError("Kategori, şablon, hesap ve alıcı seçin.");
   const [template, accounts, rows, policy] = await Promise.all([
-    db.emailTemplate.findFirstOrThrow({
-      where: { id: templateId, categoryId },
+    db.emailTemplate.findFirst({
+      where: { id: templateId, categoryId, category: { in: mailingTemplateTypes } },
       include: { businessCategory: { select: { name: true } } },
     }),
     db.smtpAccount.findMany({
@@ -75,6 +76,7 @@ export async function inspectSelection(
     }),
     db.bulkPolicy.findUniqueOrThrow({ where: { id: 1 } }),
   ]);
+  if (!template) throw new BulkError("Bu kategoride gönderime uygun şablon bulunamadı.");
   if (accounts.length !== new Set(accountIds).size)
     throw new BulkError("Seçilen SMTP hesaplarını kontrol edin.");
   const text = (template.subject || "") + " " + template.content;
