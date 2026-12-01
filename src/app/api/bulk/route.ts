@@ -212,6 +212,8 @@ export async function POST(req: Request) {
         (await resolveSelection(actor,data.categoryId,data.workspaceSelection,tx)).ids : undefined;
       if (data.action === "preview") {
         const approved=resolveIds ? {...data,ids:await resolveIds(prisma)} : data;
+        if (Array.isArray(approved.ids) && approved.ids.length === 0)
+          throw new BulkError("Seçiminizde işletme kalmadı. İşletme listesini güncelleyin.");
         const p = await inspectSelection(
           prisma,
           approved,
@@ -221,6 +223,7 @@ export async function POST(req: Request) {
           categoryName:p.categoryName,templateName:p.templateName,senderLabel:p.senderLabel,signature:p.signature,
           schedule:p.schedule,today:p.today,backlog:p.backlog,limitReached:p.limitReached,
           recipientCount:p.recipients.length,warningCount:p.warnings.length,
+          selectedCount:p.selectedCount,validEmailCount:p.validEmailCount,
           recipients:p.recipients.slice(0,100),warnings:p.warnings.slice(0,100),
           enabled:
             productionReleased() &&

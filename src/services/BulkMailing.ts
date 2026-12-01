@@ -7,6 +7,7 @@ import {
   dayStart,
   windowStart,
   recipientProblem,
+  isValidRecipientEmail,
 } from "@/lib/bulk/policy";
 
 export class BulkError extends Error {}
@@ -101,8 +102,10 @@ export async function inspectSelection(
     used = new Set([...prior, ...earlier].map((x) => x.agencyId));
   const recipients: { id: string; email: string; companyName: string }[] = [],
     warnings: { name: string; reason: string }[] = [];
+  let validEmailCount = 0;
   for (const a of rows) {
     const contacts = a.contacts.map((c) => c.email?.trim().toLowerCase() || "");
+    if (contacts.some(isValidRecipientEmail)) validEmailCount++;
     const email =
       contacts.find((e) => !excluded.has(e) && !recipientProblem(text, a, e)) ||
       contacts[0] ||
@@ -270,6 +273,8 @@ export async function inspectSelection(
       .join(", "),
     recipients,
     warnings,
+    selectedCount: rows.length,
+    validEmailCount,
     signature,
     today,
     schedule,

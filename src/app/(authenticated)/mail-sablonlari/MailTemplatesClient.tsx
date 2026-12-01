@@ -33,6 +33,7 @@ import {
 } from "lucide-react";
 import {
   createTemplateAction,
+  createMailingTemplateAction,
   updateTemplateAction,
   deleteTemplateAction,
   setDefaultTemplateAction,
@@ -84,11 +85,12 @@ function parseTemplate(content: string): string {
 
 // ─── Ana Bileşen ───
 export function MailTemplatesClient({
-  templates, categories, initialCategoryId,
+  templates, categories, initialCategoryId,initialCreate=false,
 }: {
   templates: EmailTemplate[];
   categories: { id: string; name: string }[];
   initialCategoryId: string;
+  initialCreate?:boolean;
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -141,13 +143,13 @@ export function MailTemplatesClient({
   };
 
   // Dialog durumları
-  const [showEditDialog, setShowEditDialog] = useState(false);
+  const [showEditDialog, setShowEditDialog] = useState(initialCreate);
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [editingTemplate, setEditingTemplate] = useState<EmailTemplate | null>(null);
 
   // Form durumları
   const [formName, setFormName] = useState("");
-  const [formCategoryId, setFormCategoryId] = useState("");
+  const [formCategoryId, setFormCategoryId] = useState(initialCreate?initialCategoryId:"");
   const [formSubject, setFormSubject] = useState("");
   const [formContent, setFormContent] = useState("");
   const [formIsDefault, setFormIsDefault] = useState(false);
@@ -205,14 +207,14 @@ export function MailTemplatesClient({
           if (!result.success) throw new Error(result.error);
           toast.success("Şablon güncellendi");
         } else {
-          const result = await createTemplateAction(fd);
+          const result = await (initialCreate?createMailingTemplateAction:createTemplateAction)(fd);
           if (!result.success) throw new Error(result.error);
           toast.success("Şablon oluşturuldu");
         }
         setShowEditDialog(false);
         router.refresh();
-      } catch (err: any) {
-        toast.error(err.message || "İşlem başarısız");
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "İşlem başarısız");
       }
     });
   };
@@ -230,8 +232,8 @@ export function MailTemplatesClient({
         toast.success("Şablon silindi");
         setShowDeleteDialog(false);
         router.refresh();
-      } catch (err: any) {
-        toast.error(err.message || "Silme başarısız");
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Silme başarısız");
       }
     });
   };
@@ -243,8 +245,8 @@ export function MailTemplatesClient({
         await setDefaultTemplateAction(template.id);
         toast.success(`"${template.name}" varsayılan şablon olarak işaretlendi`);
         router.refresh();
-      } catch (err: any) {
-        toast.error(err.message || "Varsayılan şablon ayarlanamadı");
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Varsayılan şablon ayarlanamadı");
       }
     });
   };
@@ -259,8 +261,8 @@ export function MailTemplatesClient({
         await duplicateTemplateAction(template.id);
         toast.success(`"${template.name}" şablonu kopyalandı`);
         router.refresh();
-      } catch (err: any) {
-        toast.error(err.message || "Şablon kopyalanamadı");
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Şablon kopyalanamadı");
       }
     });
   };
@@ -476,6 +478,7 @@ export function MailTemplatesClient({
                   <select
                     id="form-business-category"
                     value={formCategoryId}
+                    disabled={initialCreate&&!editingTemplate}
                     onChange={(e) => setFormCategoryId(e.target.value)}
                     required
                     className="w-full border border-input bg-background rounded-xl px-3 py-2 text-sm"

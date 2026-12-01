@@ -112,7 +112,7 @@ export async function deleteAccount(id: string) {
 
 export function activeSenders() {
   return prisma.smtpAccount.findMany({
-    where: { active: true }, select: { id: true, name: true, fromEmail: true },
+    where: { active: true }, select: { id: true, name: true, fromEmail: true, updatedAt: true },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   });
 }

@@ -45,6 +45,9 @@ export function badRate(recent: { state: string }[]) {
       0.05
   );
 }
+export function isValidRecipientEmail(email: string) {
+  return email.length <= 254 && /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email);
+}
 export function recipientProblem(
   template: string,
   business: {
@@ -55,10 +58,7 @@ export function recipientProblem(
   },
   email: string,
 ) {
-  if (
-    !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email) ||
-    email.length > 254
-  )
+  if (!isValidRecipientEmail(email))
     return "Geçersiz adres";
   if (!business.unsubscribeToken) return "Çıkış bağlantısı eksik";
   const values: Record<string, unknown> = {

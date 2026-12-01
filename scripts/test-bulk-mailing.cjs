@@ -127,6 +127,8 @@ async function main() {
   let preview = await inspectSelection(prisma, input, actor.id);
   assert.equal(preview.warnings.length, 2);
   assert.equal(preview.recipients.length, 6);
+  assert.equal(preview.selectedCount,8);
+  assert.equal(preview.validEmailCount,7);
   console.log("T-9 PASS");
   await assert.rejects(confirmRun(input, actor.id, uuid(), "f".repeat(64)));
   assert.equal(await prisma.bulkJob.count(), 0);

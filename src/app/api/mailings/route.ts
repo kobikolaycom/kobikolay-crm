@@ -13,17 +13,20 @@ export async function GET(request: Request) {
   const categoryId = params.get("categoryId");
   if (!categoryId) return Response.json({ error: "Kategori seçin." }, { status: 400 });
   const access=await reportAccessForUser(user.id);
-  if(!access||!access.allCategories&&!access.categoryIds.includes(categoryId))return new Response(null,{status:403});
-  const category = await prisma.businessCategory.findUnique({ where: { id: categoryId }, select: { id: true, name: true } });
+  if(!access||!access.canView||!access.allCategories&&!access.categoryIds.includes(categoryId))
+    return Response.json({error:"Bu kategoriye erişim yetkiniz yok."},{status:403});
+  const category = await prisma.businessCategory.findUnique({ where: { id: categoryId }, select: {
+    id: true, name: true, _count: {select: {agencies: {where: {status: {not:"DELETED"}}}}},
+  }});
   if (!category) return Response.json({ error: "Kategori bulunamadı." }, { status: 404 });
   const [accounts, templates, run] = await Promise.all([
     activeSenders(),
     prisma.emailTemplate.findMany({ where: { categoryId, category: { in: ["offer_intro", "promotion_intro"] } },
-      orderBy: [{ isDefault: "desc" }, { name: "asc" }], select: { id: true, name: true, isDefault: true, content: true } }),
+      orderBy: [{ isDefault: "desc" }, { name: "asc" }, {id:"asc"}], select: { id: true, name: true, isDefault: true, content: true, subject:true,updatedAt:true } }),
     params.get("runId") ? prisma.campaign.findFirst({ where: { id: params.get("runId")!, categoryId, ownerId: user.id }, select: mailingRunFields }) : null,
   ]);
   if (params.has("runId") && !run) return Response.json({ error: "Mailing bulunamadı." }, { status: 404 });
-  return Response.json({ category, accounts, templates, run: run ? runSummary(run) : null }, { headers: { "Cache-Control": "private, no-store" } });
+  return Response.json({ category:{id:category.id,name:category.name,firmCount:category._count.agencies}, accounts, templates, run: run ? runSummary(run) : null }, { headers: { "Cache-Control": "private, no-store" } });
 }
 export async function POST(request: Request) {
   const user = (await auth())?.user;
