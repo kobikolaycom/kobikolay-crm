@@ -1,5 +1,7 @@
 "use client";
 
+import { staffPasswordSchema, passwordLengthMessage } from "@/lib/validations";
+
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
@@ -90,8 +92,8 @@ export function UsersClient({ users, roles }: UsersClientProps) {
       toast.error("Ad, e-posta ve rol zorunludur");
       return;
     }
-    if (!isEditing && !newPassword.trim()) {
-      toast.error("Yeni personel için şifre zorunludur");
+    if (!isEditing && (!newPassword.trim() || !staffPasswordSchema.safeParse(newPassword).success)) {
+      toast.error(passwordLengthMessage);
       return;
     }
     
@@ -148,8 +150,8 @@ export function UsersClient({ users, roles }: UsersClientProps) {
   };
 
   const handlePasswordReset = () => {
-    if (!resetPassword.trim() || resetPassword.length < 6) {
-      toast.error("Şifre en az 6 karakter olmalıdır");
+    if (!resetPassword.trim() || !staffPasswordSchema.safeParse(resetPassword).success) {
+      toast.error(passwordLengthMessage);
       return;
     }
     startTransition(async () => {

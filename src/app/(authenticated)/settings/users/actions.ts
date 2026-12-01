@@ -1,6 +1,7 @@
 "use server";
 
 import prisma from "@/lib/prisma";
+import { staffPasswordSchema, passwordLengthMessage } from "@/lib/validations";
 import bcrypt from "bcryptjs";
 import { revalidatePath } from "next/cache";
 import { requireUserManager, type ReportAccess } from "@/lib/report-access";
@@ -24,6 +25,8 @@ export async function createUserAction(data: {
 }) {
   const actor = await requireUserManager();
   await assertAssignableRole(actor, data.roleId);
+
+  if (!staffPasswordSchema.safeParse(data.password).success) throw new Error(passwordLengthMessage);
 
   // Check if email already exists
   const existing = await prisma.user.findUnique({
@@ -152,6 +155,7 @@ export async function updateUserPasswordAction(userId: string, newPassword: stri
   const actor = await requireUserManager();
   await assertManagedUser(actor, userId);
 
+  if (!staffPasswordSchema.safeParse(newPassword).success) throw new Error(passwordLengthMessage);
   const hashedPassword = await bcrypt.hash(newPassword, 12);
   await prisma.user.update({
     where: { id: userId },
