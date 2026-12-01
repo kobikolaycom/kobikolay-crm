@@ -102,7 +102,7 @@ export function CategoriesClient({ initialCategories: categories, permissions, u
 
   return (
     <div className="space-y-6">
-      <div className="flex justify-between items-center bg-white p-4 rounded-xl shadow-sm border">
+      <div className="flex flex-col items-start gap-3 bg-white p-4 rounded-xl shadow-sm border sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
         <div className="flex items-center gap-3 text-slate-700">
           <div className="bg-primary/10 p-2 rounded-lg text-primary">
             <Building2 size={20} />
@@ -113,7 +113,7 @@ export function CategoriesClient({ initialCategories: categories, permissions, u
           </div>
         </div>
         
-        <div className="flex gap-2">
+        <div className="flex max-w-full flex-wrap gap-2">
           {permissions.migrate && <Button variant="outline" className="border-blue-200 text-blue-700 hover:bg-blue-50" onClick={() => setShowMigrateModal(true)}>
             Eski Kayıtları Aktar
           </Button>}
@@ -131,8 +131,8 @@ export function CategoriesClient({ initialCategories: categories, permissions, u
           <div key={cat.id} className="bg-white p-5 rounded-xl border shadow-sm flex flex-col justify-between group hover:shadow-md transition-all">
             <div>
               <div className="flex justify-between items-start mb-2">
-                <h4 className="font-bold text-lg text-slate-800">{cat.name}</h4>
-                <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                <h4 className="min-w-0 break-words font-bold text-lg text-slate-800">{cat.name}</h4>
+                <div className="flex shrink-0 gap-1 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 transition-opacity">
                   {permissions.edit && <Button
                     aria-label={cat.name + " kategorisini düzenle"}
                     variant="ghost" 
