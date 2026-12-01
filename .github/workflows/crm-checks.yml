@@ -1,0 +1,47 @@
+name: CRM checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: crm_fixture
+          POSTGRES_PASSWORD: fixture_only
+          POSTGRES_DB: bulk_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U crm_fixture -d bulk_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://crm_fixture:fixture_only@127.0.0.1:5432/bulk_test
+      DIRECT_URL: postgresql://crm_fixture:fixture_only@127.0.0.1:5432/bulk_test
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Run the same checks as a Vercel preview
+        run: sh prisma/deploy.sh
+        env:
+          VERCEL_ENV: preview
+      - name: Verify bulk delivery against local PostgreSQL and fake SMTP
+        run: |
+          npx --no-install prisma db push --skip-generate
+          node --import tsx scripts/test-bulk-mailing.cjs

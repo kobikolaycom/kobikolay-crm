@@ -1,4 +1,5 @@
 {
+  "installCommand": "npm ci",
   "buildCommand": "sh prisma/deploy.sh",
   "crons": [
     {

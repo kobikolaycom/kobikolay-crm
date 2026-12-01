@@ -27,7 +27,7 @@ export class AgencyService {
         taxInfo: true,
         offers: { orderBy: { createdAt: "desc" } },
         mailLogs: { orderBy: [{ createdAt: "desc" }, { id: "desc" }], include: { delivery: { select: { accountName: true, fromEmail: true } } } },
-        activities: { 
+        activities: {
           include: {
             creator: { select: { id: true, name: true, role: { select: { name: true } } } },
             assignedTo: { select: { id: true, name: true, role: { select: { name: true } } } }

@@ -24,22 +24,30 @@ function captureDeployment(environment, failure = "") {
   }
 }
 
-test("preview and unrecognized environments build without database operations", () => {
+const checks = ["test", "run lint -- --max-warnings=0 .", "run typecheck", "run build"];
+const expectedCommands = checks.map(check => "npm " + check);
+
+test("preview and unrecognized environments run all release checks without database operations", () => {
   for (const environment of ["preview", "development", ""]) {
     const { code, calls } = captureDeployment(environment);
     assert.equal(code, 0);
-    assert.ok(calls.includes("npm run build"));
-    assert.ok(calls.every(call => call.startsWith("npm ")));
+    assert.deepEqual(calls, expectedCommands);
   }
 });
 
-test("production migrations follow a successful build, including current short-form schema", () => {
+test("production migrations follow successful release checks, including current short-form schema", () => {
   const { code, calls } = captureDeployment("production");
   assert.equal(code, 0);
-  assert.ok(calls.findIndex(call => call.startsWith("npx ")) > calls.indexOf("npm run build"));
+  assert.deepEqual(calls.slice(0, checks.length), expectedCommands);
+  assert.ok(calls[checks.length].startsWith("npx "));
   assert.ok(calls.at(-1).includes("20261202_short_business_instagram/migration.sql"));
   assert.ok(!calls.some(call => call.includes("reset-crm-data")));
-  const failed = captureDeployment("production", "run build");
-  assert.notEqual(failed.code, 0);
-  assert.ok(failed.calls.every(call => call.startsWith("npm ")));
+});
+
+test("a failed release check stops the production build before any migration", () => {
+  for (const [index, check] of checks.entries()) {
+    const { code, calls } = captureDeployment("production", check);
+    assert.notEqual(code, 0);
+    assert.deepEqual(calls, expectedCommands.slice(0, index + 1));
+  }
 });
