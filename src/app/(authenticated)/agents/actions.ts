@@ -7,6 +7,8 @@ import prisma from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
 import type { Prisma } from "@prisma/client";
 import { formValues, missingRequiredFields, type BusinessFormValues } from "@/lib/business-forms";
+import { deleteUnworkedAgencies } from "@/services/AgencyDeletionService";
+import { requireCrmWrites } from "@/lib/crm-reset-maintenance";
 
 type AgencyFormInput = BusinessFormValues & { categoryId: string };
 
@@ -22,100 +24,23 @@ async function checkedAgencyForm(db: Prisma.TransactionClient, data: AgencyFormI
   return { category, values };
 }
 
-export async function deleteAgencyAction(id: string) {
+async function requireAgencyDeletionPermission() {
   const session = await auth();
-  if (!session?.user) throw new Error("Yetkisiz erişim");
-
-  // Only Super Admin is authorized to delete agencies
-  if (session.user.role !== "Super Admin") {
+  const user = session?.user?.id ? await prisma.user.findFirst({
+    where: { id: session.user.id, isActive: true },
+    select: { role: { select: { name: true } } },
+  }) : null;
+  if (user?.role.name !== "Super Admin") {
     throw new Error("Acenteleri silme yetkiniz bulunmamaktadır. Sadece Yöneticiler acente silebilir.");
   }
+  await requireCrmWrites();
+}
 
-  // Fetch test mode setting from system settings
-  const testModeSetting = await prisma.systemSetting.findUnique({
-    where: { category_key: { category: "system", key: "testMode" } },
-  });
-  const isTestMode = testModeSetting?.value === "true";
-
-  if (!isTestMode) {
-    // In live mode (testMode is false), prevent deletion if the agency has related records
-    const agencyWithCounts = await prisma.agency.findUnique({
-      where: { id },
-      include: {
-        _count: {
-          select: {
-            conversations: true,
-            activities: true,
-            mailLogs: true,
-            campaignLogs: true,
-            offers: true,
-          },
-        },
-      },
-    });
-
-    if (!agencyWithCounts) throw new Error("Acente bulunamadı");
-
-    const blocks: string[] = [];
-    if (agencyWithCounts._count.conversations > 0) blocks.push(`${agencyWithCounts._count.conversations} yazışma`);
-    if (agencyWithCounts._count.activities > 0) blocks.push(`${agencyWithCounts._count.activities} aktivite`);
-    if (agencyWithCounts._count.mailLogs > 0) blocks.push(`${agencyWithCounts._count.mailLogs} mail kaydı`);
-    if (agencyWithCounts._count.campaignLogs > 0) blocks.push(`${agencyWithCounts._count.campaignLogs} kampanya kaydı`);
-    if (agencyWithCounts._count.offers > 0) blocks.push(`${agencyWithCounts._count.offers} teklif`);
-
-    if (blocks.length > 0) {
-      throw new Error(
-        `Bu acente canlı modda silinemez. Bağlı geçmiş kayıtlar var: ${blocks.join(", ")}. Ayarlar > Sistem Çalışma Modu bölümünden Test Modunu açarak silebilirsiniz.`
-      );
-    }
-  }
-
-  // Safe to delete or in Test Mode (Cascade Delete)
-  // 1. Delete conversation messages first (associated with the agency's conversations)
-  await prisma.conversationMessage.deleteMany({
-    where: {
-      conversation: {
-        agencyId: id,
-      },
-    },
-  });
-
-  // 2. Delete conversations
-  await prisma.conversation.deleteMany({
-    where: { agencyId: id },
-  });
-
-  // 3. Delete activities
-  await prisma.activity.deleteMany({
-    where: { agencyId: id },
-  });
-
-  // 4. Delete mail logs
-  await prisma.mailLog.deleteMany({
-    where: { agencyId: id },
-  });
-
-  // 5. Delete campaign logs
-  await prisma.campaignLog.deleteMany({
-    where: { agencyId: id },
-  });
-
-  // 6. Delete offers
-  await prisma.offer.deleteMany({
-    where: { agencyId: id },
-  });
-
-  // 7. Delete contacts
-  await prisma.contact.deleteMany({ where: { agencyId: id } });
-
-  // 8. Delete tax info
-  await prisma.taxInfo.deleteMany({ where: { agencyId: id } });
-
-  // 9. Finally delete the agency itself
-  await prisma.agency.delete({ where: { id } });
-
+export async function deleteAgencyAction(id: string, categoryId: string) {
+  await requireAgencyDeletionPermission();
+  const result = await deleteUnworkedAgencies(categoryId, [id]);
   revalidatePath("/agents");
-  return { success: true };
+  return result;
 }
 
 export async function createAgencyAction(data: AgencyFormInput) {
@@ -236,26 +161,9 @@ export async function updateAgencyAction(id: string, data: AgencyFormInput) {
 
 
 
-export async function bulkDeleteAgenciesAction(ids: string[]) {
-  if (!ids || ids.length === 0) return;
-
-  let successCount = 0;
-  let lastError = null;
-
-  for (const id of ids) {
-    try {
-      await deleteAgencyAction(id);
-      successCount++;
-    } catch (err: any) {
-      lastError = err.message;
-    }
-  }
-
+export async function bulkDeleteAgenciesAction(ids: string[], categoryId: string) {
+  await requireAgencyDeletionPermission();
+  const result = await deleteUnworkedAgencies(categoryId, ids);
   revalidatePath("/agents");
-
-  if (lastError && successCount === 0) {
-    throw new Error(lastError);
-  } else if (lastError && successCount > 0) {
-    throw new Error(`${successCount} işletme silindi ancak diğerleri silinemedi: ${lastError}`);
-  }
+  return result;
 }

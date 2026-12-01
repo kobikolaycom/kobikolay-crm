@@ -43,7 +43,7 @@ import {
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
-import { deleteAgencyAction, createAgencyAction, resetBatchImportedAgenciesAction, updateAgencyAction } from "./actions";
+import { deleteAgencyAction, bulkDeleteAgenciesAction, createAgencyAction, resetBatchImportedAgenciesAction, updateAgencyAction } from "./actions";
 import { useRouter, useSearchParams, usePathname } from "next/navigation";
 import { useDebouncedCallback } from "use-debounce";
 import { businessForms, fieldHeader, formValues, missingRequiredFields, type BusinessFormType, type BusinessFormValues } from "@/lib/business-forms";
@@ -144,6 +144,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, secto
   const canExport = user && user.isActive !== false && (
     user.role === "Super Admin" || user.permissions?.includes("*") || user.permissions?.includes("agents:export")
   );
+  const canDelete = user?.role === "Super Admin" && user.isActive !== false;
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -213,7 +214,8 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, secto
 
   // Reset Batch Upload State
   const [showResetConfirmDialog, setShowResetConfirmDialog] = useState(false);
-  const [showBulkDeleteConfirm, setShowBulkDeleteConfirm] = useState(false);
+  const [bulkDeleteIds, setBulkDeleteIds] = useState<string[] | null>(null);
+  const [isBulkDeleting, setIsBulkDeleting] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
 
   // Delete Agency State
@@ -462,8 +464,11 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, secto
     if (!deletingAgency) return;
     setIsDeleting(true);
     try {
-      await deleteAgencyAction(deletingAgency.id);
-      toast.success(`"${deletingAgency.companyName}" silindi`);
+      const result = await deleteAgencyAction(deletingAgency.id, initialCategoryId);
+      if (result.deletedCount) toast.success(`"${deletingAgency.companyName}" silindi`);
+      else if (result.protectedCount) toast.warning("İşlem geçmişi veya mailing kaydı bulunan işletme silinemez.");
+      else toast.info("İşletme artık bu kategoride bulunmuyor.");
+      setSelectedIds(ids => ids.filter(id => id !== deletingAgency.id));
       setShowDeleteAgencyDialog(false);
       setDeletingAgency(null);
       router.refresh();
@@ -471,6 +476,26 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, secto
       toast.error(err.message || "Silme başarısız");
     } finally {
       setIsDeleting(false);
+    }
+  };
+
+  const handleBulkDelete = async () => {
+    if (!bulkDeleteIds?.length || isBulkDeleting) return;
+    setIsBulkDeleting(true);
+    try {
+      const result = await bulkDeleteAgenciesAction(bulkDeleteIds, initialCategoryId);
+      const summary = `${result.deletedCount} işletme silindi.`
+        + (result.protectedCount ? ` ${result.protectedCount} işlem geçmişi veya mailing kaydı olan işletme korundu.` : "")
+        + (result.missingCount ? ` ${result.missingCount} işletme bu kategoride bulunamadı.` : "");
+      if (result.protectedCount || result.missingCount) toast.warning(summary);
+      else toast.success(summary);
+      setBulkDeleteIds(null);
+      setSelectedIds([]);
+      router.refresh();
+    } catch {
+      toast.error("Silme işlemi tamamlanamadı. Tekrar deneyin.");
+    } finally {
+      setIsBulkDeleting(false);
     }
   };
 
@@ -550,14 +575,14 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, secto
           {selectedIds.length > 0 && (
             
             <>
-              <Button
+              {canDelete && <Button
                 variant="destructive"
-                onClick={() => setShowBulkDeleteConfirm(true)}
+                onClick={() => setBulkDeleteIds([...selectedIds])}
                 className="gap-1.5 rounded-xl text-xs sm:text-sm"
               >
                 <Trash2 size={16} />
-                <span className="hidden sm:inline">Seçilenleri Sil</span>
-              </Button>
+                <span>Seçilenleri Sil</span>
+              </Button>}
               <Button
                 onClick={() => setIsModalOpen(true)}
                 className="gap-1.5 rounded-xl text-xs sm:text-sm"
@@ -1434,7 +1459,28 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, secto
         </DialogContent>
       </Dialog>
       {/* ─── ACENTE SİL DİALOG ─── */}
-      <Dialog open={showDeleteAgencyDialog} onOpenChange={setShowDeleteAgencyDialog}>
+      <Dialog open={!!bulkDeleteIds} onOpenChange={open => { if (!open && !isBulkDeleting) setBulkDeleteIds(null); }}>
+        <DialogContent className="sm:max-w-md rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-red-600">
+              <AlertTriangle size={20} /> Seçilen İşletmeleri Sil
+            </DialogTitle>
+            <DialogDescription>
+              {newCategory?.name} kategorisindeki {bulkDeleteIds?.length || 0} seçili işletmeden
+              yalnızca işlem geçmişi ve mailing kaydı bulunmayanlar kalıcı olarak silinecek.
+              Bu işlem geri alınamaz.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" disabled={isBulkDeleting} onClick={() => setBulkDeleteIds(null)}>Vazgeç</Button>
+            <Button variant="destructive" disabled={isBulkDeleting || !bulkDeleteIds?.length} onClick={handleBulkDelete}>
+              {isBulkDeleting && <RefreshCw className="animate-spin" size={16} />}
+              {isBulkDeleting ? "Siliniyor..." : "Evet, Sil"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={showDeleteAgencyDialog} onOpenChange={open => { if (!isDeleting) setShowDeleteAgencyDialog(open); }}>
         <DialogContent className="sm:max-w-md rounded-2xl">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-red-600">
@@ -1442,7 +1488,7 @@ export function AgentsTableClient({ agencies, categories, users, btkZones, secto
             </DialogTitle>
             <DialogDescription>
               <strong>&quot;{deletingAgency?.companyName}&quot;</strong> işletmesini silmek istediğinize emin misiniz?
-              Yazışması veya işlemi olan işletmeler silinemez.
+              İşlem geçmişi veya mailing kaydı olan işletmeler silinemez. Bu işlem geri alınamaz.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
