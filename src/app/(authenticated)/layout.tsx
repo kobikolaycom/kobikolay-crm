@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { auth } from "@/auth";
 import { redirect } from "next/navigation";
 import { Sidebar } from "@/components/layout/sidebar";
@@ -19,7 +20,7 @@ export default async function AuthenticatedLayout({
   }
 
   const actor = await agencyActor(session.user.id);
-  if (!actor) return <main className="p-6" role="alert">Bu kullanıcı hesabı etkin değil. <a href="/api/auth/signout" className="underline">Oturumu kapat</a></main>;
+  if (!actor) return <main className="p-6" role="alert">Bu kullanıcı hesabı etkin değil. <Link prefetch={false} href="/api/auth/signout" className="underline">Oturumu kapat</Link></main>;
   const [logoSetting, categories] = await Promise.all([
     prisma.systemSetting.findFirst({ where: { category: "corporate", key: "logo_url" } }),
     prisma.businessCategory.findMany({

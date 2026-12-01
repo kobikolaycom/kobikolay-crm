@@ -1,5 +1,6 @@
 "use server";
 
+import { errorMessage } from "@/lib/utils";
 import prisma from "@/lib/prisma";
 import { getReportAccess } from "@/lib/report-access";
 import { crmBlobToken } from "@/lib/crm-blob";
@@ -70,9 +71,9 @@ export async function uploadLogoAction(formData: FormData, categoryId?: string):
     revalidatePath("/dashboard");
     if (previous) await del(previous, { token: crmBlobToken() }).catch(() => {});
     return { success: true, url: blob.url };
-  } catch (error: any) {
+  } catch (error) {
     console.error("Logo yükleme hatası:", error);
-    return { success: false, error: error.message || "Logo yüklenirken bir hata oluştu" };
+    return { success: false, error: errorMessage(error, "Logo yüklenirken bir hata oluştu") };
   }
 }
 
@@ -95,7 +96,7 @@ export async function deleteLogoAction(categoryId?: string): Promise<{ success: 
     revalidatePath("/settings/corporate");
     revalidatePath("/dashboard");
     return { success: true };
-  } catch (error: any) {
-    return { success: false, error: error.message || "Logo silinirken bir hata oluştu" };
+  } catch (error) {
+    return { success: false, error: errorMessage(error, "Logo silinirken bir hata oluştu") };
   }
 }

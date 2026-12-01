@@ -94,7 +94,7 @@ export class ActivityService {
       type === "TASK_ASSIGNMENT"
     ) {
       // Fire-and-forget: don't block the response
-      ActivityService.sendNotificationEmail(agencyId, type, content, finalCreatorId!, finalAssignedToId!, callStatus).catch((err) => {
+      ActivityService.sendNotificationEmail(agencyId, type, content, finalCreatorId!, finalAssignedToId!).catch((err) => {
         console.error("[ActivityService] Bildirim maili gönderilemedi:", err?.message || err);
       });
     }
@@ -147,8 +147,7 @@ export class ActivityService {
     type: ActivityType,
     content: string,
     creatorId: string,
-    assignedToId: string,
-    callStatus?: CallStatus | null
+    assignedToId: string
   ) {
     const { MailService } = await import("@/services/MailService");
 

@@ -1,10 +1,12 @@
 "use client";
 
+import Image from "next/image";
+import { errorMessage } from "@/lib/utils";
 import { useState, useRef, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
-import { Upload, Trash2, Image, RefreshCw, CheckCircle2 } from "lucide-react";
+import { Upload, Trash2, Image as ImageIcon, RefreshCw, CheckCircle2 } from "lucide-react";
 import { uploadLogoAction, deleteLogoAction } from "./actions";
 
 interface CorporateClientProps {
@@ -60,8 +62,8 @@ export function CorporateClient({ logoUrl: initialLogoUrl, category }: Corporate
         } else {
           toast.error(result.error || "Logo yüklenemedi");
         }
-      } catch (err: any) {
-        toast.error(err.message || "Logo yüklenirken bir hata oluştu");
+      } catch (err) {
+        toast.error(errorMessage(err, "Logo yüklenirken bir hata oluştu"));
       }
     });
   };
@@ -77,8 +79,8 @@ export function CorporateClient({ logoUrl: initialLogoUrl, category }: Corporate
         } else {
           toast.error(result.error || "Logo silinemedi");
         }
-      } catch (err: any) {
-        toast.error(err.message || "Logo silinirken bir hata oluştu");
+      } catch (err) {
+        toast.error(errorMessage(err, "Logo silinirken bir hata oluştu"));
       }
     });
   };
@@ -89,7 +91,7 @@ export function CorporateClient({ logoUrl: initialLogoUrl, category }: Corporate
       <div className="bg-white rounded-2xl border shadow-sm overflow-hidden">
         <div className="bg-gradient-to-r from-indigo-500 via-purple-500 to-pink-500 px-6 py-4">
           <h3 className="text-white font-bold text-lg flex items-center gap-2">
-            <Image size={20} /> {category ? category.name : "Kurumsal Logo"}
+            <ImageIcon aria-hidden="true" size={20} /> {category ? category.name : "Kurumsal Logo"}
           </h3>
           <p className="text-white/70 text-sm mt-0.5">
             {category ? "Bu kategori seçildiğinde sol menüde bu logo gösterilir." : "Kategoriye logo atanmadığında şirket logosu kullanılır."}
@@ -102,21 +104,21 @@ export function CorporateClient({ logoUrl: initialLogoUrl, category }: Corporate
             <div className="w-full max-w-sm bg-slate-50 border-2 border-dashed rounded-2xl p-8 flex flex-col items-center justify-center min-h-[200px]">
               {preview ? (
                 <>
-                  <img src={preview} alt="Önizleme" className="max-h-32 max-w-[280px] object-contain" />
+                  <Image unoptimized width={280} height={128} src={preview} alt="Önizleme" className="h-auto w-auto max-h-32 max-w-[min(280px,100%)] object-contain" />
                   <Badge variant="outline" className="mt-3 text-xs bg-amber-50 text-amber-700 border-amber-200">
                     Önizleme — henüz kaydedilmedi
                   </Badge>
                 </>
               ) : logoUrl ? (
                 <>
-                  <img src={logoUrl} alt="Kurumsal Logo" className="max-h-32 max-w-[280px] object-contain" />
+                  <Image unoptimized width={280} height={128} src={logoUrl} alt="Kurumsal Logo" className="h-auto w-auto max-h-32 max-w-[min(280px,100%)] object-contain" />
                   <Badge variant="outline" className="mt-3 text-xs bg-emerald-50 text-emerald-700 border-emerald-200 gap-1">
                     <CheckCircle2 size={10} /> Aktif Logo
                   </Badge>
                 </>
               ) : (
                 <>
-                  <Image size={48} className="text-slate-200 mb-3" />
+                  <ImageIcon aria-hidden="true" size={48} className="text-slate-200 mb-3" />
                   <p className="text-sm text-slate-400 font-medium">Logo yüklenmemiş</p>
                   <p className="text-xs text-slate-300 mt-1">PNG, JPG, SVG veya WebP • Maks. 2MB</p>
                 </>

@@ -5,6 +5,7 @@ const load = require("./helpers/load-module.cjs");
 test("branding checks the current manager and both category and global scope before blob operations", async () => {
   let access, reads=0;
   const api=load("app/(authenticated)/settings/corporate/actions.ts",{
+    "@/lib/utils": load("lib/utils.ts", {}),
     "@/lib/prisma":{default:{systemSetting:{findUnique:async()=>{ reads++;return {value:"fixture-logo"}; }}}},
     "@/lib/report-access":{getReportAccess:async()=>access}, "@/lib/crm-blob":{},
     "@vercel/blob": {put(){assert.fail("upload not expected")},del(){assert.fail("delete not expected")}},

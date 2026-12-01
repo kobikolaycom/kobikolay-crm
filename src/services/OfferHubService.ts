@@ -58,7 +58,7 @@ export class OfferHubService {
         batch = await readBatch(batch[batch.length - 1].id);
       }
       return entries;
-    } catch (error) {
+    } catch {
       console.warn("Database connection failed in OfferHubService.getHubEntries");
       return [];
     }
@@ -79,7 +79,7 @@ export class OfferHubService {
         },
         orderBy: { createdAt: "desc" }
       });
-    } catch (error) {
+    } catch {
       console.warn("Database connection failed in OfferHubService.getAgencyCommunications");
       return [];
     }
@@ -93,7 +93,7 @@ export class OfferHubService {
     content: string;
     agencyIds: string[];
     type: CommunicationType;
-    metadata?: any;
+    metadata?: Prisma.InputJsonValue;
   }) {
     return prisma.offer.create({
       data: {

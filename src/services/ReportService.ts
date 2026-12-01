@@ -2,7 +2,7 @@ import { messagingEnabled } from "@/lib/messaging";
 import prisma from "@/lib/prisma";
 import { MailService } from "./MailService";
 import { REPORT_BUSINESS_CATEGORY_SETTING, SystemSettingService } from "./SystemSettingService";
-import { escapeHtml } from "@/lib/utils";
+import { escapeHtml, errorMessage } from "@/lib/utils";
 
 // ═══════════════════════════════════════════════════════
 // TYPES
@@ -133,9 +133,9 @@ export class ReportService {
       }
 
       return { success: true };
-    } catch (error: any) {
+    } catch (error) {
       console.error(`Report [${type}] send error:`, error);
-      return { success: false, error: error.message };
+      return { success: false, error: errorMessage(error, "Rapor gönderilemedi.") };
     }
   }
 
@@ -155,9 +155,9 @@ export class ReportService {
       });
 
       return { success: true };
-    } catch (error: any) {
+    } catch (error) {
       console.error(`Demo report [${type}] error:`, error);
-      return { success: false, error: error.message };
+      return { success: false, error: errorMessage(error, "Rapor gönderilemedi.") };
     }
   }
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { errorMessage } from "@/lib/utils";
 import { useState, Suspense } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -47,9 +48,9 @@ function LoginFormContent() {
         });
         router.push(callbackUrl);
       }
-    } catch (err: any) {
+    } catch (err) {
       toast.error("Sistemsel Hata", {
-        description: err.message || "Bilinmeyen bir hata oluştu.",
+        description: errorMessage(err, "Bilinmeyen bir hata oluştu."),
       });
     } finally {
       setIsLoading(false);

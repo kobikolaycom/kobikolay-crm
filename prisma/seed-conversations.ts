@@ -1,4 +1,4 @@
-import { PrismaClient, ChannelType, ConversationStatus } from "@prisma/client";
+import { PrismaClient } from "@prisma/client";
 
 const prisma = new PrismaClient();
 
@@ -136,7 +136,7 @@ async function main() {
 
   // 4. Manuel Not Akışı (Acenteye Bağlı)
   if (agencies[0]) {
-    const note1 = await prisma.conversation.create({
+    await prisma.conversation.create({
       data: {
         channelType: "MANUAL_NOTE",
         status: "OPEN",
@@ -175,7 +175,7 @@ async function main() {
 
   // 5. İkinci Acente İçin Manuel Görüşme Notu
   if (agencies[1]) {
-    const note2 = await prisma.conversation.create({
+    await prisma.conversation.create({
       data: {
         channelType: "MANUAL_NOTE",
         status: "OPEN",

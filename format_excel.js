@@ -1,5 +1,4 @@
 const xlsx = require('xlsx');
-const path = require('path');
 
 const inputPath = "C:/Users/Kobi Kolay/Desktop/ANVR_Seyahat_Acenteleri.xlsx";
 const outputPath = "C:/Users/Kobi Kolay/Desktop/Kobikolay_CRM_Import_Hollanda.xlsx";

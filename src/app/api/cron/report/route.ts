@@ -54,7 +54,7 @@ export async function GET(request: NextRequest) {
     } else {
       return NextResponse.json({ success: false, error: "Report sending failed" }, { status: 500 });
     }
-  } catch (error: any) {
+  } catch (error) {
     console.error("Report cron error:", error);
     return NextResponse.json({ success: false, error: "Internal server error" }, { status: 500 });
   }

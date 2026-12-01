@@ -17,7 +17,7 @@ export class SystemModuleService {
         where: onlyActive ? { isActive: true } : {},
         orderBy: { name: "asc" }
       });
-    } catch (error) {
+    } catch {
       console.warn("Database connection failed in SystemModuleService.list");
       return [];
     }
@@ -79,7 +79,7 @@ export class SystemModuleService {
       return await prisma.systemModule.findUnique({
         where: { id }
       });
-    } catch (error) {
+    } catch {
       console.warn("Database connection failed in SystemModuleService.getById");
       return null;
     }

@@ -1,5 +1,6 @@
 "use client";
 
+import { errorMessage } from "@/lib/utils";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
@@ -19,8 +20,12 @@ import { ShieldCheck, Users, Plus, Edit2, Trash2, ShieldAlert } from "lucide-rea
 import { toast } from "sonner";
 import { createRoleAction, updateRoleAction, deleteRoleAction } from "./actions";
 
+type RoleRow = Pick<import("@prisma/client").Role,
+  "id" | "name" | "description" | "permissions" | "reportAllCategories" | "reportCategoryIds"
+> & { _count: { users: number } };
+
 interface RolesClientProps {
-  roles: any[];
+  roles: RoleRow[];
   permissions: { key: string; label: string; group: string; description: string }[];
   categories: { id: string; name: string }[];
 }
@@ -60,7 +65,7 @@ export function RolesClient({ roles, permissions, categories }: RolesClientProps
     setShowDialog(true);
   };
 
-  const handleOpenEdit = (role: any) => {
+  const handleOpenEdit = (role: RoleRow) => {
     setIsEditing(true);
     setEditingId(role.id);
     setName(role.name);
@@ -98,8 +103,8 @@ export function RolesClient({ roles, permissions, categories }: RolesClientProps
         }
         setShowDialog(false);
         router.refresh();
-      } catch (error: any) {
-        toast.error(error.message || "İşlem başarısız");
+      } catch (error) {
+        toast.error(errorMessage(error, "İşlem başarısız"));
       }
     });
   };
@@ -111,8 +116,8 @@ export function RolesClient({ roles, permissions, categories }: RolesClientProps
         toast.success("Rol silindi");
         setShowDeleteDialog(false);
         router.refresh();
-      } catch (error: any) {
-        toast.error(error.message || "Silme başarısız");
+      } catch (error) {
+        toast.error(errorMessage(error, "Silme başarısız"));
       }
     });
   };
@@ -126,7 +131,7 @@ export function RolesClient({ roles, permissions, categories }: RolesClientProps
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-        {roles.map((role: any) => {
+        {roles.map((role) => {
           const isSuperAdmin = role.name === "Super Admin";
           
           return (

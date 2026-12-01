@@ -54,7 +54,6 @@ export async function POST(req: NextRequest) {
           if (event.message && event.message.text) {
             const senderId = event.sender?.id;
             const messageText = event.message.text;
-            const timestamp = event.timestamp || Date.now();
 
             if (!senderId) continue;
 
@@ -71,8 +70,7 @@ export async function POST(req: NextRequest) {
             await InstagramService.handleIncomingMessage(
               senderId,
               profile,
-              messageText,
-              timestamp
+              messageText
             );
 
             const displayName = InstagramService.formatDisplayName(profile);
@@ -82,7 +80,6 @@ export async function POST(req: NextRequest) {
           // Resim / medya mesajları
           if (event.message && event.message.attachments) {
             const senderId = event.sender?.id;
-            const timestamp = event.timestamp || Date.now();
 
             if (!senderId) continue;
 
@@ -101,8 +98,7 @@ export async function POST(req: NextRequest) {
               await InstagramService.handleIncomingMessage(
                 senderId,
                 profile,
-                content,
-                timestamp
+                content
               );
 
               console.log(`[Instagram Webhook] Medya kaydedildi: ${type} from ${senderId}`);

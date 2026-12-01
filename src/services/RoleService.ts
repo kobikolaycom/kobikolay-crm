@@ -22,7 +22,7 @@ export class RoleService {
         },
         orderBy: { name: "asc" }
       });
-    } catch (error) {
+    } catch {
       console.warn("Database connection failed in getAllRoles, returning empty list.");
       return [];
     }

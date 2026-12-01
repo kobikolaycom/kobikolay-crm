@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useState, type ReactNode } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { categoryParameter, REPORT_CATEGORY_PARAM } from "@/lib/report-params";
 
@@ -15,9 +15,7 @@ export function ReportCategoryProvider({ children }: { children: ReactNode }) {
   // Persistent layouts cannot prevent a newly created or granted category from being shared.
   const fromUrl = raw;
   const [lastSelected, setLastSelected] = useState<string | null>(null);
-  useEffect(() => {
-    if (onReport) setLastSelected(fromUrl);
-  }, [onReport, fromUrl]);
+  if (onReport && fromUrl !== lastSelected) setLastSelected(fromUrl);
 
   // On report screens the URL is authoritative, including an intentionally empty selection.
   // A navigation through another CRM screen retains the last valid shared selection.

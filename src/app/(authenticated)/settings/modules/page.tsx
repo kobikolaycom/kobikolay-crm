@@ -22,7 +22,7 @@ export default async function ModulesPage() {
             <p className="text-muted-foreground">Modül bulunamadı</p>
           </div>
         ) : (
-          modules.map((mod: any) => (
+          modules.map((mod) => (
             <div key={mod.id} className="bg-white rounded-2xl border shadow-sm p-6 space-y-4">
               <div className="flex items-start justify-between">
                 <div className="flex items-center gap-3">

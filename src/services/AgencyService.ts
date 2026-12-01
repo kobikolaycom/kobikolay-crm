@@ -41,7 +41,7 @@ export class AgencyService {
   /**
    * Creates a new agency. Validates data using Zod schema.
    */
-  static async create(data: unknown): Promise<any> {
+  static async create(data: unknown) {
     const validData = AgencyCreateSchema.parse(data);
     
     return await prisma.agency.create({
@@ -53,12 +53,11 @@ export class AgencyService {
   /**
    * Updates an existing agency.
    */
-  static async update(id: string, data: unknown): Promise<any> {
-    const validData = AgencyUpdateSchema.parse({ ...data as any, id });
-    const { id: _, ...updateData } = validData;
+  static async update(id: string, data: unknown) {
+    const { id: agencyId, ...updateData } = AgencyUpdateSchema.parse(Object.assign({}, data, { id }));
 
     return await prisma.agency.update({
-      where: { id },
+      where: { id: agencyId },
       data: updateData,
       include: { category: true },
     });

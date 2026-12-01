@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -38,6 +38,7 @@ export function IntegrationTabs() {
   const router = useRouter();
   const routeTab = tabs.find(t => url(t.id) === pathname)?.id ?? "smtp";
   const [tab, setTab] = useState<Integration>(routeTab);
+  const [lastRouteTab, setLastRouteTab] = useState(routeTab);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [baseline, setBaseline] = useState("");
@@ -52,27 +53,26 @@ export function IntegrationTabs() {
   function openEditor(next: Editor | null) {
     setEditor(next); setBaseline(JSON.stringify(next?.values || {})); setErrors({});
   }
-  async function load(section: Integration, id?: string) {
+  const load = useCallback((section: Integration, id?: string, signal?: AbortSignal) => {
     const ticket = ++sequence.current;
-    try {
-      const res = await fetch("/api/settings/integrations?tab=" + section, { cache: "no-store" });
+    return fetch("/api/settings/integrations?tab=" + section, { cache: "no-store", signal }).then(async res => {
       const data = await res.json();
-      if (ticket !== sequence.current) return;
+      if (signal?.aborted || ticket !== sequence.current) return;
       if (!res.ok) throw new Error(data.error);
       if (section === "smtp") {
         setAccounts(data.accounts);
         const account = data.accounts.find((a: Account) => a.id === id);
         openEditor(account ? fromAccount(account) : data.accounts.length ? null : newAccount());
       } else openEditor({ version: data.version, values: data.values, secrets: data.savedSecrets, test: data.test });
-    } catch {
-      if (ticket === sequence.current) setNotice("Entegrasyon ayarları yüklenemedi.");
-    }
-  }
+    }).catch(() => {
+      if (!signal?.aborted && ticket === sequence.current) setNotice("Entegrasyon ayarları yüklenemedi.");
+    });
+  }, []);
   useEffect(() => {
-    setNotice(""); setAccounts([]); openEditor(null);
-    void load(tab);
-    return () => { sequence.current++; };
-  }, [tab]);
+    const controller = new AbortController();
+    void load(tab, undefined, controller.signal);
+    return () => controller.abort();
+  }, [tab, load]);
   useEffect(() => {
     if (!dirty) return;
     const beforeUnload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
@@ -94,19 +94,27 @@ export function IntegrationTabs() {
     document.addEventListener("click", onLink, true);
     return () => document.removeEventListener("click", onLink, true);
   }, [dirty, pending, pathname]);
-  // The shared layout survives tab and browser history navigation.
+  // Keep the current draft visible while confirming a browser-history change.
+  if (routeTab !== lastRouteTab) {
+    setLastRouteTab(routeTab);
+    if (routeTab !== tab) {
+      if (dirty || pending) {
+        if (!pending) setTarget({ tab: routeTab });
+      } else {
+        setTab(routeTab);
+        setNotice(""); setAccounts([]); openEditor(null);
+      }
+    }
+  }
   useEffect(() => {
-    if (routeTab === tab) return;
-    if (dirty || pending) {
-      if (!pending) setTarget({ tab: routeTab });
-      window.history.replaceState(window.history.state, "", url(tab));
-    } else setTab(routeTab);
+    if (routeTab !== tab && (dirty || pending)) window.history.replaceState(null, "", url(tab));
   }, [routeTab, tab, dirty, pending]);
   function navigate(dest: Target) {
     setTarget(null); setNotice("");
     if ("editor" in dest) { openEditor(dest.editor); return; }
     if ("href" in dest) { openEditor(null); router.push(dest.href); return; }
     openEditor(null);
+    setAccounts([]);
     window.history.pushState(null, "", url(dest.tab));
     setTab(dest.tab);
   }

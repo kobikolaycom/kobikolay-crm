@@ -32,7 +32,7 @@ async function requireBusinessCategory(tx: Prisma.TransactionClient, categoryId:
 
 // E-posta şablonları servisi
 function getModel() {
-  const model = (prisma as any).emailTemplate;
+  const model = prisma.emailTemplate;
   if (!model) {
     console.warn("[EmailTemplateService] emailTemplate modeli henüz mevcut değil. Migration uygulanmamış olabilir.");
     return null;

@@ -15,7 +15,7 @@ export default async function UsersPage() {
   ]);
 
   // Serialize dates for client
-  const serializedUsers = users.map((u: any) => ({
+  const serializedUsers = users.map((u) => ({
     ...u,
     createdAt: u.createdAt.toISOString(),
     updatedAt: u.updatedAt.toISOString(),

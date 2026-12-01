@@ -1,5 +1,6 @@
 "use client";
 
+import { errorMessage } from "@/lib/utils";
 import { useState, useTransition } from "react";
 import { Plus, Edit2, Trash2, Building2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -51,8 +52,8 @@ export function CategoriesClient({ initialCategories: categories, permissions, u
         setShowCreateModal(false);
         // In a real app we might rely on router.refresh() but let's just trigger a reload to update Sidebar too
         window.location.reload();
-      } catch (err: any) {
-        toast.error(err.message || "Ekleme başarısız.");
+      } catch (err) {
+        toast.error(errorMessage(err, "Ekleme başarısız."));
       }
     });
   };
@@ -66,8 +67,8 @@ export function CategoriesClient({ initialCategories: categories, permissions, u
         toast.success("Kategori güncellendi.");
         setShowEditModal(false);
         window.location.reload();
-      } catch (err: any) {
-        toast.error(err.message || "Güncelleme başarısız.");
+      } catch (err) {
+        toast.error(errorMessage(err, "Güncelleme başarısız."));
       }
     });
   };
@@ -81,8 +82,8 @@ export function CategoriesClient({ initialCategories: categories, permissions, u
         toast.success(count + " adet kayıt seçilen kategoriye taşındı.");
         setShowMigrateModal(false);
         window.location.reload();
-      } catch (err: any) {
-        toast.error("Taşıma başarısız: " + err.message);
+      } catch (err) {
+        toast.error("Taşıma başarısız: " + errorMessage(err, "Beklenmeyen hata."));
       }
     });
   };
@@ -94,8 +95,8 @@ export function CategoriesClient({ initialCategories: categories, permissions, u
         toast.success("Kategori silindi.");
         setShowDeleteModal(false);
         window.location.reload();
-      } catch (err: any) {
-        toast.error(err.message || "Silme başarısız. Kategori kullanımda olabilir.");
+      } catch (err) {
+        toast.error(errorMessage(err, "Silme başarısız. Kategori kullanımda olabilir."));
       }
     });
   };

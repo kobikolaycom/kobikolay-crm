@@ -1,3 +1,4 @@
+import { errorMessage } from "@/lib/utils";
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { crmBlobToken } from "@/lib/crm-blob";
@@ -58,11 +59,11 @@ export async function POST(request: NextRequest) {
     });
 
     return NextResponse.json({ url: blob.url, success: true });
-  } catch (error: any) {
+  } catch (error) {
     console.error("[upload-pdf] Error:", error);
     
     let message = "Dosya yüklenemedi";
-    const errMsg = (error.message || "").toLowerCase();
+    const errMsg = errorMessage(error, "").toLowerCase();
     if (errMsg.includes("no token found") || errMsg.includes("token")) {
       message = "Vercel Blob token geçersiz veya bulunamadı! Lütfen Vercel Dashboard -> Settings -> Environment Variables sayfasından BLOB_READ_WRITE_TOKEN değişkeninin doğru şekilde tanımlandığından emin olun.";
     }

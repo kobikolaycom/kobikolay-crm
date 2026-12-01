@@ -197,8 +197,7 @@ export class InstagramService {
   static async handleIncomingMessage(
     senderId: string,
     profile: InstagramProfile,
-    messageText: string,
-    timestamp: number
+    messageText: string
   ) {
     const displayName = this.formatDisplayName(profile);
 

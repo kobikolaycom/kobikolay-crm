@@ -23,7 +23,7 @@ export async function GET(request: Request) {
       companyName: agency.companyName,
       isUnsubscribed: agency.isUnsubscribed,
     });
-  } catch (error: any) {
+  } catch (error) {
     console.error("[Unsubscribe GET Error]:", error);
     return NextResponse.json({ error: "Sunucu hatası" }, { status: 500 });
   }
@@ -84,7 +84,7 @@ export async function POST(request: Request) {
     });
 
     return NextResponse.json({ success: true });
-  } catch (error: any) {
+  } catch (error) {
     console.error("[Unsubscribe POST Error]:", error);
     return NextResponse.json({ error: "Sunucu hatası" }, { status: 500 });
   }
