@@ -1,3 +1,5 @@
+import { callLabels } from "./agency-labels";
+
 export const REPORT_CATEGORY_PARAM = "kategori";
 export const REPORT_PAGE_SIZE = 50;
 
@@ -7,6 +9,8 @@ export type ActivityPeriod = typeof activityPeriods[number];
 export type OperationKind = typeof operationKinds[number];
 export type OperationType = Exclude<OperationKind, "all">;
 export type ReportKind = "dashboard" | "activities";
+export type ReportPageKind = ReportKind | "calendar";
+export type ReportPagePath = `/${ReportPageKind}`;
 export type ReportFilters = { period: ActivityPeriod; type: OperationKind; representativeId: string };
 export type HistoryParams = ReportFilters & { page: number };
 
@@ -14,7 +18,7 @@ export const emptyReportFilters: ReportFilters = { period: "all", type: "all", r
 export const periodLabels: Record<ActivityPeriod, string> = { all: "Tüm Tarihler", today: "Bugün", week: "Son 7 Gün", month: "Son 30 Gün" };
 export const typeLabels: Record<OperationKind, string> = { all: "Tüm İşlemler", CALL_LOG: "Çağrı", TASK_ASSIGNMENT: "Görev", SELF_REMINDER: "Hatırlatıcı", MANUAL_NOTE: "Not", EMAIL: "E-posta" };
 export const statusLabels: Record<string, string> = { PENDING: "Bekliyor", COMPLETED: "Tamamlandı", CANCELLED: "İptal", SENT: "Gönderildi", FAILED: "Başarısız" };
-export const callStatusLabels: Record<string, string> = { REACHED: "Ulaşıldı", NO_ANSWER: "Cevap Yok", BUSY: "Meşgul", WRONG_NUMBER: "Yanlış No", GOOD: "İyi", NORMAL: "Normal", BAD: "Kötü" };
+export const callStatusLabels = callLabels;
 
 export class ReportInputError extends Error {}
 
@@ -50,7 +54,7 @@ export function parseHistoryParams(params: Record<string, unknown>, strict = fal
   return { period, type, representativeId, page };
 }
 
-export function reportHref(path: "/dashboard" | "/activities", categoryId?: string | null, filters?: Partial<HistoryParams>) {
+export function reportHref(path: ReportPagePath, categoryId?: string | null, filters?: Partial<HistoryParams>) {
   if (!categoryId) return path;
   const params = new URLSearchParams({ [REPORT_CATEGORY_PARAM]: categoryId });
   if (path === "/activities") {

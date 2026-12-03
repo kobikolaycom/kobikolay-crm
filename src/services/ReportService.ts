@@ -657,7 +657,7 @@ export class ReportService {
       <th style="${s.th}">Personel</th>
       <th style="${s.th}">Toplam</th>
       <th style="${s.th}">✅ Ulaşıldı</th>
-      <th style="${s.th}">📵 Cevap Yok</th>
+      <th style="${s.th}">📵 Cevap yok</th>
       <th style="${s.th}">⏳ Meşgul</th>
     </tr>`;
 
@@ -797,7 +797,7 @@ export class ReportService {
     <tr>
       <td style="${s.tdBold}">${escapeHtml(t.content)}</td>
       <td style="${s.td}">${escapeHtml(t.assigneeName)}</td>
-      <td style="${s.td}">${t.dueDate.toLocaleDateString("tr-TR", { day: "numeric", month: "short" })}</td>
+      <td style="${s.td}">${t.dueDate.toLocaleDateString("tr-TR", { timeZone: "Europe/Istanbul", day: "numeric", month: "short" })}</td>
       <td style="${s.td}"><span style="${s.badge('#fee2e2', '#dc2626')}">${t.daysOverdue} gün 🔴</span></td>
     </tr>`;
       }

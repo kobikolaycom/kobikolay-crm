@@ -20,7 +20,7 @@ function load(filename, dependencies = {}) {
   new Function("module", "exports", "require", code)(module, module.exports, name => dependencies[name] || localRequire(name));
   return module.exports;
 }
-const params = load("src/lib/report-params.ts");
+const params = load("src/lib/report-params.ts", {"./agency-labels":load("src/lib/agency-labels.ts")});
 const reports = load("src/services/category-report.ts", {
   "@/lib/messaging": load("src/lib/messaging.ts"),
   "@/lib/prisma": { default: db },

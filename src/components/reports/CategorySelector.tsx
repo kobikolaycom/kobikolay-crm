@@ -5,12 +5,12 @@ import { Check, ChevronDown, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useCompactLayout } from "@/components/layout/MobileViewport";
-import { foldTurkish, reportHref } from "@/lib/report-params";
+import { foldTurkish, reportHref, type ReportPagePath } from "@/lib/report-params";
 
 export type CategoryOption = { id: string; name: string; firms: number };
 
 export function CategorySelector({ categories, selectedId, path, notice }: {
-  categories: CategoryOption[]; selectedId?: string; path: "/dashboard" | "/activities"; notice?: string;
+  categories: CategoryOption[]; selectedId?: string; path: ReportPagePath; notice?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");

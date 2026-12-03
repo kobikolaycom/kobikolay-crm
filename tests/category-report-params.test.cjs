@@ -6,7 +6,9 @@ const ts = require("typescript");
 
 const code = ts.transpileModule(fs.readFileSync(path.resolve(__dirname, "../src/lib/report-params.ts"), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
 const loaded = { exports: {} };
-new Function("module", "exports", "require", code)(loaded, loaded.exports, require);
+const labels = { exports: {} };
+new Function("module", "exports", "require", ts.transpileModule(fs.readFileSync(path.resolve(__dirname, "../src/lib/agency-labels.ts"), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText)(labels, labels.exports, require);
+new Function("module", "exports", "require", code)(loaded, loaded.exports, name => name === "./agency-labels" ? labels.exports : require(name));
 const p = loaded.exports;
 
 test("category is required and the all pseudo-category is rejected", () => {
@@ -20,6 +22,14 @@ test("report links share category in URL and keep pagination scoped to activity 
   assert.equal(p.reportHref("/dashboard", "a", { type: "CALL_LOG", page: 3 }), "/dashboard?kategori=a");
   assert.equal(p.reportHref("/activities", "a", { period: "today", type: "EMAIL", representativeId: "rep", page: 3 }), "/activities?kategori=a&filter=today&type=EMAIL&representativeId=rep&page=3");
   assert.equal(p.reportHref("/activities", ""), "/activities");
+  assert.equal(p.reportHref("/calendar", "a"), "/calendar?kategori=a");
+});
+
+test("every call outcome uses exactly the same label in CRM cards, filters and reports", () => {
+  assert.equal(p.callStatusLabels, labels.exports.callLabels);
+  assert.equal(labels.exports.callOutcomeOptions.length, 7);
+  assert.equal(p.callStatusLabels.NORMAL, "Tekrar aranacak");
+  assert.equal(p.callStatusLabels.BAD, "Olumsuz");
 });
 
 test("Turkish character folding includes dotless and dotted I", () => {
