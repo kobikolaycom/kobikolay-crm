@@ -58,7 +58,7 @@ test("marketing messages carry standard opt-out headers; internal reports do not
 });
 
 test("early delivery failure guard is conservative for a small sample", () => {
-  const {badRate} = load("lib/bulk/policy.ts",{});
+  const {badRate} = load("lib/bulk/policy.ts",{"./window":load("lib/bulk/window.ts",{})});
   const states = (sent,failed) => [...Array(sent).fill({state:"SENT"}),...Array(failed).fill({state:"BOUNCED"})];
   assert.equal(badRate(states(5,1)),false);
   assert.equal(badRate(states(9,1)),true);

@@ -5,13 +5,11 @@ import { Pause, Play, Loader2, Mail, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ResponsiveSelect } from "@/components/ui/responsive-select";
-type Policy = {
+import { validMailingWindow, type MailingWindow } from "@/lib/bulk/window";
+type Policy = MailingWindow & {
   dailyLimit: number;
   minSeconds: number;
   maxSeconds: number;
-  startHour: number;
-  endHour: number;
-  weekends: boolean;
   paused: boolean;
   reason: string;
 };
@@ -30,6 +28,29 @@ type Summary = {
   errors: { id: string; email: string; state: string; detail: string }[];
   audits: { id: string; actor: string; action: string; createdAt: string }[];
 };
+const clockChoices = (count: number) => Array.from({length:count}, (_, n) => ({value:String(n),label:String(n).padStart(2,"0")}));
+const hours = clockChoices(24);
+const endHours = clockChoices(25);
+const minutes = clockChoices(60);
+function MailingClock({prefix,label,hour,minute,disabled}: {
+  prefix:"start"|"end"; label:string; hour:number; minute:number; disabled:boolean;
+}) {
+  const [selectedHour,setHour] = useState(String(hour));
+  const [selectedMinute,setMinute] = useState(String(minute));
+  const midnight = prefix === "end" && selectedHour === "24";
+  const selectClass = "w-full min-w-0 h-10 rounded-md border bg-white px-2 text-sm";
+  return <fieldset className="min-w-0 text-sm space-y-1.5">
+    <legend>{label} (TSİ)</legend>
+    <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] xl:w-40 items-center gap-1">
+      <ResponsiveSelect label={label + " · Saat"} name={prefix+"Hour"} value={selectedHour}
+        choices={prefix==="end"?endHours:hours} className={selectClass} disabled={disabled} required
+        onChange={value=>{setHour(value);if(value==="24")setMinute("0");}} />
+      <span aria-hidden="true">:</span>
+      <ResponsiveSelect label={label + " · Dakika"} name={prefix+"Minute"} value={midnight?"0":selectedMinute}
+        choices={midnight?minutes.slice(0,1):minutes} className={selectClass} disabled={disabled} required onChange={setMinute}/>
+    </div>
+  </fieldset>;
+}
 export function BulkControls() {
   const [data, setData] = useState<Summary | null>(null),
     [message, setMessage] = useState(""),
@@ -75,8 +96,6 @@ export function BulkControls() {
     dailyLimit: "Genel günlük limit",
     minSeconds: "En az aralık (sn)",
     maxSeconds: "En çok aralık (sn)",
-    startHour: "Başlangıç saati",
-    endHour: "Bitiş saati",
   };
   const sendingAllowed=!!data?.released&&!data.policy.paused;
   const statusReason=!data?"Durum yükleniyor":!data.released?data.releaseReason:data.policy.paused?"Duraklatıldı · "+data.policy.reason:"Gönderim açık";
@@ -128,12 +147,19 @@ export function BulkControls() {
             onSubmit={(e) => {
               e.preventDefault();
               const f = new FormData(e.currentTarget);
+              const window = {startHour:Number(f.get("startHour")),startMinute:Number(f.get("startMinute")),
+                endHour:Number(f.get("endHour")),endMinute:Number(f.get("endMinute"))};
+              if (!validMailingWindow(window)) {
+                setMessage("Bitiş saati başlangıçtan sonra olmalıdır. Gece yarısı için 24:00 seçin.");
+                return;
+              }
               void act({
                 action: "policy",
                 settings: {
                   ...Object.fromEntries(
                     Object.keys(labels).map((k) => [k, Number(f.get(k))]),
                   ),
+                  ...window,
                   weekends: f.has("weekends"),
                 },
               });
@@ -152,6 +178,8 @@ export function BulkControls() {
                 />
               </label>
             ))}
+            <MailingClock key={"start:"+data.policy.startHour+":"+data.policy.startMinute} prefix="start" label="Başlangıç saati" hour={data.policy.startHour} minute={data.policy.startMinute} disabled={busy}/>
+            <MailingClock key={"end:"+data.policy.endHour+":"+data.policy.endMinute} prefix="end" label="Bitiş saati" hour={data.policy.endHour} minute={data.policy.endMinute} disabled={busy}/>
             <label className="flex items-center gap-2 text-sm">
               <input
                 type="checkbox"
@@ -161,6 +189,7 @@ export function BulkControls() {
               Hafta sonu gönder
             </label>
             <Button disabled={busy} className="self-end">{busy?"İşleniyor…":"Ayarları kaydet"}</Button>
+            <p className="basis-full col-span-full text-xs text-muted-foreground">Türkiye saati • 24 saat biçimi • Bitiş 24:00, gün sonunu ifade eder.</p>
           </form>
           <details className="rounded-xl border p-3">
             <summary className="font-medium cursor-pointer text-sm">Geri dönüş, ret veya şikâyet kaydet</summary>

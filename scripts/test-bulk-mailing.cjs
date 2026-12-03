@@ -507,6 +507,27 @@ async function main() {
   assert.equal(await prisma.bulkJob.count({where:{runId:secondRun,state:"SENT",accountId:accounts[0]}}),1);
   assert.equal(await prisma.bulkJob.count({where:{runId:secondRun,state:"QUEUED"}}),1);
   assert.equal(await prisma.bulkJob.count({where:{runId:badRun,state:"QUEUED"}}),1);
+  // With the new minute precision, an existing queued job waits for the
+  // exact local opening minute and can never start at the closing minute.
+  await prisma.bulkPolicy.update({where:{id:1},data:{startHour:10,startMinute:15,endHour:10,endMinute:16}});
+  await changePause(actor.id,false);
+  now=new Date("2027-03-03T10:14:59+03:00");
+  const beforeMinuteWindow=recipientAttempts;
+  assert.equal(await tick(),1);
+  assert.equal(recipientAttempts,beforeMinuteWindow);
+  now=new Date("2027-03-03T10:15:00+03:00");
+  await tick();
+  assert.equal(recipientAttempts,beforeMinuteWindow+1);
+  assert.equal(await prisma.bulkJob.count({where:{runId:secondRun,state:"SENT"}}),2);
+  now=new Date("2027-03-03T10:16:00+03:00");
+  await tick();
+  assert.equal(recipientAttempts,beforeMinuteWindow+1);
+  const minuteTemplate=await prisma.emailTemplate.create({data:{categoryId:otherCategory.id,name:"Dakika testi",content:"Merhaba",subject:"Fixture"}});
+  const minuteSelection={...second,templateId:minuteTemplate.id};
+  const minutePreview=await inspectSelection(prisma,minuteSelection,actor.id,new Date("2027-03-04T10:15:00+03:00"));
+  assert.equal(minutePreview.today,1);
+  assert.deepEqual(minutePreview.schedule.map(s=>s.count),[1,1]);
+  console.log("Dakikalı Türkiye saati penceresi: işçi ve önizleme PASS");
   await assert.rejects(MailService.sendEmail({to:"report@example.invalid",subject:"Fixture",text:"Fixture"}),/Sistem SMTP/);
   const systemId=uuid();
   await prisma.smtpAccount.create({data:{id:systemId,name:"System",fromName:"System",fromEmail:"system@example.invalid",
