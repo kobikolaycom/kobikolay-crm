@@ -13,6 +13,17 @@ function load(name,deps={}){
 }
 const list=load("agency-list-params.ts");
 const prefs=load("agency-workspace-preferences.ts",{"@/lib/agency-list-params":list});
+test("dashboard focus filters survive list and selection scope validation without broadening an unknown filter",()=>{
+  for(const focus of Object.keys(list.agencyFocusLabels)){
+    const query=new URLSearchParams({categoryId:"A",focus});
+    const parsed=list.parseAgencyListParams(query,"A");
+    assert.equal(parsed.focus,focus);
+    assert.equal(list.validateAgencyScope(parsed),null);
+    assert.notEqual(list.selectionFingerprint(query),list.selectionFingerprint(new URLSearchParams({categoryId:"A"})));
+  }
+  const invalid=list.parseAgencyListParams(new URLSearchParams("focus=unknown"),"A");
+  assert.equal(list.validateAgencyScope(invalid),"Geçersiz öncelik filtresi.");
+});
 test("selection scope is independent of pagination, ordering and working view, but not of category or filters",()=>{
   const baseline=new URLSearchParams("categoryId=A&search=Şeker&province=İstanbul&page=1&view=general");
   const other=new URLSearchParams("categoryId=A&search=Şeker&province=İstanbul&page=2&view=sales&sortBy=stage&sortOrder=desc");

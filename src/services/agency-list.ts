@@ -1,7 +1,8 @@
 import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
 import type { SharedContact } from "@/services/BusinessIdentityService";
-import { agencyPageSizes, type AgencyListParams } from "@/lib/agency-list-params";
+import { agencyPageSizes, isAgencyFocus, type AgencyListParams } from "@/lib/agency-list-params";
+import { categoryFocusCtes, focusPredicate } from "@/services/agency-focus";
 
 export type AgencyListFilters = Partial<AgencyListParams> & {
   categoryId: string;
@@ -38,12 +39,14 @@ function categoryScope(filters: AgencyListFilters) {
     ) c ON TRUE
     WHERE a.status <> 'DELETED' AND a.category_id = ${filters.categoryId}
       ${allowed === undefined ? empty : sql`AND a.category_id = ANY(${allowed}::text[])`}
+      ${isAgencyFocus(filters.focus) ? sql`AND EXISTS (SELECT 1 FROM category_focus f WHERE f.id=a.id AND ${focusPredicate(filters.focus)})` : empty}
   `;
 }
 
 function projections(filters: AgencyListFilters) {
+  if (filters.focus && !isAgencyFocus(filters.focus)) throw new Error("Geçersiz öncelik filtresi.");
   return sql`
-    WITH scoped AS MATERIALIZED (${categoryScope(filters)}),
+    WITH ${filters.focus ? sql`${categoryFocusCtes(filters.categoryId)},` : empty} scoped AS MATERIALIZED (${categoryScope(filters)}),
     membership_choices AS (
       SELECT a.identity_id, jsonb_agg(jsonb_build_object('id',a.membership_id,'categoryId',cat.id,
         'name',cat.name,'formType',cat.form_type) ORDER BY cat.sort_order,cat.name) AS memberships

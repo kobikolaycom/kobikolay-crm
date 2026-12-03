@@ -3,7 +3,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import prisma from "@/lib/prisma";
 import { agencyActor,allowedAgencyCategories } from "@/lib/agency-access";
-import { validateAgencyDates,parseAgencyListParams } from "@/lib/agency-list-params";
+import { validateAgencyDates,validateAgencyFilters,parseAgencyListParams } from "@/lib/agency-list-params";
 import { normalizeAgencyPreferences } from "@/lib/agency-workspace-preferences";
 import { categoryFilterOptions,listCategoryAgencies } from "@/services/agency-list";
 import { AgentsTableClient } from "./AgentsTableClient";
@@ -26,10 +26,11 @@ export default async function AgentsPage({ searchParams }:{searchParams:Promise<
   if (!category) redirect("/agents?"+new URLSearchParams({categoryId:categories[0].id}));
   const categoryId=category.id;
   const filters=parseAgencyListParams(params,categoryId);
-  const error=validateAgencyDates(filters);
+  const error=validateAgencyFilters(filters);
   if(error) {
-    ["dateFrom","dateTo","callFrom","callTo","followFrom","followTo","page"].forEach(key=>params.delete(key));
-    return <div className="p-6 space-y-3"><h1 className="text-xl font-semibold">İşletmeler</h1><p role="alert">{error}</p><Link className="underline" href={"/agents?"+params}>Tarih filtrelerini temizle</Link></div>;
+    const invalidDate=!!validateAgencyDates(filters);
+    (invalidDate?["dateFrom","dateTo","callFrom","callTo","followFrom","followTo","page"]:["focus","page"]).forEach(key=>params.delete(key));
+    return <div className="p-6 space-y-3"><h1 className="text-xl font-semibold">İşletmeler</h1><p role="alert">{error}</p><Link className="underline" href={"/agents?"+params}>{invalidDate?"Tarih filtrelerini temizle":"Öncelik filtresini temizle"}</Link></div>;
   }
   const [list,options,users]=await Promise.all([
     listCategoryAgencies({...filters,allowedCategoryIds:actor.allowedCategoryIds}),

@@ -2,6 +2,8 @@ import * as XLSX from "xlsx";
 import type { Prisma } from "@prisma/client";
 import { emptyReportFilters, periodLabels, typeLabels, statusLabels, callStatusLabels, ReportInputError, type ReportFilters, type ReportKind } from "@/lib/report-params";
 import { getDashboardStats, getOperationPage, getRepresentativeOptions, type OperationRow } from "./category-report";
+import { getDashboardSummary, getDashboardStaff, dashboardStages, dashboardStageLabels } from "./dashboard-operations";
+import { agencyFocusLabels, type AgencyFocus } from "@/lib/agency-list-params";
 
 export const operationHeaders = ["Tür", "İşletme", "İçerik / Konu", "Şehir", "Kategori", "Durum", "Arama Detayı", "İşlem Yapan", "Temsilci", "Gönderici Hesabı", "Alıcı", "Tamamlama Notu", "Tarih"];
 const cell = (value: string | null | undefined) => (value || "").slice(0, 32767); // Excel cell character limit; always write text, never formulas.
@@ -22,6 +24,17 @@ export async function createReportWorkbook(db: Prisma.TransactionClient, categor
     (await getRepresentativeOptions(category.id, db)).find(rep => rep.id === applied.representativeId)?.name || "Bu kategoride temsilci yok";
   const summaryRows: (string | number)[][] = [["Kategori", category.name], ["Kayıt tarihi filtresi", periodLabels[applied.period]], ["İşlem türü", typeLabels[applied.type]], ["Temsilci", representative], ["İşlem sayısı", first.total]];
   if (stats) summaryRows.push(["Toplam İşletme", stats.totalAgencies], ...(stats.activeConversations === undefined ? [] : [["Aktif Sohbetler", stats.activeConversations]]), ["Bekleyen Görev", stats.pendingTasks], ["Gönderilen Tanıtım", stats.sentPromotions], ["Yapılan Arama", stats.totalCalls]);
+  if (kind === "dashboard") {
+    const operational = await getDashboardSummary(category.id, db, now);
+    summaryRows.push(["Gün (Türkiye)",operational.day],["Bugün yeni kayıt",operational.newToday],
+      ["Bugünkü aramalar",operational.callsToday],["Bugünkü olumlu görüşme",operational.positiveToday],
+      ["Bugünkü e-posta (SMTP kabulü)",operational.sentToday],["Gecikmiş görev",operational.overdueTasks],
+      ["Bugün bekleyen görev",operational.dueToday],["Bugün tamamlanan planlı görev",operational.completedToday],
+      ["Bugün iptal edilen planlı görev",operational.cancelledToday],
+      ["Kalan kategori kotası",operational.categoryRemaining],["İşlem görme oranı (%)",operational.totalAgencies?Math.round(operational.worked/operational.totalAgencies*1000)/10:0],
+      ...Object.entries(operational.priority).map(([focus,count])=>["Firma: "+agencyFocusLabels[focus as AgencyFocus],count]),
+      ...dashboardStages.map(stage=>["Satış aşaması: "+dashboardStageLabels[stage],operational.stages[stage]]));
+  }
   const summary = XLSX.utils.aoa_to_sheet(summaryRows);
   summary["!cols"] = [{ wch: 28 }, { wch: 45 }];
   let sheet = XLSX.utils.aoa_to_sheet([operationHeaders]);
@@ -52,6 +65,12 @@ export async function createReportWorkbook(db: Prisma.TransactionClient, categor
   if (written !== expectedRows) throw new Error("Excel satır sayısı doğrulanamadı.");
   finishSheet();
   XLSX.utils.book_append_sheet(workbook, summary, "Özet");
+  if (kind === "dashboard") {
+    const staff = await getDashboardStaff(category.id,db,now);
+    const team = XLSX.utils.aoa_to_sheet([["Personel","Bugünkü arama","Bugünkü mail","Bugünkü olumlu","Açık görev"],...staff.map(p=>[cell(p.name),p.calls,p.sent,p.positive,p.pending])]);
+    team["!cols"]=[{wch:32},{wch:20},{wch:20},{wch:20},{wch:18}];
+    XLSX.utils.book_append_sheet(workbook,team,"Bugünkü Ekip");
+  }
   const bytes = XLSX.write(workbook, { bookType: "xlsx", type: "buffer", compression: true }) as Buffer;
   return { bytes: new Uint8Array(bytes), rowCount: written };
 }
