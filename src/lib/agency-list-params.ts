@@ -6,10 +6,25 @@ export const stageLabels = {
   DEMO_PLANNED: "Demo planlandı", OFFERED: "Teklif verildi", CUSTOMER: "Müşteri", NEGATIVE: "Olumsuz",
 } as const;
 export type SalesStage = keyof typeof stageLabels;
+// Shared by the dashboard cards and the actual (including Excel/bulk) business-list filters.
+export const agencyFocusLabels = {
+  overdue: "Gecikmiş görevi olan",
+  today: "Bugün takibi olan",
+  positive: "Olumlu, takip bekliyor",
+  uncontacted: "Arama / mail kaydı yok",
+  worked: "İşlem görmüş",
+  untouched: "Henüz işlem görmemiş",
+  reached: "Telefonla ulaşılan",
+  openTasks: "Açık görevi olan",
+} as const;
+export type AgencyFocus = keyof typeof agencyFocusLabels;
+export function isAgencyFocus(value: unknown): value is AgencyFocus {
+  return typeof value === "string" && Object.hasOwn(agencyFocusLabels, value);
+}
 export const agencyFilterKeys = [
   "province", "district", "sector", "representativeId", "salesStage", "callStatusFilter",
   "mailStatus", "mailInteraction", "campaignId", "dateFrom", "dateTo", "callFrom", "callTo",
-  "followFrom", "followTo", "btkZone", "campaignFilter", "pitchStatus",
+  "followFrom", "followTo", "btkZone", "campaignFilter", "pitchStatus", "focus",
 ] as const;
 export const agencySortKeys = ["name", "documentNo", "createdAt", "mailDate", "callDate", "followUp", "stage", "representative"] as const;
 
@@ -47,9 +62,13 @@ export function validateAgencyDates(params: AgencyListParams) {
     getAgencyDateError(params.callFrom, params.callTo) ||
     getAgencyDateError(params.followFrom, params.followTo);
 }
+export function validateAgencyFilters(params: AgencyListParams) {
+  return validateAgencyDates(params) ||
+    (params.focus && !isAgencyFocus(params.focus) ? "Geçersiz öncelik filtresi." : null);
+}
 export function validateAgencyScope(params:AgencyListParams){
   return !params.categoryId.trim() || params.categoryId==="all"
-    ?"İşlem için tek bir kategori seçin.":validateAgencyDates(params);
+    ?"İşlem için tek bir kategori seçin.":validateAgencyFilters(params);
 }
 
 export type AgencySelection = {

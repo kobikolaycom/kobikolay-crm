@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog,DialogContent,DialogDescription,DialogHeader,DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { ResponsiveSelect } from "@/components/ui/responsive-select";
-import { agencyFilterKeys,validateAgencyDates,stageLabels,type AgencyListParams } from "@/lib/agency-list-params";
+import { agencyFilterKeys,validateAgencyFilters,stageLabels,agencyFocusLabels,type AgencyListParams } from "@/lib/agency-list-params";
 import { callLabels,engagementLabels,mailStateLabels } from "@/lib/agency-labels";
 import { columnLabels,defaultColumns,type AgencyColumn,type AgencyPreferences } from "@/lib/agency-workspace-preferences";
 import type { AgencyFilterOptions } from "@/services/agency-list";
@@ -16,7 +16,7 @@ export const filterLabels:Record<typeof agencyFilterKeys[number],string>={
   province:"Şehir",district:"İlçe",sector:"Sektör",representativeId:"Temsilci",salesStage:"Satış aşaması",
   callStatusFilter:"Arama durumu",mailStatus:"Mail durumu",mailInteraction:"Mail etkileşimi",campaignId:"Kampanya",
   dateFrom:"Mail başlangıç",dateTo:"Mail bitiş",callFrom:"Son arama başlangıç",callTo:"Son arama bitiş",
-  followFrom:"Takip başlangıç",followTo:"Takip bitiş",btkZone:"BTK bölgesi",campaignFilter:"Gönderim dönemi",pitchStatus:"Gönderim filtresi",
+  followFrom:"Takip başlangıç",followTo:"Takip bitiş",btkZone:"BTK bölgesi",campaignFilter:"Gönderim dönemi",pitchStatus:"Gönderim filtresi",focus:"Öncelik",
 };
 const presets:Record<string,string>={today:"Bugün",week:"Bu hafta",month:"Bu ay",last_6_months:"Son 6 ay",last_12_months:"Son 12 ay",last_16_months:"Son 16 ay",never:"Hiç gönderilmedi"};
 const stages={unset:"Belirlenmedi",...stageLabels};
@@ -40,6 +40,7 @@ function filterChoices(options:AgencyFilterOptions,key:FilterKey):Choice[]{
     case "campaignId":return options.campaigns.map(c=>({value:c.id,label:c.name}));
     case "campaignFilter":return entries(presets);
     case "pitchStatus":return [{value:"sent",label:"Gönderilen"},{value:"pending",label:"Gönderilmeyen"}];
+    case "focus":return entries(agencyFocusLabels);
     default:return [];
   }
 }
@@ -90,11 +91,11 @@ export function AgencyFilterDialog({filters,options,onClose,onApply}:{filters:Ag
   return <Dialog open onOpenChange={open=>{if(!open)onClose();}}>
     <DialogContent className="crm-structured-dialog flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-[690px]">
       <DialogHeader className="shrink-0 border-b px-5 pt-5 pb-4"><DialogTitle>Filtreler</DialogTitle><DialogDescription>Filtreler seçili kategori içinde birlikte uygulanır.</DialogDescription></DialogHeader>
-      <form className="flex min-h-0 flex-col overflow-hidden" onSubmit={e=>{e.preventDefault();if(!navigator.onLine){setError("Bağlantı yok. Filtreleriniz korundu. Tekrar deneyin.");return;}const message=validateAgencyDates(draft);if(message){setError(message);return;}onApply(Object.fromEntries(agencyFilterKeys.map(key=>[key,draft[key]])));}}>
+      <form className="flex min-h-0 flex-col overflow-hidden" onSubmit={e=>{e.preventDefault();if(!navigator.onLine){setError("Bağlantı yok. Filtreleriniz korundu. Tekrar deneyin.");return;}const message=validateAgencyFilters(draft);if(message){setError(message);return;}onApply(Object.fromEntries(agencyFilterKeys.map(key=>[key,draft[key]])));}}>
         <div className="min-h-0 overflow-y-auto space-y-5 px-5 py-4">
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">{(["btkZone","province","district","sector"] as const).map(field)}</div>
         <div className="border-t pt-4 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-          {(["representativeId","salesStage","callStatusFilter","mailStatus","mailInteraction","campaignId","campaignFilter","pitchStatus"] as const).map(field)}
+          {(["focus","representativeId","salesStage","callStatusFilter","mailStatus","mailInteraction","campaignId","campaignFilter","pitchStatus"] as const).map(field)}
         </div><div className="border-t pt-4 space-y-3">
           {dateRange("Mail gönderim tarihi","dateFrom","dateTo")}{dateRange("Son arama tarihi","callFrom","callTo")}{dateRange("Sonraki takip tarihi","followFrom","followTo")}
         </div>
