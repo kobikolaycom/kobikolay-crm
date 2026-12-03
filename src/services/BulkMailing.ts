@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
 import { mailingTemplateTypes } from "./EmailTemplateService";
 import { checkDomain } from "@/lib/bulk/dns";
+import { singleSenderMatches } from "@/lib/integrations/smtp-assignment";
 import {
   accountLimit,
   categoryLimit,
@@ -81,7 +82,7 @@ export async function inspectSelection(
     ![ids, accountIds].every(
       (a) =>
         Array.isArray(a) && a.length && a.every((x) => typeof x === "string"),
-    )
+    ) || accountIds.length !== 1
   )
     throw new BulkError("Kategori, şablon, hesap ve alıcı seçin.");
   const [template, accounts, rows, policy] = await Promise.all([
@@ -90,7 +91,7 @@ export async function inspectSelection(
       include: { businessCategory: { select: { name: true } } },
     }),
     db.smtpAccount.findMany({
-      where: { id: { in: accountIds }, active: true },
+      where: { id: accountIds[0], active: true, systemRole:null, category:{is:{id:categoryId}} },
       orderBy: { id: "asc" },
       select: {
         id: true,
@@ -121,8 +122,8 @@ export async function inspectSelection(
     db.bulkPolicy.findUniqueOrThrow({ where: { id: 1 } }),
   ]);
   if (!template) throw new BulkError("Bu kategoride gönderime uygun şablon bulunamadı.");
-  if (accounts.length !== new Set(accountIds).size)
-    throw new BulkError("Seçilen SMTP hesaplarını kontrol edin.");
+  if (accounts.length !== 1 || !singleSenderMatches(accounts[0].id,accountIds))
+    throw new BulkError("Yalnızca bu kategoriye atanmış aktif SMTP hesabı kullanılabilir.");
   const text = (template.subject || "") + " " + template.content;
   const emails = rows.flatMap((a) =>
     a.contacts.map((c) => c.email?.trim().toLowerCase() || ""),
@@ -191,9 +192,10 @@ export async function inspectSelection(
       _count: true,
     }),
     db.smtpAccount.findMany({
-      where: { active: true },
+      where: { active: true, systemRole:null, category:{isNot:null} },
       select: {
         id: true,
+        category:{select:{id:true}},
         lastBulkAt: true,
         warmStarted: true,
         dailyLimit: true,
@@ -211,6 +213,7 @@ export async function inspectSelection(
   const pendingById = new Map(pending.map((g) => [g.runId, g]));
   const ahead = runs.flatMap((r) => {
     const g = pendingById.get(r.id)!;
+    if (r.accountIds.length!==1 || projectedAccounts.get(r.accountIds[0])?.category?.id!==g.categoryId) return [];
     return [
       { category: g.categoryId, accounts: r.accountIds, remaining: g._count },
     ];
@@ -352,10 +355,10 @@ export async function confirmRun(
   )
     throw new BulkError("Gönderim özetini onaylayın.");
   if (process.env.VERCEL_ENV === "production") {
-    if (!Array.isArray(input.accountIds) || !input.accountIds.length) throw new BulkError("Gönderici hesabı seçin.");
-    const accounts = await prisma.smtpAccount.findMany({ where: { id: { in: input.accountIds }, active: true },
+    if (!Array.isArray(input.accountIds) || input.accountIds.length!==1) throw new BulkError("Bu kategoriye atanmış tek gönderici hesabı gerekli.");
+    const accounts = await prisma.smtpAccount.findMany({ where: { id: input.accountIds[0], active: true, systemRole:null, category:{is:{id:input.categoryId}} },
       select: { id: true, security: true, fromEmail: true, dkimSelector: true } });
-    if (accounts.length !== new Set(input.accountIds).size || accounts.some(a => !["TLS", "STARTTLS"].includes(a.security)))
+    if (accounts.length !== 1 || accounts.some(a => !["TLS", "STARTTLS"].includes(a.security)))
       throw new BulkError("Etkin, şifreli SMTP hesaplarını seçin.");
     const verified = await Promise.all(accounts.map(a => checkDomain(a.fromEmail, a.dkimSelector)));
     if (verified.some(result => !result)) throw new BulkError("SPF, DKIM veya DMARC kayıtları doğrulanamadı. E-posta ayarlarını kontrol edin.");

@@ -38,11 +38,11 @@ with sync_playwright() as pw:
     observe(page)
     modal=page.get_by_test_id("mailing-composer")
     template=modal.locator("#mail-template")
-    sender=modal.get_by_role("button",name="Gönderici Hesabı",exact=True)
+    sender=modal.locator("#mail-sender")
     preview_button=modal.get_by_role("button",name="Alıcıları Önizle",exact=True)
     confirm=modal.get_by_role("button",name="Onayla ve Gönderimi Başlat",exact=True)
     template_missing="Bu kategoriye atanmış bir e-posta şablonu bulunmuyor."
-    smtp_missing="Gönderimi başlatabilmek için en az bir aktif e-posta hesabı tanımlamanız gerekiyor."
+    smtp_missing="Gönderim için bu kategoriye bir aktif SMTP hesabı atamanız gerekiyor."
 
     def snapshot(name):
         directory=os.environ.get("MAILING_SCREENSHOTS")
@@ -78,9 +78,10 @@ with sync_playwright() as pw:
         box=modal.bounding_box()
         assert box and box["x"]>=0 and box["y"]>=0
         assert box["x"]+box["width"]<=width+1 and box["y"]+box["height"]<=height+1
-        assert modal.evaluate("(el)=>getComputedStyle(el).borderRadius")=="16px"
+        expected_radius="16px" if width>=1280 else "22px 22px 0px 0px"
+        assert modal.evaluate("(el)=>getComputedStyle(el).borderRadius")==expected_radius
         assert modal.evaluate("(el)=>el.scrollWidth<=el.clientWidth+1")
-        if width>=1000: assert 760<=box["width"]<=800
+        if width>=1280: assert 760<=box["width"]<=800
         button_box=confirm.bounding_box()
         assert button_box and button_box["y"]+button_box["height"]<=height
         assert 44<=button_box["height"]<=48.5
@@ -90,10 +91,10 @@ with sync_playwright() as pw:
     expect(modal.get_by_text(template_missing,exact=True)).to_be_visible()
     expect(modal.get_by_text(smtp_missing,exact=True)).to_be_visible()
     expect(template).to_be_disabled()
-    expect(sender).to_be_disabled()
+    expect(sender).to_contain_text("aktif SMTP hesabı atanmamış")
     expect(preview_button).to_be_disabled()
     expect(confirm).to_be_disabled()
-    expect(modal.locator("#mailing-action-help")).to_contain_text("şablonu ve aktif gönderici")
+    expect(modal.locator("#mailing-action-help")).to_contain_text("şablonu ve kategoriye atanmış aktif gönderici")
     assert modal.evaluate("(el)=>getComputedStyle(el.previousElementSibling).backdropFilter")!="none"
     check_layout(1440,900);snapshot("desktop-missing-both")
     check_layout(768,950);snapshot("tablet-missing-both")
@@ -148,6 +149,7 @@ with sync_playwright() as pw:
     open_modal("fixture-create",4)
     setup=popup_for("E-posta (SMTP) Ayarları")
     setup.get_by_role("button",name="Hesap ekle").click()
+    setup.locator("#field-assignment").select_option("fixture-create")
     for key,value in {
         "name":"Fixture Satış","fromName":"Fixture Satış","fromEmail":"sender@example.invalid",
         "host":"127.0.0.1","port":"2529","username":"fixture","password":"fixture-only",
@@ -164,19 +166,15 @@ with sync_playwright() as pw:
     expect(confirm).to_be_disabled()
     expect(modal.locator("#mailing-action-help")).to_contain_text("alıcıları önizleyin")
     snapshot("desktop-configured")
-    # Active-account dropdown must not include inactive records; multi-selection stays supported.
+    # A different category's active SMTP must never appear as a choice.
     fixture("second")
     # A real focus return triggers the refresh. No page reload.
     page.evaluate("window.dispatchEvent(new Event('focus'))")
     expect(sender).to_contain_text("Fixture Satış")
-    sender.click()
-    item=page.get_by_role("menuitemcheckbox",name="Fixture Destek",exact=False)
-    expect(item).to_be_visible()
-    expect(page.get_by_role("menuitemcheckbox",name="Pasif Fixture",exact=False)).to_have_count(0)
-    item.click()
-    page.get_by_role("menuitem",name="Tamam",exact=True).click()
-    expect(sender).to_contain_text("2 gönderici hesabı seçildi")
-    print("PASS actual SMTP setup via settings, refresh, active-only and multi-account selection.")
+    assert len(ctx.request.get(base+"/api/mailings?categoryId=fixture-create").json()["accounts"])==1
+    expect(sender).not_to_contain_text("Fixture Destek")
+    assert ctx.request.get(base+"/api/mailings?categoryId=fixture-existing").json()["accounts"][0]["name"]=="Fixture Destek"
+    print("PASS actual SMTP assignment via settings, refresh and category isolation.")
     # Real preview uses server selection and separates format validity from eligibility.
     preview_button.click()
     result=modal.get_by_role("region",name="Alıcı önizlemesi")
@@ -194,12 +192,15 @@ with sync_playwright() as pw:
     check_layout(1440,900)
 
     # Changes in selected sender configuration invalidate the approved preview.
-    fixture("disable-second")
+    fixture("disable-first")
     page.evaluate("window.dispatchEvent(new Event('focus'))")
-    expect(sender).to_contain_text("Fixture Satış")
+    expect(sender).to_contain_text("aktif SMTP hesabı atanmamış")
     expect(result).to_have_count(0)
     expect(confirm).to_be_disabled()
-    expect(modal.locator("#mailing-action-help")).to_contain_text("alıcıları önizleyin")
+    expect(modal.locator("#mailing-action-help")).to_contain_text("aktif SMTP hesabı")
+    fixture("enable-first")
+    page.evaluate("window.dispatchEvent(new Event('focus'))")
+    expect(sender).to_contain_text("Fixture Satış")
 
     fixture("pause")
     preview_button.click()
@@ -245,7 +246,7 @@ with sync_playwright() as pw:
     open_modal("fixture-no-template",1)
     expect(modal.get_by_text(template_missing,exact=True)).to_be_visible()
     expect(modal.get_by_text(smtp_missing,exact=True)).to_have_count(0)
-    expect(sender).to_contain_text("Fixture Satış")
+    expect(sender).to_contain_text("Şablonsuz Gönderici")
     expect(preview_button).to_be_disabled()
     expect(confirm).to_be_disabled()
     close_modal()

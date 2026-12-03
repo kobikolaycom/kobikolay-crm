@@ -218,7 +218,7 @@ export async function POST(req: Request) {
       const blocked = releaseBlockReason();
       if (blocked) throw new BulkError(blocked);
       const accounts = await prisma.smtpAccount.findMany({
-        where: { active: true },
+        where: { active: true,systemRole:null,category:{isNot:null} },
         select: { fromEmail: true, dkimSelector: true, security: true },
       });
       if (

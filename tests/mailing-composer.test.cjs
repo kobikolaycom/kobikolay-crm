@@ -18,25 +18,26 @@ const sender={id:"s",name:"Satış",fromEmail:"sender@example.invalid",updatedAt
 const context=(templates=[],accounts=[])=>({category,templates,accounts,run:null});
 test("missing configuration blocks preview, new sole choices are selected on refresh",()=>{
   const empty=reconcileMailingConfiguration(null,"scope",context());
-  assert.match(mailingPreviewReason(empty,true,""),/şablonu ve aktif gönderici/);
+  assert.match(mailingPreviewReason(empty,true,""),/şablonu ve kategoriye atanmış aktif gönderici/);
   const withTemplate=reconcileMailingConfiguration(empty,"scope",context([template]));
   assert.equal(withTemplate.templateId,"t");
-  assert.match(mailingPreviewReason(withTemplate,true,""),/aktif gönderici/);
+  assert.match(mailingPreviewReason(withTemplate,true,""),/aktif SMTP hesabı/);
   const configured=reconcileMailingConfiguration(withTemplate,"scope",context([template],[sender]));
   assert.deepEqual(configured.accountIds,["s"]);
   assert.equal(mailingPreviewReason(configured,true,""),"");
 });
-test("refresh retains explicit choices, excludes inactive accounts and does not reselect a cleared sole sender",()=>{
+test("the only assigned sender is automatic; missing or multiple accounts fail closed",()=>{
   const initial=reconcileMailingConfiguration(null,"scope",context([template],[sender]));
   const unselected={...initial,accountIds:[]};
-  assert.deepEqual(reconcileMailingConfiguration(unselected,"scope",context([template],[sender])).accountIds,[]);
+  assert.deepEqual(reconcileMailingConfiguration(unselected,"scope",context([template],[sender])).accountIds,["s"]);
   const other={...sender,id:"s2"};
   const both=reconcileMailingConfiguration(initial,"scope",context([template],[sender,other]));
-  assert.deepEqual(both.accountIds,["s"]);
+  assert.deepEqual(both.accountIds,[]);
   const selected={...both,accountIds:["s","s2"]};
   assert.deepEqual(reconcileMailingConfiguration(selected,"scope",context([template],[other])).accountIds,["s2"]);
   const unrelated=reconcileMailingConfiguration(selected,"other",context([template],[sender,other]));
   assert.deepEqual(unrelated.accountIds,[]);
+  assert.deepEqual(reconcileMailingConfiguration(initial,"scope",context([template],[])).accountIds,[]);
 });
 test("configuration revision changes when the real count or template/account versions change",()=>{
   const data=context([template],[sender]);

@@ -16,6 +16,7 @@ export interface Field {
 }
 export const fields: Record<Integration, Field[]> = {
   smtp: [
+    { key: "assignment", label: "İşletme kategorisi / kullanım alanı", type: "select", help: "Her kategori için tek gönderici. Sistem hesabı yalnızca yönetici raporu ve bildirimlerde kullanılır." },
     { key: "dailyLimit", label: "Günlük toplu mail limiti", type: "number", help: "Bu hesaptan bir Türkiye gününde en fazla kaç toplu mail gönderilebilir." },
     { key: "dkimSelector", label: "DKIM seçicisi", optional: true, help: "Gönderici sağlayıcınızın imzalama seçicisi. Toplu gönderim için gereklidir." },
     { key: "name", label: "Hesap adı", help: "Mailing sırasında göreceğiniz ad. Örneğin Satış." },

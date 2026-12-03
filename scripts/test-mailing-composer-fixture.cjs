@@ -46,11 +46,13 @@ async function seed(){
   await addAccount("inactive-fixture","Pasif Fixture",false);
   console.log("Seeded synthetic category/recipient cases; zero active SMTP accounts.");
 }
-async function addAccount(id,name,active){
-  return db.smtpAccount.create({data:{
-    id,name,fromName:name,fromEmail:id+"@example.invalid",host:"127.0.0.1",port:2529,security:"NONE",username:"fixture",
+async function addAccount(id,name,active,categoryId){
+  const account=await db.smtpAccount.create({data:{
+    id,name,fromName:name,fromEmail:id+"@example.invalid",host:"127.0.0.1",port:2529,security:"NONE",username:id,
     password:encryptSecret("fixture-only","smtp."+id),active,
   }});
+  if(categoryId)await db.businessCategory.update({where:{id:categoryId},data:{smtpAccountId:account.id}});
+  return account;
 }
 async function verify(){
   assert.equal(await db.bulkJob.count(),0,"Browser regression must not queue a real job.");
@@ -62,12 +64,15 @@ async function verify(){
   assert.equal((await db.emailTemplate.findUniqueOrThrow({where:{id:"existing-template"}})).categoryId,"fixture-existing");
   assert.equal(await db.emailTemplate.count({where:{categoryId:"fixture-copy",name:"Kurumsal Tanıtım"}}),1);
   assert.equal(await db.smtpAccount.count({where:{name:"Fixture Satış",active:true,testStatus:"connected"}}),1);
+  assert.equal((await db.businessCategory.findUniqueOrThrow({where:{id:"fixture-create"},include:{smtpAccount:true}})).smtpAccount.name,"Fixture Satış");
   console.log("PASS persisted template creation/assignment/copy, verified local SMTP setup and no queued or delivered real mail.");
 }
 async function templateOptions(){
   await db.businessCategory.create({data:{id:"fixture-no-template",name:"Şablonsuz Fixture",slug:"fixture-no-template",formType:"SHORT"}});
   await db.agency.create({data:{id:"no-template-firm",categoryId:"fixture-no-template",companyName:"Şablonsuz Firma",documentNo:"no-template-firm",contacts:{create:{email:"no-template@example.invalid",phone:"02121234567"}}}});
   await db.emailTemplate.create({data:{id:"alternate-template",categoryId:"fixture-existing",category:"promotion_intro",name:"Alternatif Kurumsal Şablon",subject:"Alternatif",content:"Sayın {{companyName}}"}});
+  await addAccount("no-template-sender","Şablonsuz Gönderici",true,"fixture-no-template");
+  await addAccount("zero-sender","Adres Kontrol Göndericisi",true,"fixture-zero");
 }
 async function smtp(){
   const {SMTPServer}=require("smtp-server");
@@ -83,7 +88,8 @@ async function smtp(){
 async function main(){
   if(phase==="seed")return seed();
   if(phase==="smtp")return smtp();
-  if(phase==="second")return addAccount("second-fixture","Fixture Destek",true);
+  if(phase==="second")return addAccount("second-fixture","Fixture Destek",true,"fixture-existing");
+  if(phase==="disable-first"||phase==="enable-first")return db.smtpAccount.updateMany({where:{name:"Fixture Satış"},data:{active:phase==="enable-first"}});
   if(phase==="pause"||phase==="resume")return db.bulkPolicy.update({where:{id:1},data:{paused:phase==="pause"}});
   if(phase==="disable-second")return db.smtpAccount.update({where:{id:"second-fixture"},data:{active:false}});
   if(phase==="template-options")return templateOptions();

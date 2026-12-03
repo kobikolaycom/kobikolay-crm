@@ -41,18 +41,14 @@ export function configurationRevision(context:MailingContext){
   ]);
 }
 
-// Keep explicit selections on refresh; a newly available sole choice can be
-// selected automatically. Repeated reads must not reselect a cleared account.
+// Template choices are independent. Only the sole assigned sender is accepted.
 export function reconcileMailingConfiguration(previous:MailingConfiguration|null,scope:string,context:MailingContext):MailingConfiguration{
   const current=previous?.scope===scope?previous:null;
   const oldTemplates=current?.context.templates.map(t=>t.id)||[];
-  const oldAccounts=current?.context.accounts.map(a=>a.id)||[];
   const templateChanged=JSON.stringify(oldTemplates)!==JSON.stringify(context.templates.map(t=>t.id));
-  const accountChanged=JSON.stringify(oldAccounts)!==JSON.stringify(context.accounts.map(a=>a.id));
   let templateId=context.templates.some(t=>t.id===current?.templateId)?current!.templateId:"";
-  let accountIds=context.accounts.filter(a=>current?.accountIds.includes(a.id)).map(a=>a.id);
+  const accountIds=context.accounts.length===1?[context.accounts[0].id]:[];
   if(!templateId&&context.templates.length===1&&(!current||templateChanged))templateId=context.templates[0].id;
-  if(!accountIds.length&&context.accounts.length===1&&(!current||accountChanged))accountIds=[context.accounts[0].id];
   return {scope,context,revision:configurationRevision(context),templateId,accountIds};
 }
 
@@ -61,9 +57,9 @@ export function mailingPreviewReason(config:MailingConfiguration|null,hasSelecti
   if(!config)return "Mailing bilgileri yükleniyor.";
   if(!config.context.category.firmCount)return "Bu kategoride henüz işletme bulunmuyor.";
   if(!hasSelection)return "Önce gönderim yapılacak işletmeleri seçin.";
-  if(!config.templateId&&!config.accountIds.length)return "Devam etmek için bir e-posta şablonu ve aktif gönderici hesabı seçin.";
+  if(!config.templateId&&!config.accountIds.length)return "Devam etmek için bir e-posta şablonu ve kategoriye atanmış aktif gönderici hesabı gerekir.";
   if(!config.templateId)return "Devam etmek için bu kategoriye ait bir e-posta şablonu seçin.";
-  if(!config.accountIds.length)return "Devam etmek için en az bir aktif gönderici hesabı seçin.";
+  if(config.accountIds.length!==1)return "Bu kategoriye bir aktif SMTP hesabı atayın.";
   return "";
 }
 export function mailingConfirmReason(previewReason:string,preview:MailingPreview|null){

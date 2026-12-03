@@ -5,10 +5,13 @@ import type { SmtpAccount } from "@prisma/client";
 import prisma from "@/lib/prisma";
 import { decryptSecret, encryptSecret } from "@/lib/integrations/crypto.cjs";
 import { fields, validate, type Fields } from "@/lib/integrations/fields";
+import { assignmentValue, parseSmtpAssignment, SYSTEM_SMTP_ROLE, type SmtpAssignment } from "@/lib/integrations/smtp-assignment";
+import type { Prisma } from "@prisma/client";
 
 export const publicAccountFields = {
   dailyLimit:true, dkimSelector:true, id: true, name: true, fromName: true, fromEmail: true, host: true, port: true, security: true,
   username: true, replyTo: true, active: true, testStatus: true, testedAt: true, testError: true, updatedAt: true,
+  systemRole: true, category: { select: { id: true, name: true } },
 } as const;
 
 export type MailConnection = Pick<SmtpAccount, "host" | "port" | "security" | "username"> & { password: string };
@@ -57,8 +60,38 @@ export async function testAccount(connection: MailConnection) {
   }
 }
 
+async function assignmentError(db: Prisma.TransactionClient, assignment: SmtpAssignment, identity: {fromEmail:string;host:string;username:string}, id?: string) {
+  if (assignment.categoryId) {
+    const category = await db.businessCategory.findUnique({where:{id:assignment.categoryId},select:{smtpAccountId:true}});
+    if (!category) return "Kategori bulunamadı.";
+    if (category.smtpAccountId && category.smtpAccountId !== id) return "Bu kategoriye zaten bir SMTP hesabı atanmış.";
+  }
+  if (assignment.systemRole) {
+    const account = await db.smtpAccount.findUnique({where:{systemRole:SYSTEM_SMTP_ROLE},select:{id:true}});
+    if (account && account.id !== id) return "Sistem raporları için zaten bir SMTP hesabı atanmış.";
+  }
+  if (assignment.categoryId || assignment.systemRole) {
+    // Two records for the same SMTP identity must not circumvent the single-use assignment.
+    const duplicate=await db.smtpAccount.findFirst({where:{
+      ...(id?{id:{not:id}}:{}),
+      AND:[
+        {OR:[{systemRole:SYSTEM_SMTP_ROLE},{category:{isNot:null}}]},
+        {OR:[{fromEmail:{equals:identity.fromEmail,mode:"insensitive"}},
+          {host:{equals:identity.host,mode:"insensitive"},username:{equals:identity.username,mode:"insensitive"}}]},
+      ],
+    },select:{id:true}});
+    if(duplicate) return "Bu gönderici adresi veya SMTP oturum hesabı başka bir kullanım alanına zaten atanmış.";
+  }
+  return null;
+}
+
+async function accountInUse(tx: Prisma.TransactionClient, id: string) {
+  return !!(await tx.bulkJob.count({where:{state:{in:["QUEUED","DISPATCHING"]},run:{accountIds:{has:id}}}}) ||
+    await tx.campaign.count({where:{smtpAccountId:id,status:"SENDING"}}));
+}
+
 export async function editAccount(input: { id?: string; values: Fields; active: boolean; version?: string }, testOnly: boolean, actor: string) {
-  const old = input.id ? await prisma.smtpAccount.findUnique({ where: { id: input.id } }) : null;
+  const old = input.id ? await prisma.smtpAccount.findUnique({ where: { id: input.id }, include:{category:{select:{id:true}}} }) : null;
   if (input.id && !old) return { error: "SMTP hesabı bulunamadı." };
   const data: Fields = {};
   for (const { key } of fields.smtp) {
@@ -71,10 +104,16 @@ export async function editAccount(input: { id?: string; values: Fields; active: 
   if(input.values.dailyLimit === undefined)data.dailyLimit=String(old?.dailyLimit??150);
   if(input.values.dkimSelector === undefined)data.dkimSelector=old?.dkimSelector??"";
   const errors = validate("smtp", data, old?.password && sameConnection ? ["password"] : []);
+  const assignment = parseSmtpAssignment(data.assignment, !!old);
+  if (!assignment) errors.assignment = "Bir kategori veya sistem raporu hesabı seçin.";
   if (requiresEncryptedSmtp() && !encryptedSmtp(data.security)) errors.security = "Canlı sistemde SSL/TLS veya STARTTLS zorunludur.";
   if (!data.password && old && !sameConnection) errors.password = "Bağlantı bilgisi değişti. Bu sunucu için şifreyi girin.";
   if (Object.keys(errors).length) return { errors };
+  if (!assignment) return {errors:{assignment:"Kullanım alanını seçin."}};
   if (old && input.version !== old.updatedAt.toISOString()) return { error: "Hesap değişti. Listeyi yenileyip tekrar deneyin." };
+  const identity={fromEmail:data.fromEmail,host:data.host,username:data.username};
+  const assignmentIssue = await assignmentError(prisma,assignment,identity,old?.id);
+  if (assignmentIssue) return {errors:{assignment:assignmentIssue}};
 
   const id = old?.id || randomUUID();
   const password = data.password || accountPassword(old!);
@@ -85,7 +124,8 @@ export async function editAccount(input: { id?: string; values: Fields; active: 
     // A test of unsaved credentials describes the draft only.
     if (old && sameConnection && !data.password && old.name === data.name && old.fromName === data.fromName &&
         old.fromEmail === data.fromEmail && (old.replyTo || "") === data.replyTo && old.active === input.active &&
-        old.dailyLimit === Number(data.dailyLimit) && (old.dkimSelector || "") === data.dkimSelector) {
+        old.dailyLimit === Number(data.dailyLimit) && (old.dkimSelector || "") === data.dkimSelector &&
+        assignmentValue(old) === data.assignment) {
       const [saved] = await prisma.smtpAccount.updateManyAndReturn({
         where: { id, updatedAt: old.updatedAt }, data: result, select: { updatedAt: true },
       });
@@ -97,25 +137,38 @@ export async function editAccount(input: { id?: string; values: Fields; active: 
   const account = {
     dailyLimit:Number(data.dailyLimit), dkimSelector:data.dkimSelector, name: data.name, fromName: data.fromName, fromEmail: data.fromEmail, replyTo: data.replyTo || null,
     ...connection, password: data.password ? encryptSecret(password, "smtp." + id) : old!.password,
-    active: input.active, ...result,
+    active: input.active, systemRole: assignment.systemRole, ...result,
   };
   const saved = await prisma.$transaction(async tx => {
     await tx.$queryRaw`SELECT id FROM bulk_policy WHERE id=1 FOR UPDATE`;
+    const issue = await assignmentError(tx,assignment,identity,id);
+    if (issue) return {errors:{assignment:issue}};
+    const changedAssignment = !old || assignmentValue(old) !== data.assignment;
+    if (old && (changedAssignment || !sameConnection || old.fromEmail !== data.fromEmail || old.fromName !== data.fromName) && await accountInUse(tx,id))
+      return {error:"Bu hesap bekleyen veya devam eden bir mailing’de kullanılıyor. Gönderim bitmeden kategori veya gönderici kimliği değiştirilemez."};
     if(old) {
       const write=await tx.smtpAccount.updateMany({where:{id,updatedAt:old.updatedAt},data:account});
-      if(!write.count)return false;
+      if(!write.count)return {error:"Hesap değişti. Listeyi yenileyin."};
     } else await tx.smtpAccount.create({data:{id,...account}});
+    if (changedAssignment) {
+      await tx.businessCategory.updateMany({where:{smtpAccountId:id},data:{smtpAccountId:null}});
+      if (assignment.categoryId) {
+        await tx.businessCategory.update({where:{id:assignment.categoryId},data:{smtpAccountId:id}});
+      }
+      await tx.bulkAudit.create({data:{actor,action:"ACCOUNT_ASSIGNMENT",detail:{id,before:old?assignmentValue(old):null,after:data.assignment}}});
+    }
     if(!old || old.dailyLimit!==account.dailyLimit) await tx.bulkAudit.create({data:{actor,action:"ACCOUNT_LIMIT",detail:{id,before:old?.dailyLimit??null,after:account.dailyLimit}}});
-    return true;
+    return {saved:true};
   });
-  if(!saved)return {error:"Hesap değişti. Listeyi yenileyin."};
+  if(!("saved" in saved))return saved;
   return { saved: true, id, test: checked };
 }
 
 export async function deleteAccount(id: string) {
   return prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM bulk_policy WHERE id=1 FOR UPDATE`;
     await tx.$queryRaw`SELECT id FROM smtp_accounts WHERE id = ${id} FOR UPDATE`;
-    if (await tx.bulkJob.count({where:{state:{in:["QUEUED","DISPATCHING"]},run:{accountIds:{has:id}}}}) || await tx.campaign.count({ where: { smtpAccountId: id, status: "SENDING" } })) {
+    if (await accountInUse(tx,id)) {
       return { error: "Bu hesap devam eden veya duraklatılmış bir mailing’de kullanılıyor. Önce mailingi bitirin." };
     }
     await tx.smtpAccount.deleteMany({ where: { id } });
@@ -123,9 +176,9 @@ export async function deleteAccount(id: string) {
   });
 }
 
-export function activeSenders() {
+export function activeSenders(categoryId: string) {
   return prisma.smtpAccount.findMany({
-    where: { active: true }, select: { id: true, name: true, fromEmail: true, updatedAt: true },
+    where: { active: true, systemRole:null, category:{is:{id:categoryId}} }, select: { id: true, name: true, fromEmail: true, updatedAt: true },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   });
 }

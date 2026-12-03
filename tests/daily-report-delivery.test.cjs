@@ -125,6 +125,7 @@ test("mail transport distinguishes preparation and known rejection from ambiguou
         smtpDelivery:{create:async()=>delivery,update:async args=>{updates.push(args.data.status);}},
       }},
       "@/lib/crm-reset-maintenance":{crmResetPaused:async()=>false},
+      "@/lib/integrations/smtp-assignment":load("lib/integrations/smtp-assignment.ts",{}),
       "./SmtpService":{
         accountPassword:()=>{if(failAt==="decrypt")throw Error("fixture decrypt"); return "fixture";},
         createMailTransport:()=>{

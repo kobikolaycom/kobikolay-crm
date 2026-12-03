@@ -4,6 +4,8 @@ import { tabs } from "@/lib/integrations/fields";
 import { deleteAccount, editAccount, publicAccountFields } from "@/services/SmtpService";
 import { editIntegration, readIntegration } from "@/services/IntegrationService";
 import { SystemSettingService } from "@/services/SystemSettingService";
+import { businessCategoryOrder } from "@/services/BusinessCategoryService";
+import { crmResetPaused, crmResetResponse } from "@/lib/crm-reset-maintenance";
 
 async function authorize() {
   const id = (await auth())?.user?.id;
@@ -21,10 +23,14 @@ export async function GET(request: Request) {
   const tab = tabs.find(t => t.id === new URL(request.url).searchParams.get("tab"));
   if (!tab) return Response.json({ error: "Bir entegrasyon seçin." }, { status: 400 });
   try {
-    const data = tab.id === "smtp"
-      ? { accounts: (await prisma.smtpAccount.findMany({ select: { ...publicAccountFields, password: true }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] }))
-          .map(({ password, ...account }) => ({ ...account, hasPassword: Boolean(password) })) }
-      : await readIntegration(tab.id);
+    let data;
+    if (tab.id === "smtp") {
+      const [accounts,categories]=await Promise.all([
+        prisma.smtpAccount.findMany({select:{...publicAccountFields,password:true},orderBy:[{createdAt:"asc"},{id:"asc"}]}),
+        prisma.businessCategory.findMany({select:{id:true,name:true,smtpAccountId:true},orderBy:businessCategoryOrder}),
+      ]);
+      data={accounts:accounts.map(({password,...account})=>({...account,hasPassword:Boolean(password)})),categories};
+    } else data=await readIntegration(tab.id);
     return Response.json(data, { headers: { "Cache-Control": "private, no-store" } });
   } catch {
     return Response.json({ error: "Entegrasyon bilgileri yüklenemedi." }, { status: 503 });
@@ -43,6 +49,7 @@ export async function POST(request: Request) {
     const tab = tabs.find(t => t.id === body.tab);
     const invalid = () => Response.json({ error: "Geçersiz istek." }, { status: 400 });
     if (!tab) return invalid();
+    if (tab.id === "smtp" && await crmResetPaused()) return crmResetResponse();
     if (tab.id === "smtp" && body.action === "delete" && typeof body.id === "string" && body.id) {
       const result = await deleteAccount(body.id);
       return Response.json(result, { status: "error" in result ? 409 : 200 });

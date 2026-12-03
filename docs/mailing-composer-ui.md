@@ -4,7 +4,7 @@
 
 `MailingComposer.tsx` var olan Radix dialog ve menü parçaları, CRM Button/Label bileşenleri ve Lucide ikonlarıyla yenilendi. Masaüstü genişliği 780 px, köşe yarıçapı 16 px, ana seçim alanları ve footer butonları 48 px. Mobil ve tablette modal ekran sınırları içinde kalır; içerik ayrı kaydırılırken başlık ve alt işlemler sabit kalır. Stil değişiklikleri yalnızca ilgili bileşenlerdedir; global CSS ve diğer ekranların tasarımı değişmemiştir.
 
-Kategori kartındaki firma sayısı `/api/mailings` üzerinden veritabanından gelir ve silinmiş kayıtları içermez. Şablonlar seçili kategoriyle, gönderici hesapları aktif SMTP kayıtlarıyla sınırlıdır. Tek seçenek otomatik seçilir; birden fazla aktif gönderici seçme desteği korunur.
+Kategori kartındaki firma sayısı `/api/mailings` üzerinden veritabanından gelir ve silinmiş kayıtları içermez. Şablonlar seçili kategoriyle sınırlıdır. SMTP ayarında her hesap tek kategoriye veya ayrı Sistem kullanımına atanır. Kategorinin tek aktif hesabı otomatik gelir; mailing penceresinden değiştirilemez. Atamasız ve pasif hesaplar gönderimde kullanılmaz.
 
 Eksik şablonda iki ayrı bağlantı vardır:
 
@@ -17,7 +17,7 @@ SMTP ayarları mevcut entegrasyon ekranına yönlendirir. Bağlantılar ayrı se
 
 `MailingRecipientPreview` seçili firma sayısı, biçimsel olarak geçerli e-posta adresli firma sayısı, mevcut güvenlik kontrollerinden geçen alıcı sayısı ve atlanacak firma sayısını ayrı gösterir. Gerçek uygunluk, gönderim planı, hesap/kategori, şablon, gönderen, önceden bekleyen kuyruk ve atlama gerekçeleri mevcut sunucu sonuçlarından alınır.
 
-Şablon/aktif gönderici seçilmeden önizleme, uygun alıcı ve geçerli önizleme olmadan onay yapılamaz. Pasif eylemin gerekçesi footer'da yazılıdır. Mevcut güvenlik kilidi, limitler, tekrar gönderim engeli, yetkilendirme, sunucu onay imzası ve kuyruk işlemleri değiştirilmemiştir. İstemci işlem kilidi çift tıklamayı engeller; aynı önizlemenin yeniden onay denenmesinde aynı işlem kimliği kullanılır.
+Şablon ve kategoriye atanmış aktif gönderici olmadan önizleme, uygun alıcı ve geçerli önizleme olmadan onay yapılamaz. Pasif eylemin gerekçesi footer'da yazılıdır. Mevcut güvenlik kilidi, limitler, tekrar gönderim engeli, yetkilendirme ve sunucu onay imzası korunur. Önizleme, onay, kuyruk rezervasyonu ve SMTP teslimi sırasında aynı kategorinin atanmış tek hesabı doğrulanır. Eski uyumsuz kuyruklar başka hesaba geçirilmez. İstemci işlem kilidi çift tıklamayı engeller; aynı önizlemenin yeniden onay denenmesinde aynı işlem kimliği kullanılır.
 
 ## İlgili dosyalar
 
@@ -38,14 +38,14 @@ Veritabanı şeması veya yeni ortam değişkeni/bağımlılık gerekmez.
 
 Tarayıcı testleri yalnızca localhost `mailing_modal_fixture` veritabanı ve yerel Next production build ile çalışır. Fixture SMTP bağlantısı sadece loopback doğrulamaya izin verir, bütün mesaj teslimlerini reddeder. Gönderim onayının istemci davranışı tarayıcıda kesilen test isteğiyle doğrulanır; gerçek kuyruk çağrısı yapılmaz. Sunucu gönderim regresyonları ayrı `bulk_test` veritabanı ve sahte SMTP sunucusunda çalışır.
 
-Test kapsamı: 1440, 768 ve 390 px; iki eksik yapılandırma, şablon ve SMTP ekleme; mevcut şablon atama/kopyalama; otomatik yenileme; pasif SMTP hesabının dışlanması; çoklu hesap seçimi; uygun/geçerli/atlanan firma sayıları; sıfır uygun alıcı; şablon seçimi; eski önizleme geçersizleşmesi; duraklatma; çift tıklama ve aynı işlem kimliğiyle yeniden deneme; kategori erişim yetkisi.
+Test kapsamı: 1440, 768 ve 390 px; iki eksik yapılandırma, şablon ve SMTP ekleme; mevcut şablon atama/kopyalama; otomatik yenileme; pasif ve diğer kategoriye ait SMTP hesaplarının dışlanması; otomatik tek gönderici; uygun/geçerli/atlanan firma sayıları; sıfır uygun alıcı; şablon seçimi; eski önizleme geçersizleşmesi; duraklatma; çift tıklama ve aynı işlem kimliğiyle yeniden deneme; kategori erişim yetkisi.
 
 | Doğrulama | Sonuç |
 | --- | --- |
 | Masaüstü 780 px, tablet 768 px, mobil 390 px | Geçti; 16 px radius, 48 px alt butonlar, içerik taşması yok |
 | Eksik şablon, eksik SMTP, ikisi eksik, tam yapılandırma | Geçti |
 | Gerçek oluşturma, atama, kaynak şablon korunması, SMTP kaydı ve otomatik yenileme | Geçti |
-| Birden fazla şablon/SMTP seçimi, pasif hesap dışlama, değişiklikte eski onay iptali | Geçti |
+| Birden fazla şablon seçimi, kategoriye ait tek SMTP, pasif hesap dışlama, değişiklikte eski onay iptali | Geçti |
 | Veritabanı sayaçları | Geçti; 4 kayıt (silinmiş firma hariç), 3 geçerli adresli firma, 2 uygun ve 2 atlanan |
 | Sıfır uygun alıcı ve duraklatma | Geçti; onay pasif ve gerekçesi görünür |
 | İstemci onay/loading/çift tıklama/aynı kimlikle yeniden deneme | Geçti; kesilen test isteği, gerçek kuyruk yok |
