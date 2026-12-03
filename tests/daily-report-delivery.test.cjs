@@ -130,6 +130,66 @@ test("a known SMTP failure gets one retry; ambiguous delivery and lost claims ne
   assert.equal(retry.messages.length,2);
 });
 
+test("rescheduling a confirmed failed daily report to 23:59 allows one fresh delivery with its prior errors retained", async t=>{
+  const old=process.env.VERCEL_ENV;
+  t.after(()=>{if(old===undefined) delete process.env.VERCEL_ENV; else process.env.VERCEL_ENV=old;});
+  process.env.VERCEL_ENV="production";
+  const f=fixture();
+  f.state.failures=[new f.MailDeliveryError("Sistem SMTP hesabı atanmadı.",true),new f.MailDeliveryError("Sistem SMTP hesabı atanmadı.",true)];
+  assert.equal((await f.processDailyReport(day,clock())).state,"retry");
+  assert.equal((await f.processDailyReport(day,clock(60))).state,"failed");
+  const stale=f.queue[0];
+  const saved=clock(23*3600+30*60)();
+  f.state.time="23:59";f.state.revision=saved.toISOString();
+  f.queue.length=0;
+  await f.scheduleDailyReports(saved);
+  const event=f.queue.find(item=>item.day===day);
+  assert.equal(event.delaySeconds,29*60);
+  const due=23*3600+59*60;
+  assert.equal((await f.processDailyReport(day,clock(due),stale.plan)).state,"superseded");
+  assert.equal((await f.processDailyReport(day,clock(due-1),event.plan)).state,"scheduled");
+  assert.equal(f.messages.length,2);
+  // A queue callback may run after midnight. It still describes the original day.
+  await Promise.all([f.processDailyReport(day,clock(due+120),event.plan),f.processDailyReport(day,clock(due+120),event.plan)]);
+  assert.equal(f.messages.length,3);
+  assert.equal((await f.processDailyReport(day,clock(due+300),event.plan)).state,"sent");
+  assert.equal(f.messages.length,3);
+  const savedRun=JSON.parse(f.journal.get(day).value);
+  assert.equal(savedRun.previousAttempts,2);
+  assert.equal(savedRun.attempts,1);
+  assert.equal(savedRun.errors.length,2);
+  assert.deepEqual(f.periods.at(-1).map(d=>d.toISOString()),["2026-11-30T21:00:00.000Z","2026-12-01T21:00:00.000Z"]);
+});
+
+test("the new schedule still has only two attempts and cannot reopen sent or uncertain reports", async t=>{
+  const old=process.env.VERCEL_ENV;
+  t.after(()=>{if(old===undefined) delete process.env.VERCEL_ENV; else process.env.VERCEL_ENV=old;});
+  process.env.VERCEL_ENV="production";
+  for (const status of ["sent","uncertain","failed"]) {
+    const f=fixture();
+    f.journal.set(day,{value:JSON.stringify({status,token:"legacy",attempts:2,timestamp:+clock(60)(),recipient:f.state.email,errors:status==="sent"?[]:["Önceki kayıt"]})});
+    const saved=clock(23*3600)();
+    const due=23*3600+59*60;
+    f.state.time="23:59";f.state.revision=saved.toISOString();
+    await f.scheduleDailyReports(saved);
+    const event=f.queue.find(item=>item.day===day);
+    if(status!=="failed"){
+      assert.equal((await f.processDailyReport(day,clock(due),event.plan)).state,status);
+      assert.equal(f.messages.length,0);
+      continue;
+    }
+    f.state.failures=[new f.MailDeliveryError("SMTP reddi",true),new f.MailDeliveryError("SMTP reddi",true)];
+    assert.equal((await f.processDailyReport(day,clock(due),event.plan)).state,"retry");
+    assert.equal((await f.processDailyReport(day,clock(due+60),event.plan)).state,"failed");
+    assert.equal((await f.processDailyReport(day,clock(due+300),event.plan)).state,"failed");
+    assert.equal(f.messages.length,2);
+    const journal=JSON.parse(f.journal.get(day).value);
+    assert.equal(journal.attempts,2);
+    assert.equal(journal.previousAttempts,2);
+    assert.equal(journal.errors.length,3);
+  }
+});
+
 test("preview only permits an explicit test to the configured recipient, and never uses live report data", async t=>{
   const old = process.env.VERCEL_ENV; t.after(()=>{ if(old === undefined) delete process.env.VERCEL_ENV; else process.env.VERCEL_ENV=old; });
   process.env.VERCEL_ENV="preview";
