@@ -10,6 +10,7 @@ import { revalidatePath } from "next/cache";
 import { AgencyStatus,type ActivityType, type CallStatus, type ChannelType } from "@prisma/client";
 import { requireAgencyActor,requireAgencyMembership } from "@/lib/agency-access";
 import { requireCrmWrites } from "@/lib/crm-reset-maintenance";
+import { istanbulDateOnly } from "@/lib/turkey-date";
 import { addWorkspaceNote,attachWorkspaceBusiness } from "@/services/BusinessWorkspaceService";
 import { ensureBusinessForAgency,lockBusinessIdentities,writeSharedBusiness } from "@/services/BusinessIdentityService";
 
@@ -35,7 +36,7 @@ export async function createActivityAction(data: {
     data.agencyId,
     data.type,
     data.content,
-    data.dueDate ? new Date(data.dueDate) : undefined,
+    data.dueDate ? istanbulDateOnly(data.dueDate) : undefined,
     actor.id,
     data.assignedToId || actor.id,
     data.callStatus

@@ -11,6 +11,7 @@ import { OperationTable } from "@/components/reports/OperationTable";
 import { reportPageSelection } from "@/lib/report-access";
 import { emptyReportFilters, reportHref, typeLabels, type OperationType } from "@/lib/report-params";
 import { getDashboardReport } from "@/services/category-report";
+import { turkeyDate } from "@/lib/agency-labels";
 
 export const dynamic = "force-dynamic";
 const trDate = (value: string) => new Date(value).toLocaleString("tr-TR", { timeZone: "Europe/Istanbul" });
@@ -58,7 +59,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
         <div className="divide-y xl:max-h-[380px] xl:overflow-y-auto">
           {!tasks.length && <p className="p-10 text-center text-muted-foreground">Bu kategoride bekleyen görev yok.</p>}
           {tasks.map(task => <Link prefetch={false} href={`/agents/${encodeURIComponent(task.agencyId)}`} key={task.id} className="block p-4 hover:bg-slate-50" data-testid="report-task">
-            <p className="text-xs font-semibold text-primary break-words">{typeLabels[task.type as OperationType] || task.type} · {task.companyName}</p><p className="text-sm font-medium mt-1 break-words">{task.content}</p><p className="text-xs text-muted-foreground flex gap-1 items-center mt-1"><Clock size={12} className="shrink-0" /> {task.dueDate ? trDate(task.dueDate) : "Tarih yok"} {task.assignedName ? ` · ${task.assignedName}` : ""}</p>
+            <p className="text-xs font-semibold text-primary break-words">{typeLabels[task.type as OperationType] || task.type} · {task.companyName}</p><p className="text-sm font-medium mt-1 break-words">{task.content}</p><p className="text-xs text-muted-foreground flex gap-1 items-center mt-1"><Clock size={12} className="shrink-0" /> {task.dueDate ? turkeyDate(task.dueDate) : "Tarih yok"} {task.assignedName ? ` · ${task.assignedName}` : ""}</p>
           </Link>)}
         </div>
       </section>

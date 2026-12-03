@@ -10,6 +10,8 @@ export const callLabels:Record<string,string> = {
   none:"Henüz aranmadı",unknown:"Sonuç kaydedilmedi",REACHED:"Ulaşıldı",NO_ANSWER:"Cevap yok",
   BUSY:"Meşgul",WRONG_NUMBER:"Yanlış numara",GOOD:"İyi",NORMAL:"Tekrar aranacak",BAD:"Olumsuz",
 };
+export const callOutcomeOptions = (["REACHED","NO_ANSWER","BUSY","WRONG_NUMBER","GOOD","NORMAL","BAD"] as const)
+  .map(value => ({ value, label: callLabels[value] }));
 export const agencyStatusLabels:Record<string,string> = {
   ACTIVE:"Aktif",PASSIVE:"Pasif",LEAD:"Potansiyel",BLOCKED:"Engelli",REJECTED:"Reddedildi",DELETED:"Silindi",
 };

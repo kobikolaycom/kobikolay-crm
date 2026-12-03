@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { auth } from "@/auth";
 import prisma from "@/lib/prisma";
 import { businessCategoryOrder } from "@/services/BusinessCategoryService";
-import { categoryParameter, requireCategoryParameter, ReportInputError, type ReportKind } from "@/lib/report-params";
+import { categoryParameter, requireCategoryParameter, ReportInputError, type ReportPageKind } from "@/lib/report-params";
 
 export class ReportAccessError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -66,7 +66,7 @@ export async function requireReportCategory(rawId: unknown, exportRequired = fal
   return authorizeReportCategory(await getReportAccess(), rawId, exportRequired);
 }
 
-export async function reportPageSelection(rawId: unknown, kind: ReportKind, showNotice: boolean) {
+export async function reportPageSelection(rawId: unknown, kind: ReportPageKind, showNotice: boolean) {
   const [access, categories] = await Promise.all([getReportAccess(), getReportCategories()]);
   const id = categoryParameter(rawId);
   const selected = categories.find(category => category.id === id);

@@ -9,7 +9,7 @@ const ReportCategoryContext = createContext<string | null>(null);
 export function ReportCategoryProvider({ children }: { children: ReactNode }) {
   const path = usePathname();
   const search = useSearchParams();
-  const onReport = path === "/dashboard" || path === "/activities";
+  const onReport = path === "/dashboard" || path === "/activities" || path === "/calendar";
   const raw = categoryParameter(search.get(REPORT_CATEGORY_PARAM));
   // Report pages validate the ID against current permissions and redirect invalid URLs.
   // Persistent layouts cannot prevent a newly created or granted category from being shared.

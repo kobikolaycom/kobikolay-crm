@@ -20,6 +20,7 @@ import {
   LogOut,
   FileText,
   ClipboardList,
+  CalendarDays,
   Search
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -38,6 +39,7 @@ const navItems = [
   ...(messagingEnabled ? [{ name: "Mesajlar", href: "/inbox", icon: MessageSquare }] : []),
   { name: "Mail Şablonları", href: "/mail-sablonlari", icon: FileText },
   { name: "İşlem Geçmişi", href: "/activities", icon: ClipboardList },
+  { name: "Takvim", href: "/calendar", icon: CalendarDays },
   { name: "Kategoriler", href: "/categories", icon: Briefcase },
   { name: "Ayarlar", href: "/settings", icon: Settings },
 ];
@@ -52,9 +54,9 @@ export function Sidebar({ logoUrl: defaultLogo, categories = [], canDiscover = f
   if(menuPath!==pathname){setMenuPath(pathname);setIsMobileOpen(false);}
   const categoryId = useSearchParams().get("categoryId");
   const reportCategoryId = useReportCategory();
-  const selectedId = pathname === "/agents" ? categoryId : ["/dashboard", "/activities"].includes(pathname) ? reportCategoryId : null;
+  const selectedId = pathname === "/agents" ? categoryId : ["/dashboard", "/activities", "/calendar"].includes(pathname) ? reportCategoryId : null;
   const logoUrl = categories.find(category => category.id === selectedId)?.logoUrl || defaultLogo;
-  const navigationHref = (path: string) => path === "/dashboard" || path === "/activities" ? reportHref(path, reportCategoryId) : path;
+  const navigationHref = (path: string) => path === "/dashboard" || path === "/activities" || path === "/calendar" ? reportHref(path, reportCategoryId) : path;
   const visibleNavItems=navItems.filter(item=>item.href!=="/business-discovery"||canDiscover);
 
   const toggleSidebar = () => setIsCollapsed(!isCollapsed);

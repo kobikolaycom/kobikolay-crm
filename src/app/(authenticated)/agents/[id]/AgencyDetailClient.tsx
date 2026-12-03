@@ -26,8 +26,8 @@ import {
   RotateCcw, Info, Save, X,
   User, Tag, Calendar, Eye, MailX, ChevronDown
 } from "lucide-react";
-import { format } from "date-fns";
-import { tr } from "date-fns/locale";
+import { callLabels, callOutcomeOptions, turkeyDate } from "@/lib/agency-labels";
+import { istanbulDayKey, shiftDay, nextMonday } from "@/lib/turkey-date";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { AgencyWithRelations } from "@/types";
@@ -61,13 +61,7 @@ const channelConfig: Record<ChannelType, { label: string; icon: string; color: s
 };
 
 // ─── Status Badge ───
-const callStatusOptions: ReadonlyArray<{ value: CallStatus; label: string }> = [
-  { value: "REACHED", label: "✅ Ulaşıldı" },
-  { value: "NO_ANSWER", label: "📵 Cevap Yok" },
-  { value: "BUSY", label: "⏳ Meşgul" },
-  { value: "WRONG_NUMBER", label: "❌ Yanlış Numara" },
-  { value: "NORMAL", label: "🔄 Tekrar aranacak" },
-];
+const callStatusOptions = callOutcomeOptions;
 
 function statusBadge(status: string) {
   const map: Record<string, { label: string; cls: string }> = {
@@ -609,7 +603,7 @@ export function AgencyDetailClient({ agency, cardBusiness, notes, conversations:
                       <p className="text-sm font-medium text-slate-800">{task.content}</p>
                       {task.dueDate && (
                         <p className="text-xs text-amber-600 mt-1 flex items-center gap-1">
-                          <Clock size={10} /> {format(new Date(task.dueDate), "d MMM yyyy", { locale: tr })}
+                          <Clock size={10} /> {turkeyDate(task.dueDate)}
                         </p>
                       )}
                       {task.assignedTo && (
@@ -751,11 +745,11 @@ export function AgencyDetailClient({ agency, cardBusiness, notes, conversations:
                               </span>
                               {item.callStatus && (
                                 <Badge variant="outline" className="text-[9px] font-bold">
-                                  {item.callStatus === "REACHED" ? "✅ Ulaşıldı" : item.callStatus === "NO_ANSWER" ? "📵 Cevap Yok" : item.callStatus === "BUSY" ? "⏳ Meşgul" : item.callStatus === "WRONG_NUMBER" ? "❌ Yanlış Numara" : item.callStatus === "NORMAL" ? "🔄 Tekrar aranacak" : item.callStatus}
+                                  {callLabels[item.callStatus] || callLabels.unknown}
                                 </Badge>
                               )}
                               <span className="text-[10px] text-slate-400 font-medium ml-auto">
-                                {format(item.date, "d MMM yyyy HH:mm", { locale: tr })}
+                                {turkeyDate(item.date, true)}
                               </span>
                             </div>
                             <p className="text-sm text-slate-800 whitespace-pre-wrap leading-relaxed">{item.content}</p>
@@ -1036,7 +1030,7 @@ export function AgencyDetailClient({ agency, cardBusiness, notes, conversations:
                                   </div>
                                   <span className="text-[10px] font-medium text-slate-400 mt-1 px-1">
                                     {msg.senderName || (isAgent ? "Siz" : "Müşteri")} •{" "}
-                                    {format(new Date(msg.createdAt), "HH:mm", { locale: tr })}
+                                    {new Date(msg.createdAt).toLocaleTimeString("tr-TR", { timeZone: "Europe/Istanbul", hour: "2-digit", minute: "2-digit" })}
                                   </span>
                                 </div>
                               </div>
@@ -1160,7 +1154,7 @@ export function AgencyDetailClient({ agency, cardBusiness, notes, conversations:
                           {log.sentAt && (
                             <p className="text-xs text-slate-400 mt-1 flex items-center gap-1.5">
                               <Calendar size={11} />
-                              {format(new Date(log.sentAt), "d MMMM yyyy • HH:mm", { locale: tr })}
+                              {turkeyDate(log.sentAt, true)}
                             </p>
                           )}
 
@@ -1175,7 +1169,7 @@ export function AgencyDetailClient({ agency, cardBusiness, notes, conversations:
                                       🎯 Linke Tıklandı!
                                     </p>
                                     <p className="text-[10px] text-violet-500">
-                                      {format(new Date(log.clickedAt), "d MMMM yyyy • HH:mm", { locale: tr })}
+                                      {turkeyDate(log.clickedAt, true)}
                                     </p>
                                   </div>
                                 </div>
@@ -1187,7 +1181,7 @@ export function AgencyDetailClient({ agency, cardBusiness, notes, conversations:
                                       📬 E-posta Açıldı
                                     </p>
                                     <p className="text-[10px] text-blue-500">
-                                      {format(new Date(log.openedAt), "d MMMM yyyy • HH:mm", { locale: tr })}
+                                      {turkeyDate(log.openedAt, true)}
                                     </p>
                                   </div>
                                 </div>
@@ -1343,12 +1337,12 @@ export function AgencyDetailClient({ agency, cardBusiness, notes, conversations:
             <div className="space-y-2">
               <Label>Son Tarih</Label>
               <div className="flex gap-2">
-                <Input type="date" value={taskDueDate} onChange={(e) => setTaskDueDate(e.target.value)} min={new Date().toISOString().split('T')[0]} className="rounded-xl flex-1" />
+                <Input type="date" value={taskDueDate} onChange={(e) => setTaskDueDate(e.target.value)} min={istanbulDayKey()} className="rounded-xl flex-1" />
               </div>
               <div className="flex gap-1.5">
-                <Button type="button" size="sm" variant="outline" className="text-xs h-7 px-2.5 rounded-lg" onClick={() => { const d = new Date(); setTaskDueDate(d.toISOString().split('T')[0]); }}>Bugün</Button>
-                <Button type="button" size="sm" variant="outline" className="text-xs h-7 px-2.5 rounded-lg" onClick={() => { const d = new Date(); d.setDate(d.getDate() + 1); setTaskDueDate(d.toISOString().split('T')[0]); }}>Yarın</Button>
-                <Button type="button" size="sm" variant="outline" className="text-xs h-7 px-2.5 rounded-lg" onClick={() => { const d = new Date(); const day = d.getDay(); const diff = day === 0 ? 1 : 8 - day; d.setDate(d.getDate() + diff); setTaskDueDate(d.toISOString().split('T')[0]); }}>Pazartesi</Button>
+                <Button type="button" size="sm" variant="outline" className="text-xs h-7 px-2.5 rounded-lg" onClick={() => setTaskDueDate(istanbulDayKey())}>Bugün</Button>
+                <Button type="button" size="sm" variant="outline" className="text-xs h-7 px-2.5 rounded-lg" onClick={() => setTaskDueDate(shiftDay(istanbulDayKey(), 1))}>Yarın</Button>
+                <Button type="button" size="sm" variant="outline" className="text-xs h-7 px-2.5 rounded-lg" onClick={() => setTaskDueDate(nextMonday(istanbulDayKey()))}>Pazartesi</Button>
               </div>
             </div>
           </div>
@@ -1380,12 +1374,12 @@ export function AgencyDetailClient({ agency, cardBusiness, notes, conversations:
             <div className="space-y-2">
               <Label>Tarih *</Label>
               <div className="flex gap-2">
-                <Input type="date" value={reminderDate} onChange={(e) => setReminderDate(e.target.value)} min={new Date().toISOString().split('T')[0]} className="rounded-xl flex-1" />
+                <Input type="date" value={reminderDate} onChange={(e) => setReminderDate(e.target.value)} min={istanbulDayKey()} className="rounded-xl flex-1" />
               </div>
               <div className="flex gap-1.5">
-                <Button type="button" size="sm" variant="outline" className="text-xs h-7 px-2.5 rounded-lg" onClick={() => { const d = new Date(); setReminderDate(d.toISOString().split('T')[0]); }}>Bugün</Button>
-                <Button type="button" size="sm" variant="outline" className="text-xs h-7 px-2.5 rounded-lg" onClick={() => { const d = new Date(); d.setDate(d.getDate() + 1); setReminderDate(d.toISOString().split('T')[0]); }}>Yarın</Button>
-                <Button type="button" size="sm" variant="outline" className="text-xs h-7 px-2.5 rounded-lg" onClick={() => { const d = new Date(); const day = d.getDay(); const diff = day === 0 ? 1 : 8 - day; d.setDate(d.getDate() + diff); setReminderDate(d.toISOString().split('T')[0]); }}>Pazartesi</Button>
+                <Button type="button" size="sm" variant="outline" className="text-xs h-7 px-2.5 rounded-lg" onClick={() => setReminderDate(istanbulDayKey())}>Bugün</Button>
+                <Button type="button" size="sm" variant="outline" className="text-xs h-7 px-2.5 rounded-lg" onClick={() => setReminderDate(shiftDay(istanbulDayKey(), 1))}>Yarın</Button>
+                <Button type="button" size="sm" variant="outline" className="text-xs h-7 px-2.5 rounded-lg" onClick={() => setReminderDate(nextMonday(istanbulDayKey()))}>Pazartesi</Button>
               </div>
             </div>
           </div>
@@ -1411,7 +1405,7 @@ export function AgencyDetailClient({ agency, cardBusiness, notes, conversations:
             <div className="bg-slate-50 rounded-xl p-3 text-sm">
               <p className="font-medium">{completingTask.content}</p>
               {completingTask.dueDate && (
-                <p className="text-xs text-muted-foreground mt-1">Son tarih: {new Date(completingTask.dueDate).toLocaleString("tr-TR")}</p>
+                <p className="text-xs text-muted-foreground mt-1">Son tarih: {turkeyDate(completingTask.dueDate)}</p>
               )}
             </div>
           )}

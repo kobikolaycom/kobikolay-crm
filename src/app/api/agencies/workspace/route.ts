@@ -4,6 +4,7 @@ import { agencyCategory, requireAgencyActor, requireAgencyMembership, AgencyAcce
 import { agencyApiError,agencyJson } from "@/lib/agency-api";
 import { requireCrmWrites } from "@/lib/crm-reset-maintenance";
 import { stageLabels,getAgencyDateError } from "@/lib/agency-list-params";
+import { istanbulDateOnly } from "@/lib/turkey-date";
 import { normalizeAgencyPreferences } from "@/lib/agency-workspace-preferences";
 import { ActivityService } from "@/services/ActivityService";
 import {
@@ -112,7 +113,7 @@ export async function POST(request:Request) {
       if (dateError) throw new AgencyAccessError(400,dateError);
       if (data.assignedToId && !await prisma.user.findFirst({where:{id:data.assignedToId,isActive:true},select:{id:true}}))
         throw new AgencyAccessError(400,"Etkin temsilci seçin.");
-      await ActivityService.createActivity(data.agencyId,"SELF_REMINDER",data.content,new Date(data.date+"T00:00:00+03:00"),actor.id,data.assignedToId||actor.id);
+      await ActivityService.createActivity(data.agencyId,"SELF_REMINDER",data.content,istanbulDateOnly(data.date),actor.id,data.assignedToId||actor.id);
     } else if (data.action==="complete") {
       const updated=await prisma.activity.updateMany({where:{id:data.taskId,agencyId:data.agencyId,status:"PENDING",type:{in:["SELF_REMINDER","TASK_ASSIGNMENT"]}},
         data:{status:"COMPLETED"}});
