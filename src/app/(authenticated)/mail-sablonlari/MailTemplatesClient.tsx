@@ -105,8 +105,8 @@ export function MailTemplatesClient({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [activeField, setActiveField] = useState<"subject" | "content">("content");
 
-  const insertPlaceholder = (placeholder: string) => {
-    if (activeField === "subject") {
+  const insertPlaceholder = (placeholder: string, targetField = activeField) => {
+    if (targetField === "subject") {
       const input = document.getElementById("form-subject") as HTMLInputElement;
       if (!input) {
         setFormSubject((prev) => prev + placeholder);
@@ -527,11 +527,11 @@ export function MailTemplatesClient({
                       <button
                         type="button"
                         onMouseDown={e => e.preventDefault()}
-                        onClick={() => insertPlaceholder("Sayın {{authorizedPerson}},\n\n")}
+                        onClick={() => insertPlaceholder("Merhaba {{companyName}} Ekibi,\n\n", "content")}
                         className="text-[11px] font-semibold bg-violet-50 hover:bg-violet-100 text-violet-700 border border-violet-200 transition-all rounded-lg px-2.5 py-1 flex items-center gap-1 cursor-pointer"
-                        title="Sayın Yetkili veya Sayın Ahmet Bey karşılama satırı ekler"
+                        title="Şirket adını kullanarak karşılama satırı ekler"
                       >
-                        👋 Karşılama (Sayın...)
+                        👋 Karşılama (Şirket Ekibi)
                       </button>
                       <button
                         type="button"
@@ -591,7 +591,7 @@ export function MailTemplatesClient({
                     onFocus={() => setActiveField("content")}
                     onClick={() => setActiveField("content")}
                   className="rounded-xl min-h-[180px] xl:min-h-[220px] font-mono text-sm leading-relaxed"
-                    placeholder="Sayın {{authorizedPerson}},&#10;&#10;Şablon içeriğinizi buraya yazın..."
+                    placeholder="Merhaba {{companyName}} Ekibi,&#10;&#10;Şablon içeriğinizi buraya yazın..."
                   />
                 </div>
 

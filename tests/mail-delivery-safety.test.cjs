@@ -8,9 +8,37 @@ test("mail opt-out links and plain-text alternative retain the recipient's opt-o
   assert.equal(new URL(links.visible).pathname,"/unsubscribe");
   assert.equal(new URL(links.oneClick).pathname,"/api/unsubscribe");
   assert.equal(new URL(links.oneClick).searchParams.get("jobId"),"fixture-job");
-  const content=renderBulkText("<p>Merhaba &amp; teşekkürler</p>",null,"Firma","sender@example.invalid",links.visible);
+  const content=renderBulkText("<p>Merhaba &amp; teşekkürler</p>","Firma","sender@example.invalid",links.visible);
   assert.ok(content.includes("Merhaba & teşekkürler"));
   assert.ok(content.includes(links.visible));
+});
+
+test("the template alone controls the opening greeting in both email formats", () => {
+  const utils = load("lib/utils.ts", {});
+  const {EmailTemplateService} = load("services/EmailTemplateService.ts", {
+    "@/lib/prisma": { default: {} }, "@/lib/utils": utils,
+  });
+  const {renderBulkText,renderBulkEmail,unsubscribeLinks} = load("lib/bulk/email.ts", {"@/lib/utils":utils});
+  const links = unsubscribeLinks("https://example.invalid","fixture-token","fixture-job");
+  const agency = { companyName: "Örnek & Turizm", authorizedPerson: "Örnek Yetkili", documentNo: "42", unsubscribeToken: "fixture-token" };
+  for (const source of [
+    "Merhaba {{companyName}} Ekibi,\n\nTanıtım metni.",
+    "<p>Merhaba {{companyName}} Ekibi,</p><p>Tanıtım metni.</p>",
+  ]) {
+    const body = EmailTemplateService.parseTemplate(source,agency);
+    const html = renderBulkEmail(body,"Firma","sender@example.invalid",links.visible);
+    const plain = renderBulkText(body,"Firma","sender@example.invalid",links.visible);
+    assert.ok(plain.startsWith("Merhaba Örnek & Turizm Ekibi,"));
+    assert.match(html, /<!-- Body -->[\s\S]*?Merhaba Örnek &amp; Turizm Ekibi,/);
+    for (const result of [html,plain]) {
+      assert.equal(result.match(/Merhaba /g)?.length,1);
+      assert.doesNotMatch(result,/Sayın Yetkili|Sayın Örnek Yetkili|\{\{companyName\}\}/);
+      assert.ok(result.includes("sender@example.invalid"));
+    }
+    assert.ok(plain.includes(links.visible));
+    assert.ok(html.includes(utils.escapeHtml(links.visible)));
+  }
+  assert.ok(renderBulkText("Doğrudan içerik","Firma","sender@example.invalid",links.visible).startsWith("Doğrudan içerik"));
 });
 
 test("marketing messages carry standard opt-out headers; internal reports do not", async () => {
