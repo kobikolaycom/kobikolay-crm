@@ -2,11 +2,40 @@
 
 import { useState, useEffect, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
+import Image from "next/image";
 import { errorMessage } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
-import { MailX, AlertTriangle, CheckCircle2, ShieldAlert, Loader2 } from "lucide-react";
+import { MailX, CheckCircle2, ShieldAlert, Loader2, ShieldCheck } from "lucide-react";
+
+const brands = [
+  { name: "Acente Yazılım", src: "/unsubscribe-brands/acente-yazilim.png", width: 1549, height: 168 },
+  { name: "Acente Muhasebe", src: "/unsubscribe-brands/acente-muhasebe.png", width: 900, height: 78 },
+  { name: "Kobi Seyahat", src: "/unsubscribe-brands/kobi-seyahat.png", width: 900, height: 183 },
+];
+
+function BrandFooter() {
+  return (
+    <footer className="w-full max-w-2xl text-center">
+      <div className="flex items-center justify-center gap-3 text-[11px] font-semibold uppercase tracking-[0.15em] text-slate-500">
+        <span className="h-px flex-1 bg-slate-200" aria-hidden="true" />
+        <span>Markalarımız</span>
+        <span className="h-px flex-1 bg-slate-200" aria-hidden="true" />
+      </div>
+      <div className="mt-4 flex flex-wrap justify-center gap-2.5 sm:gap-3">
+        {brands.map((brand) => (
+          <div key={brand.name} className="flex min-w-0 basis-[calc(50%-6px)] items-center justify-center rounded-xl border border-slate-200/80 bg-white px-3 py-4 sm:basis-[calc((100%-24px)/3)] sm:px-4 sm:py-5">
+            <Image src={brand.src} alt={brand.name} width={brand.width} height={brand.height} unoptimized className="h-8 w-full max-w-[168px] object-contain sm:h-10" />
+          </div>
+        ))}
+      </div>
+      <p className="mt-5 text-xs font-medium leading-relaxed text-slate-500">
+        © {new Date().getFullYear()} Kobi Kolay Yazılım Limited Şirketi · Tüm hakları saklıdır.
+      </p>
+    </footer>
+  );
+}
 
 function UnsubscribeContent() {
   const searchParams = useSearchParams();
@@ -82,9 +111,9 @@ function UnsubscribeForm({ token, jobId }: { token: string | null; jobId: string
 
   if (loading) {
     return (
-      <div className="flex flex-col items-center justify-center p-8 min-h-[300px]">
-        <Loader2 className="h-10 w-10 animate-spin text-primary mb-4" />
-        <p className="text-sm text-slate-500 font-medium animate-pulse">İşletme bilgileri doğrulanıyor...</p>
+      <div role="status" className="flex min-h-[320px] flex-col items-center justify-center p-8">
+        <Loader2 className="mb-4 h-8 w-8 animate-spin text-[#2866A7]" aria-hidden="true" />
+        <p className="text-sm font-medium text-slate-500">İşletme bilgileri doğrulanıyor...</p>
       </div>
     );
   }
@@ -92,13 +121,13 @@ function UnsubscribeForm({ token, jobId }: { token: string | null; jobId: string
   if (error && !success) {
     return (
       <div className="text-center p-6 sm:p-10">
-        <div className="w-16 h-16 rounded-2xl bg-red-50 text-red-500 flex items-center justify-center mx-auto mb-6 border border-red-100">
-          <ShieldAlert size={28} />
+        <div className="mx-auto mb-6 flex size-14 items-center justify-center rounded-2xl border border-red-100 bg-red-50 text-red-600">
+          <ShieldAlert size={26} aria-hidden="true" />
         </div>
         <h2 className="text-xl font-bold text-slate-900 mb-2">Bağlantı Hatası</h2>
         <p className="text-sm text-slate-500 leading-relaxed max-w-sm mx-auto mb-6">{error}</p>
-        <div className="text-xs text-muted-foreground bg-slate-50 p-3 rounded-xl border">
-          Destek veya manuel ayrılma talepleri için lütfen <strong>destek@acenteyazilim.com</strong> ile iletişime geçin.
+        <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm leading-relaxed text-slate-600">
+          Destek veya e-posta listesinden ayrılma talepleriniz için <a href="mailto:info@kobikolay.com" className="break-all font-semibold text-[#2866A7] underline underline-offset-4">info@kobikolay.com</a> adresinden bize ulaşabilirsiniz.
         </div>
       </div>
     );
@@ -106,45 +135,44 @@ function UnsubscribeForm({ token, jobId }: { token: string | null; jobId: string
 
   if (success) {
     return (
-      <div className="text-center p-6 sm:p-10 animate-in fade-in zoom-in duration-500">
-        <div className="w-16 h-16 rounded-2xl bg-emerald-50 text-emerald-500 flex items-center justify-center mx-auto mb-6 border border-emerald-100 shadow-sm">
-          <CheckCircle2 size={28} className="animate-bounce" />
+      <div role="status" className="p-6 text-center sm:p-10">
+        <div className="mx-auto mb-6 flex size-14 items-center justify-center rounded-2xl border border-emerald-100 bg-emerald-50 text-emerald-600">
+          <CheckCircle2 size={28} aria-hidden="true" />
         </div>
         <h2 className="text-xl font-bold text-slate-900 mb-2">Abonelikten Ayrıldınız</h2>
         <p className="text-sm text-slate-500 leading-relaxed max-w-md mx-auto mb-6">
-          <strong>{agencyData?.companyName || "İşletmeniz"}</strong> başarıyla e-posta listemizden çıkarılmıştır. 
-          Bundan sonra tarafınıza bilgilendirme, teklif veya tanıtım e-postası gönderilmeyecektir.
+          <strong className="break-words">{agencyData?.companyName || "İşletmeniz"}</strong> için e-posta listesinden ayrılma tercihiniz kaydedildi. Tanıtım ve kampanya e-postaları durduruldu.
         </p>
-        <p className="text-xs text-muted-foreground border-t pt-4">
-          Fikrinizi değiştirirseniz müşteri temsilcinizle iletişime geçerek listenize tekrar dahil olabilirsiniz.
+        <p className="border-t border-slate-200 pt-4 text-xs leading-relaxed text-slate-500">
+          Tercihinize saygı duyuyoruz. Bu sayfayı kapatabilirsiniz.
         </p>
       </div>
     );
   }
 
   return (
-    <div className="p-6 sm:p-10 animate-in fade-in duration-300">
-      <div className="flex items-center gap-3 mb-6">
-        <div className="w-12 h-12 rounded-2xl bg-violet-50 text-violet-600 flex items-center justify-center border border-violet-100 shadow-sm">
-          <MailX size={20} />
+    <div className="p-5 sm:p-8">
+      <div className="mb-6 flex items-center gap-3.5">
+        <div className="flex size-12 shrink-0 items-center justify-center rounded-2xl border border-blue-100 bg-blue-50 text-[#2866A7]">
+          <MailX size={23} aria-hidden="true" />
         </div>
         <div>
-          <h2 className="text-lg font-bold text-slate-900">E-posta Listesinden Çık</h2>
-          <p className="text-xs text-slate-500">Abonelik tercihlerinizi hızlıca güncelleyin.</p>
+          <h2 className="text-xl font-semibold tracking-tight text-slate-900">E-posta Listesinden Çık</h2>
+          <p className="mt-1 text-sm text-slate-500">Abonelik tercihlerinizi güncelleyin.</p>
         </div>
       </div>
 
-      <p className="text-sm text-slate-600 leading-relaxed mb-6">
-        Sayın <strong>{agencyData?.companyName}</strong> Yetkilisi,<br />
-        Gereksiz e-posta trafiği oluşturarak vaktinizi almak istemiyoruz. Tercihinizi onayladığınız takdirde e-posta listemizden derhal çıkarılacaksınız.
+      <p className="mb-6 break-words text-sm leading-relaxed text-slate-600">
+        Merhaba <strong className="font-semibold text-slate-900">{agencyData?.companyName}</strong>,<br />
+        Kobi Kolay ve markalarımızdan tanıtım e-postası almak istemiyorsanız aşağıdaki seçimi onaylayabilirsiniz.
       </p>
 
-      <form onSubmit={handleSubmit} className="space-y-6">
+      <form onSubmit={handleSubmit} className="space-y-5">
         <Label
           htmlFor="confirm"
           className={`flex items-start gap-3 p-4 rounded-xl border transition-all cursor-pointer select-none ${
-            confirmUnsubscribe 
-              ? "bg-violet-50/50 border-violet-200 ring-2 ring-violet-50" 
+            confirmUnsubscribe
+              ? "bg-blue-50/50 border-blue-300 ring-2 ring-blue-50"
               : "bg-slate-50/50 hover:bg-slate-50 border-slate-200"
           }`}
         >
@@ -152,30 +180,28 @@ function UnsubscribeForm({ token, jobId }: { token: string | null; jobId: string
             id="confirm" 
             checked={confirmUnsubscribe}
             onCheckedChange={(checked) => setConfirmUnsubscribe(checked === true)}
-            className="mt-0.5"
+            className="mt-0.5 size-5 border-slate-400 data-[state=checked]:border-[#2866A7] data-[state=checked]:bg-[#2866A7]"
           />
           <span className="grid gap-1">
             <span className="text-sm font-semibold text-slate-900 cursor-pointer">
               E-posta listesinden çıkmak istiyorum.
             </span>
-            <span className="text-xs text-slate-500 leading-relaxed">
-              Bu kutuyu işaretleyerek tarafınıza gönderilecek tüm bilgilendirme ve yazılım kampanya maillerini durdurmayı onaylıyorsunuz.
+            <span className="text-sm text-slate-500 leading-relaxed">
+              Bu tercihi onayladığınızda ilgili adresler için tanıtım ve kampanya e-postaları durdurulur.
             </span>
           </span>
         </Label>
 
-        <div className="bg-amber-50 border border-amber-100 rounded-xl p-4 text-xs text-amber-700 flex items-start gap-2.5">
-          <AlertTriangle size={15} className="mt-0.5 shrink-0" />
-          <span>
-            <strong>Lütfen Dikkat:</strong> Abonelikten ayrıldığınızda güncel teknolojilerimizden, özel indirim fırsatlarımızdan ve işletmenizin dijital altyapısını güçlendirecek kritik güncellemelerden haberdar olamayacaksınız.
-          </span>
+        <div className="flex items-start gap-2.5 rounded-lg bg-slate-50 px-3 py-3 text-xs leading-relaxed text-slate-600">
+          <ShieldCheck size={17} className="shrink-0 text-[#2866A7]" aria-hidden="true" />
+          <span>Tercihiniz güvenli şekilde kaydedilir. Ayrılmak için giriş yapmanız gerekmez.</span>
         </div>
 
-        <div className="flex flex-col sm:flex-row gap-2 pt-2">
+        <div className="flex flex-col gap-2.5 border-t border-slate-200 pt-5 sm:flex-row">
           <Button 
             type="submit" 
             disabled={submitting || !confirmUnsubscribe} 
-            className="flex-1 bg-violet-600 hover:bg-violet-700 text-white rounded-xl shadow-lg shadow-violet-100 py-6 text-sm font-bold gap-2"
+            className="h-12 flex-1 gap-2 rounded-xl bg-[#2866A7] px-4 font-semibold text-white shadow-none hover:bg-[#20578F] active:scale-100"
           >
             {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
             Aboneliği Sonlandır
@@ -184,7 +210,7 @@ function UnsubscribeForm({ token, jobId }: { token: string | null; jobId: string
             type="button" 
             variant="outline" 
             onClick={() => window.close()}
-            className="rounded-xl border-slate-200 text-slate-600 hover:bg-slate-50 py-6"
+            className="h-12 rounded-xl border-slate-200 px-5 text-slate-600 shadow-none hover:bg-slate-50 active:scale-100"
           >
             Sayfayı Kapat
           </Button>
@@ -196,31 +222,28 @@ function UnsubscribeForm({ token, jobId }: { token: string | null; jobId: string
 
 export default function UnsubscribePage() {
   return (
-    <div className="min-h-screen bg-slate-50/50 flex flex-col items-center justify-center p-4">
-      {/* Background Gradients for Modern Premium Vibe */}
-      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(124,58,237,0.05),transparent_50%),radial-gradient(ellipse_at_bottom_left,rgba(79,70,229,0.05),transparent_50%)] pointer-events-none" />
-      
-      <div className="w-full max-w-lg bg-white rounded-3xl border shadow-xl shadow-slate-100/50 overflow-hidden relative z-10">
-        {/* Brand Header */}
-        <div className="bg-gradient-to-r from-violet-600 to-indigo-600 p-6 text-center text-white">
-          <h1 className="font-extrabold text-lg tracking-tight">acenteyazılım.com</h1>
-          <p className="text-[10px] text-white/70 uppercase tracking-widest font-semibold mt-1">Dijital Teknoloji Partneriniz</p>
-        </div>
+    <main className="flex min-h-dvh flex-col items-center justify-center gap-7 bg-slate-50 px-4 py-8 sm:gap-8 sm:px-6 sm:py-12">
+      <div className="w-full max-w-2xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_8px_36px_rgba(15,23,42,0.06)]">
+        <header className="flex flex-col items-center gap-2 border-b border-slate-200 bg-white px-5 py-6 text-center sm:px-8 sm:py-7">
+          <h1 className="m-0">
+            <Image src="/unsubscribe-brands/kobi-kolay.png" alt="Kobi Kolay" width={299} height={65} unoptimized className="h-auto w-[196px] max-w-full" />
+          </h1>
+          <p className="text-xs font-medium text-slate-500">Kobi Kolay Yazılım Limited Şirketi</p>
+          <p className="text-sm font-semibold text-[#2866A7]">kobikolay.com</p>
+        </header>
 
         {/* Dynamic Content */}
         <Suspense fallback={
-          <div className="flex flex-col items-center justify-center p-8 min-h-[300px]">
-            <Loader2 className="h-10 w-10 animate-spin text-primary mb-4" />
-            <p className="text-sm text-slate-500 font-medium">Sayfa yükleniyor...</p>
+          <div role="status" className="flex min-h-[320px] flex-col items-center justify-center p-8">
+            <Loader2 className="mb-4 h-8 w-8 animate-spin text-[#2866A7]" aria-hidden="true" />
+            <p className="text-sm font-medium text-slate-500">Sayfa yükleniyor...</p>
           </div>
         }>
           <UnsubscribeContent />
         </Suspense>
       </div>
 
-      <p className="text-center text-[10px] text-slate-400 mt-6 font-medium">
-        © 2026 acenteyazilim.com | Tüm Hakları Saklıdır.
-      </p>
-    </div>
+      <BrandFooter />
+    </main>
   );
 }
