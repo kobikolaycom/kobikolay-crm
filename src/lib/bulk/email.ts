@@ -9,13 +9,13 @@ export function unsubscribeLinks(base: string, token: string, jobId: string) {
 }
 
 // A conventional text alternative also makes the opt-out accessible in text-only clients.
-export function renderBulkText(content: string, authorizedPerson: string | null, fromName: string, fromEmail: string, unsubscribeUrl: string) {
+export function renderBulkText(content: string, fromName: string, fromEmail: string, unsubscribeUrl: string) {
   const plain = content.replace(/<(style|script)\b[^>]*>[\s\S]*?<\/\1>/gi, "")
     .replace(/<br\s*\/?\s*>|<\/(p|div|li|h[1-6]|tr)>/gi, "\n")
     .replace(/<[^>]*>/g, "")
     .replace(/&(amp|lt|gt|quot|#039|#39|nbsp);/g, (_, entity: string) => ({amp:"&",lt:"<",gt:">",quot:'"', "#039":"'", "#39":"'",nbsp:" "} as Record<string,string>)[entity])
     .trim();
-  return [authorizedPerson ? "Sayın " + authorizedPerson + "," : "Sayın Yetkili,", plain,
+  return [plain,
     "Saygılarımızla,\n" + fromName + " · " + fromEmail,
     "KOBİ KOLAY YAZILIM LİMİTED ŞİRKETİ\nBarbaros Mah. Şebboy Sokak No:4/1 İç Kapı No:1 Ataşehir/İstanbul (Dijitalpark Teknokent)",
     "E-posta listesinden çıkmak için: " + unsubscribeUrl].join("\n\n");
@@ -23,12 +23,10 @@ export function renderBulkText(content: string, authorizedPerson: string | null,
 
 export function renderBulkEmail(
   content: string,
-  authorizedPerson: string | null,
   fromName: string,
   fromEmail: string,
   unsubscribeUrl: string,
 ) {
-  const greeting = authorizedPerson ? `Sayın ${authorizedPerson},` : "Sayın Yetkili,";
   const introHtml = /<[a-z/][\s\S]*>/i.test(content) ? content : content.replace(/\n/g, "<br>");
   return `
       <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 640px; margin: 0 auto; background: #ffffff; border: 1px solid #e8ecf1; border-radius: 16px; overflow: hidden;">
@@ -45,9 +43,6 @@ export function renderBulkEmail(
 
         <!-- Body -->
         <div style="padding: 32px;">
-          <p style="font-size: 16px; font-weight: 600; color: #1e293b; margin: 0 0 20px 0;">
-            ${escapeHtml(greeting)}
-          </p>
           <div style="font-size: 14px; color: #475569; line-height: 1.8; margin-bottom: 28px;">
             ${introHtml}
           </div>

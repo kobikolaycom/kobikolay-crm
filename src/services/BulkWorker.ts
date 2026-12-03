@@ -367,7 +367,7 @@ export async function workOne(
   );
   const body = EmailTemplateService.parseTemplate(job.run.content, business);
   const links = unsubscribeLinks(getBaseUrl(), business.unsubscribeToken!, job.id);
-  const html = renderBulkEmail(body, business.authorizedPerson, account.fromName, account.fromEmail, links.visible);
+  const html = renderBulkEmail(body, account.fromName, account.fromEmail, links.visible);
   const log = await prisma.mailLog.create({
     data: {
       agencyId: job.agencyId,
@@ -386,7 +386,7 @@ export async function workOne(
       messageId: bulkMessageId(job.id, claim.messageSender),
       mailLogId: log.id,
       subject,
-      text: renderBulkText(body, business.authorizedPerson, account.fromName, account.fromEmail, links.visible),
+      text: renderBulkText(body, account.fromName, account.fromEmail, links.visible),
       unsubscribeUrl: links.oneClick,
       html:
         html +
