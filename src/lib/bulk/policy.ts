@@ -44,10 +44,10 @@ export function interval(min: number, max: number) {
 }
 export function badRate(recent: { state: string }[]) {
   return (
-    recent.length === 50 &&
+    recent.length >= 10 &&
     recent.filter((j) => ["REJECTED", "BOUNCED", "COMPLAINT"].includes(j.state))
       .length /
-      50 >
+      recent.length >
       0.05
   );
 }

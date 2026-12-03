@@ -14,7 +14,7 @@ import { checkDomain } from "@/lib/bulk/dns";
 import { EmailTemplateService, mailingTemplateTypes } from "./EmailTemplateService";
 import { MailService, MailDeliveryError } from "./MailService";
 import { getBaseUrl } from "@/lib/utils";
-import { renderBulkEmail } from "@/lib/bulk/email";
+import { renderBulkEmail, renderBulkText, unsubscribeLinks } from "@/lib/bulk/email";
 import { bulkMessageId, parseBulkMessageId } from "@/lib/bulk/message-id";
 import { mayDispatchToCategory } from "@/lib/agency-role";
 
@@ -56,21 +56,25 @@ export async function changePause(actor: string, paused: boolean) {
     });
   });
 }
-async function rateGuard(tx: Tx) {
-  const recent = await tx.bulkJob.findMany({
+async function rateGuard(tx: Tx, accountId?: string | null) {
+  const history = (id?: string) => tx.bulkJob.findMany({
     where: {
       attemptedAt: { not: null },
       state: { notIn: ["DISPATCHING", "SKIPPED"] },
+      ...(id ? { accountId: id } : {}),
     },
     orderBy: [{ attemptedAt: "desc" }, { id: "desc" }],
     take: 50,
     select: { state: true },
   });
-  if (badRate(recent))
+  const all = await history();
+  const byAccount = accountId ? await history(accountId) : [];
+  const recent = badRate(all) ? all : badRate(byAccount) ? byAccount : null;
+  if (recent)
     await pause(
       tx,
       "system",
-      "Son 50 denemede ret ve geri dönüş oranı %5 üzerinde.",
+      "Son " + recent.length + " denemede ret ve geri dönüş oranı %5 üzerinde.",
     );
 }
 export async function recordFeedback(
@@ -94,7 +98,7 @@ export async function recordFeedback(
     await lockPolicy(tx);
     const matches = await tx.bulkJob.findMany({
       where: { ...(targetId ? { id: targetId } : { email }), attemptedAt: { not: null } },
-      select: { id: true, state: true, email: true, sender: true },
+      select: { id: true, state: true, email: true, sender: true, accountId: true },
       take: 2,
     });
     const job = matches.length === 1 ? matches[0] : null;
@@ -119,7 +123,7 @@ export async function recordFeedback(
     if (kind === "COMPLAINT") await pause(tx, actor, "Spam şikâyeti");
     else if (matches.length > 1)
       await pause(tx, actor, "Geri bildirim birden fazla gönderimle eşleşti. Gönderim numarasıyla doğrulayın.");
-    else await rateGuard(tx);
+    else await rateGuard(tx, job?.accountId);
   });
 }
 
@@ -321,6 +325,7 @@ export async function workOne(
       if (detail) state = "SKIPPED";
       else if (
         !account ||
+        (process.env.VERCEL_ENV === "production" && !["TLS", "STARTTLS"].includes(account.security)) ||
         !validDns ||
         account.fromEmail !== sender?.fromEmail ||
         account.dkimSelector !== sender?.dkimSelector
@@ -328,7 +333,7 @@ export async function workOne(
         await pause(
           tx,
           "system",
-          "Gönderici etkin değil veya SPF, DKIM, DMARC kayıtları doğrulanamadı.",
+          "Gönderici etkin değil, şifreli SMTP kullanılmıyor veya SPF, DKIM, DMARC kayıtları doğrulanamadı.",
         );
         await tx.bulkJob.update({
           where: { id: job.id },
@@ -359,11 +364,8 @@ export async function workOne(
     business,
   );
   const body = EmailTemplateService.parseTemplate(job.run.content, business);
-  const url =
-    getBaseUrl() +
-    "/unsubscribe?token=" +
-    encodeURIComponent(business.unsubscribeToken!);
-  const html = renderBulkEmail(body, business.authorizedPerson, account.fromName, account.fromEmail, url);
+  const links = unsubscribeLinks(getBaseUrl(), business.unsubscribeToken!, job.id);
+  const html = renderBulkEmail(body, business.authorizedPerson, account.fromName, account.fromEmail, links.visible);
   const log = await prisma.mailLog.create({
     data: {
       agencyId: job.agencyId,
@@ -381,6 +383,8 @@ export async function workOne(
       messageId: bulkMessageId(job.id, claim.messageSender),
       mailLogId: log.id,
       subject,
+      text: renderBulkText(body, business.authorizedPerson, account.fromName, account.fromEmail, links.visible),
+      unsubscribeUrl: links.oneClick,
       html:
         html +
         '<img alt="" width="1" height="1" src="' +
@@ -435,7 +439,7 @@ export async function workOne(
           data: { representativeId: job.run.ownerId },
         });
       }
-      await rateGuard(tx);
+      if (!p.paused && !failure?.spam && state !== "ERROR") await rateGuard(tx, accountId);
       const delay = interval(p.minSeconds, p.maxSeconds);
       await tx.bulkPolicy.update({
         where: { id: 1 },

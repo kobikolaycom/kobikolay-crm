@@ -1,14 +1,16 @@
-import { errorMessage } from "@/lib/utils";
 import { NextRequest, NextResponse } from "next/server";
-import { auth } from "@/auth";
+import { agencyActor } from "@/lib/agency-access";
 import { crmBlobToken } from "@/lib/crm-blob";
 import { put } from "@vercel/blob";
 import { crmResetPaused, crmResetResponse } from "@/lib/crm-reset-maintenance";
 
 export async function POST(request: NextRequest) {
-  const session = await auth();
-  if (!session?.user) {
+  const actor = await agencyActor();
+  if (!actor) {
     return NextResponse.json({ error: "Yetkisiz erişim" }, { status: 401 });
+  }
+  if (!actor.canView || !actor.canViewOffers) {
+    return NextResponse.json({ error: "Dosya yükleme yetkiniz yok." }, { status: 403 });
   }
 
   // Check if BLOB_READ_WRITE_TOKEN is configured
@@ -23,10 +25,13 @@ export async function POST(request: NextRequest) {
 
   try {
     if (await crmResetPaused()) return crmResetResponse();
+    if (Number(request.headers.get("content-length")) > 11 * 1024 * 1024) {
+      return NextResponse.json({ error: "Dosya boyutu 10MB'ı geçemez" }, { status: 413 });
+    }
     const formData = await request.formData();
-    const file = formData.get("file") as File | null;
+    const file = formData.get("file");
 
-    if (!file || file.size === 0) {
+    if (!(file instanceof File) || file.size === 0) {
       return NextResponse.json({ error: "Dosya seçilmedi" }, { status: 400 });
     }
 
@@ -50,26 +55,22 @@ export async function POST(request: NextRequest) {
     // Convert file to Buffer for robust compatibility in serverless environments
     const arrayBuffer = await file.arrayBuffer();
     const buffer = Buffer.from(arrayBuffer);
+    if (buffer.subarray(0, 5).toString("ascii") !== "%PDF-") {
+      return NextResponse.json({ error: "Geçerli bir PDF dosyası seçin." }, { status: 400 });
+    }
 
     // Upload to Vercel Blob
     if (await crmResetPaused()) return crmResetResponse();
     const blob = await put(blobPath, buffer, {
       access: "public", token: crmBlobToken(),
-      addRandomSuffix: false,
+      addRandomSuffix: true, contentType: "application/pdf",
     });
 
     return NextResponse.json({ url: blob.url, success: true });
-  } catch (error) {
-    console.error("[upload-pdf] Error:", error);
-    
-    let message = "Dosya yüklenemedi";
-    const errMsg = errorMessage(error, "").toLowerCase();
-    if (errMsg.includes("no token found") || errMsg.includes("token")) {
-      message = "Vercel Blob token geçersiz veya bulunamadı! Lütfen Vercel Dashboard -> Settings -> Environment Variables sayfasından BLOB_READ_WRITE_TOKEN değişkeninin doğru şekilde tanımlandığından emin olun.";
-    }
-    
+  } catch {
+    console.error("[upload-pdf] Dosya yüklenemedi.");
     return NextResponse.json(
-      { error: message },
+      { error: "Dosya yüklenemedi. Ayarları kontrol edin." },
       { status: 500 }
     );
   }

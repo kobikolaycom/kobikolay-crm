@@ -17,28 +17,13 @@ export class ActivityService {
     assignedToId?: string,
     callStatus?: CallStatus
   ) {
-    // 1. Resolve users if missing or invalid (Bypass mode)
-    let finalCreatorId = creatorId;
-    let finalAssignedToId = assignedToId;
-
-    // Verify creatorId exists to prevent Foreign Key constraints
-    if (finalCreatorId) {
-      const creatorExists = await prisma.user.findUnique({ where: { id: finalCreatorId }, select: { id: true } });
-      if (!creatorExists) finalCreatorId = undefined;
-    }
-
-    // Verify assignedToId exists
-    if (finalAssignedToId) {
-      const assignedExists = await prisma.user.findUnique({ where: { id: finalAssignedToId }, select: { id: true } });
-      if (!assignedExists) finalAssignedToId = undefined;
-    }
-
-    if (!finalCreatorId || !finalAssignedToId) {
-      const fallbackUser = await prisma.user.findFirst({ select: { id: true } });
-      if (!fallbackUser) throw new Error("Aktivite oluşturmak için sistemde en az bir kullanıcı bulunmalıdır.");
-      finalCreatorId = finalCreatorId || fallbackUser.id;
-      finalAssignedToId = finalAssignedToId || fallbackUser.id;
-    }
+    // Never attribute a CRM activity to an unrelated account if a user is deleted or deactivated.
+    const finalCreatorId = creatorId;
+    const finalAssignedToId = assignedToId || creatorId;
+    if (!finalCreatorId || !finalAssignedToId) throw new Error("İşlemi yapan kullanıcı belirlenemedi.");
+    const active = await prisma.user.count({where:{isActive:true,id:{in:[...new Set([finalCreatorId,finalAssignedToId])]}}});
+    if (active !== new Set([finalCreatorId,finalAssignedToId]).size)
+      throw new Error("İşlemi yapan kullanıcı veya temsilci etkin değil.");
 
     // 2. Transaction to ensure Atomicity
     const result = await prisma.$transaction(async (tx) => {

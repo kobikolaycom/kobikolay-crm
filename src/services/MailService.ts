@@ -19,6 +19,7 @@ export interface SendEmailArgs {
   accountId?: string;
   mailLogId?: string;
   messageId?: string;
+  unsubscribeUrl?: string;
 }
 export class MailDeliveryError extends Error {
   constructor(message:string, public rejected=false, public spam=false, public retrySafe=false) { super(message); }
@@ -34,12 +35,21 @@ async function markFailed(id: string) {
 }
 
 export class MailService {
-  static async sendEmail({ to, subject, html, text, attachments, accountId, mailLogId, messageId }: SendEmailArgs) {
+  static async sendEmail({ to, subject, html, text, attachments, accountId, mailLogId, messageId, unsubscribeUrl }: SendEmailArgs) {
     let account;
     let delivery;
     let transport;
+    let headers: Record<string, string> | undefined;
     try {
       if (await crmResetPaused()) throw new MailDeliveryError(crmResetMessage, false, false, true);
+      if (unsubscribeUrl) {
+        const url = new URL(unsubscribeUrl);
+        if (url.pathname !== "/api/unsubscribe" || !url.searchParams.get("token") || !url.searchParams.get("jobId") ||
+            (url.protocol !== "https:" && !(process.env.VERCEL_ENV !== "production" && ["localhost","127.0.0.1","[::1]"].includes(url.hostname)))) {
+          throw new MailDeliveryError("Abonelikten çıkış bağlantısı doğrulanamadı.", false, false, true);
+        }
+        headers = { "List-Unsubscribe": "<" + url.href + ">", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" };
+      }
       // Staff reports and task notifications keep the first active system account.
       account = await prisma.smtpAccount.findFirst({
         where: { active: true, ...(accountId !== undefined ? { id: accountId } : {}) },
@@ -61,7 +71,7 @@ export class MailService {
     try {
       await transport.sendMail({
         from: { name: account.fromName, address: account.fromEmail },
-        replyTo: account.replyTo || undefined, to, subject, html, text, attachments, messageId,
+        replyTo: account.replyTo || undefined, to, subject, html, text, attachments, messageId, headers,
       });
     } catch (error) {
       const reason = smtpFailure(error);

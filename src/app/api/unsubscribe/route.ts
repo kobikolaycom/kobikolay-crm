@@ -1,12 +1,15 @@
 import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 
+const optOutHeaders = { "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer" };
+
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
     const token = searchParams.get("token");
+    const jobId = searchParams.get("jobId");
 
-    if (!token) {
+    if (!token || token.length > 200 || (jobId && jobId.length > 200)) {
       return NextResponse.json({ error: "Geçersiz token" }, { status: 400 });
     }
 
@@ -19,10 +22,16 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: "Acente bulunamadı" }, { status: 404 });
     }
 
+    let isUnsubscribed = agency.isUnsubscribed;
+    if (jobId) {
+      const job = await prisma.bulkJob.findFirst({ where: { id: jobId, agencyId: agency.id, attemptedAt: { not: null } }, select: { email: true } });
+      if (!job) return NextResponse.json({ error: "Bağlantı bulunamadı" }, { status: 404, headers: optOutHeaders });
+      isUnsubscribed = isUnsubscribed && !!(await prisma.bulkSuppression.findUnique({ where: { email: job.email.trim().toLowerCase() }, select: { email: true } }));
+    }
     return NextResponse.json({
       companyName: agency.companyName,
-      isUnsubscribed: agency.isUnsubscribed,
-    });
+      isUnsubscribed,
+    }, { headers: optOutHeaders });
   } catch {
     console.error("[Unsubscribe GET] Abonelik durumu okunamadı.");
     return NextResponse.json({ error: "Sunucu hatası" }, { status: 500 });
@@ -56,8 +65,21 @@ async function recordOptOutNote(agency: { id: string; authorizedPerson: string |
 
 export async function POST(request: Request) {
   try {
-    const body = await request.json().catch(() => null);
-    if (typeof body?.token !== "string" || !body.token) {
+    if (Number(request.headers.get("content-length")) > 16384)
+      return NextResponse.json({ error: "Geçersiz istek" }, { status: 413, headers: optOutHeaders });
+    const params = new URL(request.url).searchParams;
+    const contentType = request.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+    const oneClick = contentType === "application/x-www-form-urlencoded" || contentType === "multipart/form-data";
+    let body;
+    if (oneClick) {
+      const form = await request.formData().catch(() => null);
+      body = { token: params.get("token"), jobId: params.get("jobId"), confirm: form?.get("List-Unsubscribe") === "One-Click" };
+    } else {
+      body = await request.json().catch(() => null);
+    }
+    if (typeof body?.token !== "string" || !body.token || body.token.length > 200 ||
+        (body.jobId != null && (typeof body.jobId !== "string" || !body.jobId || body.jobId.length > 200)) ||
+        (oneClick && !body.jobId)) {
       return NextResponse.json({ error: "Geçersiz token" }, { status: 400 });
     }
 
@@ -75,6 +97,8 @@ export async function POST(request: Request) {
 
     const newlyUnsubscribed = await prisma.$transaction(async tx => {
       await tx.$queryRaw`SELECT id FROM bulk_policy WHERE id=1 FOR UPDATE`;
+      const job = body.jobId ? await tx.bulkJob.findFirst({ where: { id: body.jobId, agencyId: agency.id, attemptedAt: { not: null } }, select: { email: true } }) : null;
+      if (body.jobId && !job) return null;
       const changed = await tx.agency.updateMany({
         where: { id: agency.id, isUnsubscribed: false },
         data: { isUnsubscribed: true },
@@ -83,14 +107,15 @@ export async function POST(request: Request) {
         where: { agencyId: agency.id, email: { not: null } },
         select: { email: true },
       });
-      const suppressions = contacts.flatMap(({ email }) => {
+      const suppressions = [...contacts, ...(job ? [job] : [])].flatMap(({ email }) => {
         const address = email?.trim().toLowerCase();
         return address ? [{ email: address, reason: "UNSUBSCRIBED" }] : [];
       });
-      await tx.bulkSuppression.createMany({ data: suppressions, skipDuplicates: true });
+      if (suppressions.length) await tx.bulkSuppression.createMany({ data: suppressions, skipDuplicates: true });
       return changed.count > 0;
     });
 
+    if (newlyUnsubscribed === null) return NextResponse.json({ error: "Bağlantı bulunamadı" }, { status: 404, headers: optOutHeaders });
     if (newlyUnsubscribed) {
       try {
         await recordOptOutNote(agency);
@@ -98,7 +123,7 @@ export async function POST(request: Request) {
         console.error("[Unsubscribe POST] Abonelikten çıkış kaydedildi, firma notu eklenemedi.");
       }
     }
-    return NextResponse.json({ success: true });
+    return NextResponse.json({ success: true }, { headers: optOutHeaders });
   } catch {
     console.error("[Unsubscribe POST] Abonelikten çıkış kaydedilemedi.");
     return NextResponse.json({ error: "Sunucu hatası" }, { status: 500 });

@@ -219,17 +219,18 @@ export async function POST(req: Request) {
       if (blocked) throw new BulkError(blocked);
       const accounts = await prisma.smtpAccount.findMany({
         where: { active: true },
-        select: { fromEmail: true, dkimSelector: true },
+        select: { fromEmail: true, dkimSelector: true, security: true },
       });
       if (
         !(
           await Promise.all(
-            accounts.map((a) => checkDomain(a.fromEmail, a.dkimSelector)),
+            accounts.filter(a=>process.env.VERCEL_ENV!=="production" || ["TLS","STARTTLS"].includes(a.security))
+              .map((a) => checkDomain(a.fromEmail, a.dkimSelector)),
           )
         ).some(Boolean)
       )
         throw new BulkError(
-          "Devam etmek için alan adı doğrulanmış bir aktif SMTP hesabı gerekli.",
+          "Devam etmek için şifreli ve alan adı doğrulanmış etkin bir SMTP hesabı gerekli.",
         );
       await changePause(u.id, false);
       await wakeWorker();

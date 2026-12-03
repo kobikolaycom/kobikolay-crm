@@ -22,7 +22,7 @@ export const { auth, signIn, signOut, handlers } = NextAuth({
 
         if (parsedCredentials.success) {
           const { email, password } = parsedCredentials.data;
-          console.log("[AUTH] Login attempt", process.env.NODE_ENV === "development" ? email : "");
+          console.log("[AUTH] Login attempt");
           
           try {
             const user = await prisma.user.findUnique({
@@ -54,8 +54,8 @@ export const { auth, signIn, signOut, handlers } = NextAuth({
             } else {
               console.log("[AUTH] Login failed");
             }
-          } catch (error) {
-            console.error("[AUTH] Database error during login:", error);
+          } catch {
+            console.error("[AUTH] Database error during login.");
             // Re-throw or return null to trigger CredentialsSignin
           }
         }
