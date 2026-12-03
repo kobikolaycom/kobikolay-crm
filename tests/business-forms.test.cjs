@@ -46,6 +46,24 @@ test("only explicit category form types are valid and short form strips full-for
   assert.deepEqual(forms.missingRequiredFields("TRAVEL_AGENCY", { companyName: "Şeker", phone: "0", email: "x@example.test" }), ["TÜRSAB / Belge No"]);
 });
 
+test("both business cards use the category form's exact labels, order and permitted shared values", () => {
+  const contact={phone:"02125550123",email:"info@example.test",address:"Gül Sokağı",province:"İstanbul",district:"Şişli"};
+  const company={companyName:"Şeker İşletmesi",documentNo:"0012345",btkZone:"İstanbul BTK",website:"https://example.test",sector:"Turizm",
+    instagramUrl:"https://www.instagram.com/seker/",authorizedPerson:"Ada Şeker",contacts:[contact,{phone:"02125550124",district:"Kadıköy"}]};
+  for (const type of forms.businessFormTypes) {
+    const fields=forms.businessCardFields(type,company);
+    assert.deepEqual(fields.map(field=>field.label),expected[type].map(label=>label.replace(/ \*$/,"")));
+    assert.deepEqual(fields.map(({key,value})=>[key,value]),Object.entries(forms.formValues(type,forms.businessRecordValues(company))));
+    assert.equal(forms.businessCardFields(type,{...company,contacts:[]}).find(field=>field.key==="phone").value,"");
+  }
+  const shortKeys=forms.businessCardFields("SHORT",company).map(field=>field.key);
+  for(const forbidden of ["documentNo","btkZone","district","website"]) assert.ok(!shortKeys.includes(forbidden));
+  const travelKeys=forms.businessCardFields("TRAVEL_AGENCY",company).map(field=>field.key);
+  assert.ok(!travelKeys.includes("sector")&&!travelKeys.includes("instagramUrl"));
+  assert.deepEqual(forms.businessCardFields("SHORT",company,1).map(field=>field.key),["address","phone","email","province"]);
+  assert.deepEqual(forms.businessCardFields("TRAVEL_AGENCY",company,1).map(field=>field.key),["phone","email","address","province","district"]);
+});
+
 for (const type of forms.businessFormTypes) {
   test(type + " sample, field description, import and export share the exact headers", () => {
     const book = XLSX.read(excel.exampleBusinessWorkbook(type), { type: "buffer" });
