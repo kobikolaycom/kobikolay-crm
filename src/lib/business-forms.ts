@@ -8,6 +8,30 @@ export type BusinessFieldKey =
 
 export type BusinessFormValues = Partial<Record<BusinessFieldKey, string>>;
 
+export type BusinessContactFields = Partial<Record<"address" | "phone" | "email" | "province" | "district", string | null>>;
+export type BusinessCardData = Partial<Record<Exclude<BusinessFieldKey, keyof BusinessContactFields>, string | null>> & {
+  contacts: readonly BusinessContactFields[];
+};
+
+const contactFieldKeys = ["address", "phone", "email", "province", "district"] as const;
+
+// The same source values feed the edit form and both read-only detail cards.
+export function businessRecordValues(record: BusinessCardData, contactIndex = 0): BusinessFormValues {
+  const { contacts, ...company } = record;
+  const contact = contacts[contactIndex];
+  return {
+    ...Object.fromEntries(Object.entries(company).filter(([, value]) => typeof value === "string")),
+    ...Object.fromEntries(contactFieldKeys.map(key => [key, contact?.[key] ?? ""])),
+  };
+}
+
+export function businessCardFields(formType: BusinessFormType, record: BusinessCardData, contactIndex = 0) {
+  const values = businessRecordValues(record, contactIndex);
+  return businessForms[formType].fields
+    .filter(field => contactIndex === 0 || contactFieldKeys.some(key => key === field.key))
+    .map(field => ({ ...field, value: values[field.key] || "" }));
+}
+
 export interface BusinessField {
   key: BusinessFieldKey;
   label: string;

@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { AgencyDetailClient } from "./AgencyDetailClient";
 import prisma from "@/lib/prisma";
 import { agencyActor, requireAgencyMembership, AgencyAccessError } from "@/lib/agency-access";
+import { realDocument } from "@/services/BusinessIdentityService";
 
 export const dynamic = "force-dynamic";
 
@@ -24,6 +25,11 @@ export default async function AgencyDetailPage({ params }: PageProps) {
   const agency = await AgencyService.getById(id);
 
   if (!agency) notFound();
+
+  // Instagram belongs to the shared business, not its legacy category projection.
+  const sharedInstagram = agency.businessId && agency.category?.formType === "SHORT"
+    ? await prisma.business.findUnique({ where: { id: agency.businessId }, select: { instagramUrl: true } })
+    : null;
 
   // Get ALL conversations for this agency (omnichannel history)
   const conversations = await prisma.conversation.findMany({
@@ -53,6 +59,12 @@ export default async function AgencyDetailPage({ params }: PageProps) {
   return (
     <AgencyDetailClient
       agency={agency}
+      cardBusiness={{
+        companyName: agency.companyName, documentNo: realDocument(agency.documentNo),
+        authorizedPerson: agency.authorizedPerson, sector: agency.sector,
+        btkZone: agency.btkZone, website: agency.website, instagramUrl: sharedInstagram?.instagramUrl,
+        contacts: agency.contacts.map(({ phone, email, address, province, district }) => ({ phone, email, address, province, district })),
+      }}
       notes={notes}
       conversations={messagingEnabled ? conversations : []}
       activeIntegrations={{

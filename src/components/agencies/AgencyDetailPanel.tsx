@@ -1,17 +1,18 @@
 "use client";
 import { useEffect,useRef,useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { X,Mail,Phone,MapPin,ExternalLink,Pencil,Plus,RefreshCw,Check,CalendarClock,StickyNote,PhoneCall } from "lucide-react";
+import { X,Mail,ExternalLink,Pencil,Plus,RefreshCw,Check,CalendarClock,StickyNote,PhoneCall } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ResponsiveSelect } from "@/components/ui/responsive-select";
-import type { BusinessFormValues } from "@/lib/business-forms";
-import { discoveryRecordSources,discoverySourceLabel,publicHttpUrl,instagramProfile } from "@/lib/discovery-data";
+import { businessForms,businessRecordValues,formValues,type BusinessFormValues } from "@/lib/business-forms";
+import { discoveryRecordSources,discoverySourceLabel,publicHttpUrl } from "@/lib/discovery-data";
 import { stageLabels,type AgencySelection } from "@/lib/agency-list-params";
 import { agencyStatusLabels,callLabels,mailStateLabels,turkeyDate } from "@/lib/agency-labels";
 import type { AgencyListRow } from "@/services/agency-list";
 import type { workspaceDetail } from "@/services/BusinessWorkspaceService";
 import { BusinessFields } from "./AgencyDialogs";
+import { BusinessCardFields } from "./BusinessCardFields";
 import { StageLabel,StateBadge } from "./AgencyTable";
 import { errorText,focusClass,readResponse,selectClass,workspaceRequest,type WorkspaceCategory,type WorkspacePermissions,type WorkspaceUser } from "./workspace-types";
 
@@ -26,9 +27,7 @@ type Person={name?:string|null;email?:string|null}|null|undefined;
 const personName=(person:Person)=>person?.name||person?.email||"Bilinmiyor";
 const areaClass="min-h-20 w-full rounded-md border border-slate-200 px-3 py-2 text-sm resize-y focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500";
 function commonValues(detail:Detail):BusinessFormValues {
-  const {companyName,documentNo,authorizedPerson,website,instagramUrl,btkZone,sector,contacts}=detail.common;
-  return {companyName,instagramUrl:instagramUrl||"",documentNo:documentNo||"",authorizedPerson:authorizedPerson||"",website:website||"",btkZone:btkZone||"",sector:sector||"",
-    phone:contacts[0]?.phone||"",email:contacts[0]?.email||"",address:contacts[0]?.address||"",province:contacts[0]?.province||"",district:contacts[0]?.district||""};
+  return formValues(detail.formType,businessRecordValues(detail.common));
 }
 type TimelineItem={id:string;date:Date|string;title:string;actor:string;content:string;status?:string};
 function activityItems(p:Process):TimelineItem[]{
@@ -119,9 +118,10 @@ export function AgencyDetailPanel({row,initialCategoryId,categories,users,permis
     if(!process)return;
     void mutate({action,categoryId:process.categoryId,agencyId:process.id,...params},message,after);
   }
-  const instagram = instagramProfile(detail?.common.instagramUrl);
   const title=detail?.common.companyName||row.companyName;
   const currentCategory=categories.find(c=>c.id===categoryId);
+  const currentForm=detail?.formType||currentCategory?.formType;
+  const headerDocument=currentForm&&businessForms[currentForm].fields.some(field=>field.key==="documentNo")?(detail?detail.common.documentNo:row.documentNo):null;
   const attachCategories=categories.filter(c=>!detail?.memberships.some(member=>member.categoryId===c.id));
   function sendMail(){
     if(process)onMail(process.categoryId,{mode:"ids",ids:[process.id],query:new URLSearchParams({categoryId:process.categoryId}).toString()});
@@ -133,7 +133,7 @@ export function AgencyDetailPanel({row,initialCategoryId,categories,users,permis
         onCloseAutoFocus={e=>{e.preventDefault();if(opener?.isConnected)opener.focus({preventScroll:true});}} onInteractOutside={e=>{if(dirty||busy){e.preventDefault();if(!busy)close();}}}>
         <header className="crm-detail-header shrink-0 border-b bg-white px-4 xl:px-5 py-3 xl:py-4 relative space-y-2">
           <Dialog.Title className="text-lg font-semibold text-slate-900 pr-9 leading-snug break-words">{title}</Dialog.Title>
-          <Dialog.Description className="text-sm text-slate-500 pr-9">{[detail?.common.documentNo||row.documentNo,detail?.common.contacts[0]?.province||row.province].filter(Boolean).join(" · ")||"Ortak işletme kaydı"}</Dialog.Description>
+          <Dialog.Description className="text-sm text-slate-500 pr-9">{[headerDocument,detail?.common.contacts[0]?.province||row.province].filter(Boolean).join(" · ")||"Ortak işletme kaydı"}</Dialog.Description>
           <Dialog.Close asChild><Button variant="ghost" size="icon" className="crm-detail-close absolute right-3 top-3" disabled={busy} aria-label="Detay panelini kapat"><X className="size-5"/></Button></Dialog.Close>
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="font-medium text-slate-600">Kategori:</span>
@@ -162,20 +162,7 @@ export function AgencyDetailPanel({row,initialCategoryId,categories,users,permis
                 {detail.formType==="SHORT"&&detail.discoverySources?.length>0&&(!detail.common.contacts[0]?.phone||!detail.common.contacts[0]?.email)&&<p className="text-xs text-slate-600">Keşiften aktarılan bu kayıtta en az bir geçerli telefon veya e-posta zorunludur.</p>}
                 <BusinessFields type={detail.formType} values={values} onChange={setValues} disabled={busy} partialContact={detail.formType==="SHORT"&&detail.discoverySources?.length>0&&(!detail.common.contacts[0]?.phone||!detail.common.contacts[0]?.email)}/>
                 <div className="crm-dialog-actions flex justify-end gap-2"><Button type="button" variant="outline" disabled={busy} onClick={()=>{if(discard())setEditing(false);}}>Vazgeç</Button><Button type="submit" disabled={busy} className="bg-blue-600 hover:bg-blue-700">Ortak bilgileri kaydet</Button></div>
-              </form>:<>
-                <dl className="grid grid-cols-2 gap-x-3 gap-y-3 text-sm">
-                  {([["Yetkili kişi",detail.common.authorizedPerson],["Sektör",detail.common.sector],["Belge no",detail.common.documentNo],["BTK bölgesi",detail.common.btkZone]] as const).map(([label,value])=><div key={label}><dt className="text-xs text-slate-500">{label}</dt><dd className="mt-0.5 break-words">{value||"—"}</dd></div>)}
-                </dl>
-                {detail.formType==="SHORT"&&instagram.url&&<a className="flex items-center gap-2 text-sm text-blue-700 break-all hover:underline" href={instagram.url} target="_blank" rel="noopener noreferrer"><ExternalLink className="size-4 shrink-0"/>Instagram: @{instagram.username}</a>}
-                {detail.common.website&&<div className="flex items-center gap-2 text-sm break-all text-slate-700"><ExternalLink className="size-4 shrink-0 text-slate-400"/>{detail.common.website}</div>}
-                {detail.common.contacts.map((contact,index)=><div key={index} className="border-t pt-3 space-y-2 text-sm">
-                  {detail.common.contacts.length>1&&<p className="text-xs text-slate-500">İletişim {index+1}</p>}
-                  {contact.email&&<a className="flex items-center gap-2 text-blue-700 break-all hover:underline" href={"mailto:"+contact.email}><Mail className="size-4 shrink-0"/>{contact.email}</a>}
-                  {contact.phone&&<a className="flex items-center gap-2 text-blue-700 break-all hover:underline" href={"tel:"+contact.phone.replace(/[^\d+]/g,"")}><Phone className="size-4 shrink-0"/>{contact.phone}</a>}
-                  {[contact.address,contact.district,contact.province].some(Boolean)&&<p className="flex items-start gap-2 text-slate-700"><MapPin className="size-4 shrink-0 mt-0.5 text-slate-400"/>{[contact.address,contact.district,contact.province].filter(Boolean).join(", ")}</p>}
-                </div>)}
-                {detail.common.contacts.length===0&&<p className="text-sm text-slate-500">İletişim kaydı yok.</p>}
-              </>}
+              </form>:<BusinessCardFields formType={detail.formType} business={detail.common}/>}
             </section>
             {!!detail.discoverySources?.length&&!editing&&<section className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
               <h3 className="font-semibold text-sm">İşletme keşfi · Kaynak bilgileri</h3>

@@ -19,7 +19,7 @@ import {
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
 import {
-  ArrowLeft, Phone, Mail, Globe, MapPin, Building2, FileText,
+  ArrowLeft, Mail, FileText,
   Clock, CheckCircle2, Plus, Send, AlertTriangle, StickyNote,
   CalendarPlus, PhoneCall, UserPlus, RefreshCw, ExternalLink,
   Briefcase, MessageCircle, MessageSquare,
@@ -47,6 +47,8 @@ import {
   getAgencyConversationsAction,
 } from "./actions";
 import { MailingComposer } from "@/components/mailings/MailingComposer";
+import { BusinessCardFields } from "@/components/agencies/BusinessCardFields";
+import { businessForms, type BusinessCardData } from "@/lib/business-forms";
 
 // ─── Channel Configuration ───
 type ChannelType = "WHATSAPP" | "INSTAGRAM" | "MESSENGER" | "MANUAL_NOTE";
@@ -137,6 +139,7 @@ interface Conversation {
 
 interface AgencyDetailClientProps {
   agency: AgencyWithRelations;
+  cardBusiness: BusinessCardData;
   notes: Conversation[];
   conversations: Conversation[];
   activeIntegrations?: {
@@ -149,7 +152,7 @@ interface AgencyDetailClientProps {
 // ══════════════════════════════════════════════════════════
 // ─── MAIN COMPONENT ───
 // ══════════════════════════════════════════════════════════
-export function AgencyDetailClient({ agency, notes, conversations: initialConversations, activeIntegrations = { whatsapp: true, instagram: true, messenger: true } }: AgencyDetailClientProps) {
+export function AgencyDetailClient({ agency, cardBusiness, notes, conversations: initialConversations, activeIntegrations = { whatsapp: true, instagram: true, messenger: true } }: AgencyDetailClientProps) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const actionLock = useRef(false);
@@ -240,7 +243,8 @@ export function AgencyDetailClient({ agency, notes, conversations: initialConver
   }, [agency.id]);
 
   const contact = agency.contacts?.[0];
-  const isAcente = agency.category?.formType === "TRAVEL_AGENCY";
+  const formType = agency.category?.formType;
+  const headerDocument = formType && businessForms[formType].fields.some(field => field.key === "documentNo") ? cardBusiness.documentNo : null;
   const selectedConvo = conversations.find((c) => c.id === selectedConvoId) || null;
 
   // ─── Filter conversations for hub ───
@@ -477,8 +481,8 @@ export function AgencyDetailClient({ agency, notes, conversations: initialConver
               </Badge>
             )}
           </div>
-          {(isAcente && agency.documentNo) && (
-            <p className="text-sm text-slate-400 mt-0.5 font-medium">Belge No: {agency.documentNo}</p>
+          {headerDocument && (
+            <p className="text-sm text-slate-400 mt-0.5 font-medium">Belge No: {headerDocument}</p>
           )}
         </div>
         <div className="w-full sm:w-40">
@@ -533,163 +537,42 @@ export function AgencyDetailClient({ agency, notes, conversations: initialConver
         <div className="min-w-0 xl:col-span-3 space-y-4 xl:space-y-5">
 
           {/* ─── Premium Agency Info Card ─── */}
-          <div className="bg-white rounded-2xl border shadow-sm overflow-hidden">
+          <div className="bg-white rounded-2xl border shadow-sm overflow-hidden" data-testid="agency-business-card">
             {/* Gradient Header with Avatar */}
             <div className="bg-gradient-to-r from-indigo-500 via-purple-500 to-pink-500 px-6 py-8 text-center relative">
               <div className="w-20 h-20 rounded-full bg-white/20 backdrop-blur-sm border-2 border-white/30 mx-auto flex items-center justify-center text-3xl font-black text-white shadow-xl">
                 {agency.companyName?.charAt(0)?.toUpperCase() || "?"}
               </div>
               <h2 className="text-lg font-black text-white mt-3 tracking-tight">{agency.companyName}</h2>
-              {(isAcente && agency.documentNo) && (
-                <p className="text-white/60 text-xs font-medium mt-1">Belge No: {agency.documentNo}</p>
-              )}
               <div className="mt-3">
                 {statusBadge(agency.status)}
               </div>
             </div>
 
-            {/* Colored Info Blocks */}
-            <div className="p-5 space-y-2.5">
-              {contact?.phone && (
-                <div className="flex items-center gap-3 bg-blue-50 rounded-xl px-4 py-3 group hover:bg-blue-100 transition-colors">
-                  <div className="w-8 h-8 rounded-lg bg-blue-100 flex items-center justify-center">
-                    <Phone size={15} className="text-blue-600" />
-                  </div>
-                  <div>
-                    <span className="text-[10px] font-bold text-blue-400 uppercase tracking-wider">Telefon</span>
-                    <p className="text-sm font-bold text-blue-900">{contact.phone}</p>
-                  </div>
-                </div>
-              )}
-              {contact?.email && (
-                <div className="flex items-center gap-3 bg-emerald-50 rounded-xl px-4 py-3 group hover:bg-emerald-100 transition-colors">
-                  <div className="w-8 h-8 rounded-lg bg-emerald-100 flex items-center justify-center">
-                    <Mail size={15} className="text-emerald-600" />
-                  </div>
-                  <div className="min-w-0">
-                    <span className="text-[10px] font-bold text-emerald-400 uppercase tracking-wider">E-posta</span>
-                    <p className="text-sm font-bold text-emerald-900 truncate">{contact.email}</p>
-                  </div>
-                </div>
-              )}
-              {/* İl / İlçe — adres olmasa bile göster */}
-              {(contact?.province || contact?.district) && (
-                <div className="flex items-center gap-3 bg-amber-50 rounded-xl px-4 py-3 group hover:bg-amber-100 transition-colors">
-                  <div className="w-8 h-8 rounded-lg bg-amber-100 flex items-center justify-center">
-                    <MapPin size={15} className="text-amber-600" />
-                  </div>
-                  <div>
-                    <span className="text-[10px] font-bold text-amber-400 uppercase tracking-wider">İl / İlçe</span>
-                    <p className="text-sm font-bold text-amber-900">{[contact.province, contact.district].filter(Boolean).join(" / ")}</p>
-                  </div>
-                </div>
-              )}
-              {/* Adres — varsa ayrı göster */}
-              {contact?.address && (
-                <div className="flex items-start gap-3 bg-orange-50 rounded-xl px-4 py-3 group hover:bg-orange-100 transition-colors">
-                  <div className="w-8 h-8 rounded-lg bg-orange-100 flex items-center justify-center shrink-0 mt-0.5">
-                    <MapPin size={15} className="text-orange-600" />
-                  </div>
-                  <div>
-                    <span className="text-[10px] font-bold text-orange-400 uppercase tracking-wider">Adres</span>
-                    <p className="text-sm font-bold text-orange-900">{contact.address}</p>
-                  </div>
-                </div>
-              )}
-              {/* BTK Bölgesi */}
-              {(isAcente && agency.btkZone) && (
-                <div className="flex items-center gap-3 bg-cyan-50 rounded-xl px-4 py-3 group hover:bg-cyan-100 transition-colors">
-                  <div className="w-8 h-8 rounded-lg bg-cyan-100 flex items-center justify-center">
-                    <Building2 size={15} className="text-cyan-600" />
-                  </div>
-                  <div>
-                    <span className="text-[10px] font-bold text-cyan-400 uppercase tracking-wider">BTK Bölgesi</span>
-                    <p className="text-sm font-bold text-cyan-900">{agency.btkZone}</p>
-                  </div>
-                </div>
-              )}
-              {agency.website && (
-                <a href={agency.website} target="_blank" rel="noopener noreferrer" className="flex items-center gap-3 bg-violet-50 rounded-xl px-4 py-3 group hover:bg-violet-100 transition-colors">
-                  <div className="w-8 h-8 rounded-lg bg-violet-100 flex items-center justify-center">
-                    <Globe size={15} className="text-violet-600" />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <span className="text-[10px] font-bold text-violet-400 uppercase tracking-wider">Website</span>
-                    <p className="text-sm font-bold text-violet-900 truncate">{agency.website}</p>
-                  </div>
-                  <ExternalLink size={12} className="text-violet-400 shrink-0" />
-                </a>
-              )}
-              {isEditingAuthPerson ? (
-                <div className="bg-rose-50 rounded-xl px-4 py-3 border border-rose-200">
-                  <span className="text-[10px] font-bold text-rose-400 uppercase tracking-wider block mb-1">Yetkili Kişi Düzenle</span>
-                  <div className="flex items-center gap-1.5">
-                    <Input
-                      value={authPersonValue}
-                      onChange={(e) => setAuthPersonValue(e.target.value)}
-                      placeholder="Yetkili adı yazın..."
-                      className="h-8 text-xs bg-white rounded-lg px-2 flex-1"
-                      autoFocus
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") handleUpdateAuthPerson();
-                        if (e.key === "Escape") setIsEditingAuthPerson(false);
-                      }}
-                    />
-                    <Button
-                      size="icon"
-                      variant="outline"
-                      className="h-8 w-8 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-600 border-emerald-200 shrink-0"
-                      onClick={handleUpdateAuthPerson}
-                      disabled={isPending}
-                    >
-                      <Save size={13} />
-                    </Button>
-                    <Button
-                      size="icon"
-                      variant="outline"
-                      className="h-8 w-8 rounded-lg bg-slate-50 hover:bg-slate-100 text-slate-500 border-slate-200 shrink-0"
-                      onClick={() => {
-                        setIsEditingAuthPerson(false);
-                        setAuthPersonValue(agency.authorizedPerson || "");
-                      }}
-                    >
-                      <X size={13} />
-                    </Button>
-                  </div>
+            <div className="p-4 xl:p-5">
+              {formType ? <BusinessCardFields formType={formType} business={cardBusiness} stacked renderAuthorizedPerson={value => isEditingAuthPerson ? (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Input
+                    value={authPersonValue}
+                    aria-label="Yetkili kişi"
+                    onChange={e => setAuthPersonValue(e.target.value)}
+                    placeholder="Yetkili adı yazın..."
+                    className="min-w-0 flex-1 bg-white"
+                    autoFocus
+                    onKeyDown={e => {
+                      if (e.key === "Enter") handleUpdateAuthPerson();
+                      if (e.key === "Escape") setIsEditingAuthPerson(false);
+                    }}
+                  />
+                  <Button size="icon" variant="outline" aria-label="Yetkili kişiyi kaydet" onClick={handleUpdateAuthPerson} disabled={isPending}><Save size={14}/></Button>
+                  <Button size="icon" variant="outline" aria-label="Yetkili kişi düzenlemesini iptal et" onClick={() => { setIsEditingAuthPerson(false); setAuthPersonValue(value); }}><X size={14}/></Button>
                 </div>
               ) : (
-                <div className="flex items-center justify-between gap-3 bg-rose-50 rounded-xl px-4 py-3 group hover:bg-rose-100 transition-colors">
-                  <div className="flex items-center gap-3 min-w-0 flex-1">
-                    <div className="w-8 h-8 rounded-lg bg-rose-100 flex items-center justify-center shrink-0">
-                      <User size={15} className="text-rose-600" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <span className="text-[10px] font-bold text-rose-400 uppercase tracking-wider block">Yetkili Kişi</span>
-                      <p className={cn("text-sm font-bold truncate", agency.authorizedPerson ? "text-rose-900" : "text-rose-500 italic")}>
-                        {agency.authorizedPerson || "Yetkili kişi atanmamış"}
-                      </p>
-                    </div>
-                  </div>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className={cn(
-                      "h-7 w-7 rounded-lg text-rose-600 hover:bg-rose-200 shrink-0 transition-opacity",
-                      agency.authorizedPerson ? "opacity-100 xl:opacity-0 xl:group-hover:opacity-100 xl:group-focus-within:opacity-100" : "opacity-100"
-                    )}
-                    aria-label="Yetkili kişiyi düzenle"
-                    onClick={() => { setAuthPersonValue(agency.authorizedPerson || ""); setIsEditingAuthPerson(true); }}
-                  >
-                    <Plus size={14} />
-                  </Button>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="min-w-0 break-words">{value || "—"}</span>
+                  <Button size="icon" variant="ghost" className="shrink-0" aria-label="Yetkili kişiyi düzenle" onClick={() => { setAuthPersonValue(value); setIsEditingAuthPerson(true); }}><Plus size={14}/></Button>
                 </div>
-              )}
-              {!contact?.phone && !contact?.email && !contact?.province && !contact?.address && !agency.website && !agency.authorizedPerson && !(isAcente && agency.btkZone) && (
-                <div className="text-center py-6">
-                  <Building2 size={28} className="mx-auto text-slate-200 mb-2" />
-                  <p className="text-xs text-slate-400 font-medium">İletişim bilgisi yok</p>
-                </div>
-              )}
+              )}/> : <p className="text-sm text-slate-500">Kategori form bilgisi bulunamadı.</p>}
             </div>
           </div>
 
@@ -706,12 +589,6 @@ export function AgencyDetailClient({ agency, notes, conversations: initialConver
               </div>
             ) : (
               <p className="text-xs text-slate-400 font-medium">Kategori atanmamış</p>
-            )}
-            {agency.category?.formType === "SHORT" && (
-              <div className="mt-4 border-t pt-3">
-                <h4 className="text-[11px] font-bold text-slate-400 uppercase tracking-widest mb-1">Sektör</h4>
-                <p className="text-sm font-medium">{agency.sector || "Belirtilmemiş"}</p>
-              </div>
             )}
           </div>
 
