@@ -20,6 +20,7 @@ type Status = "scheduled" | "preparing" | "sending" | "sent" | "retry" | "failed
 type Journal = {
   status: Status; token: string; attempts: number; timestamp: number;
   recipient: string; errors: string[];
+  previousAttempts?: number;
 };
 type Result = { success: boolean; state: string; error?: string };
 type Claim = { run: Journal } | { result: Result; when?: number };
@@ -59,12 +60,17 @@ async function underLock<T>(key: string, fn: (tx: Prisma.TransactionClient, log:
   });
 }
 
-async function claim(key: string, recipient: string, now: number, test: boolean): Promise<Claim> {
+async function claim(key: string, recipient: string, now: number, test: boolean, dailyRevision?: string | null): Promise<Claim> {
   return underLock<Claim>(key, async (tx, old) => {
     const fresh = old && now - old.timestamp < lease;
     // A test is an independent manual action. Parallel clicks and refreshes
     // cannot claim a second send; another intentional test is possible later.
-    const prior = test && old && !["sending","preparing"].includes(old.status) && now - old.timestamp >= retryDelay ? null : old;
+    // A deliberate daily schedule change after a confirmed failure grants a
+    // fresh two-attempt budget on that day. A repeated save of the same plan
+    // keeps its revision; sent, uncertain and in-flight deliveries must never
+    // be reopened. The caller has already validated the current plan and due time.
+    const rescheduledFailure = !test && old?.status === "failed" && !!dailyRevision && Date.parse(dailyRevision) > old.timestamp;
+    const prior = rescheduledFailure || (test && old && !["sending","preparing"].includes(old.status) && now - old.timestamp >= retryDelay) ? null : old;
     if (prior) {
       if (prior.status === "sent") return { result: outcome("sent") };
       if (prior.status === "failed" || prior.status === "uncertain") return { result: outcome(prior.status, prior.errors.at(-1)) };
@@ -83,8 +89,10 @@ async function claim(key: string, recipient: string, now: number, test: boolean)
         return { result: outcome("failed", error) };
       }
     }
+    const previousAttempts = rescheduledFailure ? (old.previousAttempts || 0) + old.attempts : prior?.previousAttempts;
     const run: Journal = { status: "preparing", token: randomUUID(), attempts: (prior?.attempts || 0) + 1,
-      timestamp: now, recipient, errors: prior?.errors || [] };
+      timestamp: now, recipient, errors: (rescheduledFailure ? old.errors : prior?.errors) || [],
+      ...(previousAttempts ? { previousAttempts } : {}) };
     await persist(tx, key, run);
     return { run };
   });
@@ -162,7 +170,7 @@ async function deliver(day: string, test: boolean, requestedEmail?: string, cloc
   }
   const prefix = kind === "daily" ? "" : kind + ":";
   const key = prefix + (test ? "test:" + email.toLowerCase() : day);
-  const claimed = await claim(key, email, now, test);
+  const claimed = await claim(key, email, now, test, kind === "daily" ? settings.revision : undefined);
   if ("result" in claimed) {
     if (!test && claimed.when) await enqueue(day, plan, claimed.when, now, kind);
     return claimed.result;
