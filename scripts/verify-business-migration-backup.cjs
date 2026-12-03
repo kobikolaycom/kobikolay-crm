@@ -1,4 +1,4 @@
-const backupFolder = "migrations/business-identity-and-instagram";
+const backupFolder = "migrations/business-identity-instagram-and-smtp-assignment";
 
 async function inspectSchema(db) {
   const [row] = await db.$queryRaw`
@@ -20,8 +20,30 @@ async function inspectSchema(db) {
         FROM pg_catalog.pg_attribute a
         WHERE a.attrelid = to_regclass('public.businesses') AND a.attname = 'instagram_url'
           AND a.attnum > 0 AND NOT a.attisdropped
-      ), 'missing') AS instagram_column`;
-  const states = [row?.identity_index, row?.instagram_column];
+      ), 'missing') AS instagram_column,
+      COALESCE((SELECT CASE WHEN atttypid='text'::regtype AND NOT attnotnull THEN 'ready' ELSE 'unexpected' END
+        FROM pg_attribute WHERE attrelid='public.business_categories'::regclass AND attname='smtp_account_id' AND attnum>0 AND NOT attisdropped),'missing') AS category_sender,
+      COALESCE((SELECT CASE WHEN atttypid='text'::regtype AND NOT attnotnull THEN 'ready' ELSE 'unexpected' END
+        FROM pg_attribute WHERE attrelid='public.smtp_accounts'::regclass AND attname='system_role' AND attnum>0 AND NOT attisdropped),'missing') AS system_sender,
+      CASE WHEN to_regclass('public.business_categories_smtp_account_id_key') IS NULL THEN 'missing'
+        WHEN EXISTS (SELECT 1 FROM pg_index i JOIN pg_attribute a ON a.attrelid=i.indrelid AND a.attname='smtp_account_id'
+          WHERE i.indexrelid=to_regclass('public.business_categories_smtp_account_id_key') AND i.indrelid='public.business_categories'::regclass
+          AND i.indisvalid AND i.indisready AND i.indisunique AND i.indpred IS NULL AND i.indnatts=1 AND i.indkey[0]=a.attnum)
+          THEN 'ready' ELSE 'unexpected' END AS category_sender_unique,
+      CASE WHEN to_regclass('public.smtp_accounts_system_role_key') IS NULL THEN 'missing'
+        WHEN EXISTS (SELECT 1 FROM pg_index i JOIN pg_attribute a ON a.attrelid=i.indrelid AND a.attname='system_role'
+          WHERE i.indexrelid=to_regclass('public.smtp_accounts_system_role_key') AND i.indrelid='public.smtp_accounts'::regclass
+          AND i.indisvalid AND i.indisready AND i.indisunique AND i.indpred IS NULL AND i.indnatts=1 AND i.indkey[0]=a.attnum)
+          THEN 'ready' ELSE 'unexpected' END AS system_sender_unique,
+      COALESCE((SELECT CASE WHEN k.contype='f' AND k.confrelid='public.smtp_accounts'::regclass AND k.confdeltype='n' AND k.confupdtype='c'
+          AND k.convalidated AND k.conkey=ARRAY[a.attnum] AND k.confkey=ARRAY[b.attnum] THEN 'ready' ELSE 'unexpected' END
+        FROM pg_constraint k JOIN pg_attribute a ON a.attrelid=k.conrelid AND a.attname='smtp_account_id'
+          JOIN pg_attribute b ON b.attrelid=k.confrelid AND b.attname='id'
+        WHERE k.conrelid='public.business_categories'::regclass AND k.conname='business_categories_smtp_account_id_fkey'),'missing') AS sender_fk,
+      COALESCE((SELECT CASE WHEN contype='c' AND convalidated AND pg_get_constraintdef(oid) LIKE '%NOTIFICATIONS%' THEN 'ready' ELSE 'unexpected' END
+        FROM pg_constraint WHERE conrelid='public.smtp_accounts'::regclass AND conname='smtp_accounts_system_role_check'),'missing') AS system_role_check`;
+  const states = [row?.identity_index, row?.instagram_column, row?.category_sender, row?.system_sender,
+    row?.category_sender_unique, row?.system_sender_unique, row?.sender_fk, row?.system_role_check];
   if (states.some(state => state !== "ready" && state !== "missing")) {
     throw new Error("Unexpected CRM migration schema");
   }

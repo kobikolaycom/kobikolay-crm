@@ -22,7 +22,7 @@ export async function GET(request: Request) {
   }});
   if (!category) return Response.json({ error: "Kategori bulunamadı." }, { status: 404 });
   const [accounts, templates, run] = await Promise.all([
-    activeSenders(),
+    activeSenders(categoryId),
     prisma.emailTemplate.findMany({ where: { categoryId, category: { in: mailingTemplateTypes } },
       orderBy: [{ isDefault: "desc" }, { name: "asc" }, {id:"asc"}], select: { id: true, name: true, isDefault: true, content: true, subject:true,updatedAt:true } }),
     params.get("runId") ? prisma.campaign.findFirst({ where: { id: params.get("runId")!, categoryId, ownerId: user.id }, select: mailingRunFields }) : null,

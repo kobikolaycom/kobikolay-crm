@@ -142,6 +142,8 @@ model BusinessCategory {
   agencies    Agency[]
   emailTemplates EmailTemplate[]
   reportExports ReportExport[]
+  smtpAccountId String? @unique @map("smtp_account_id")
+  smtpAccount SmtpAccount? @relation(fields: [smtpAccountId], references: [id], onDelete: SetNull)
 
   @@map("business_categories")
 }
@@ -460,6 +462,8 @@ model EmailTemplate {
 }
 
 model SmtpAccount {
+  systemRole String? @unique @map("system_role")
+  category BusinessCategory?
   dailyLimit Int @default(150) @map("daily_limit")
   dkimSelector String @default("") @map("dkim_selector")
   warmStarted DateTime? @map("warm_started")

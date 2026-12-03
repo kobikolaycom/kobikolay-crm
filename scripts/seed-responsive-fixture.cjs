@@ -99,6 +99,8 @@ async function main() {
     host: "127.0.0.1", port: 65530, security: "NONE", username: "fixture",
     password: encryptSecret("fixture-only", "smtp.responsive-smtp-2"), active: true, testStatus: "connected",
   } });
+  await db.businessCategory.update({where:{id:"responsive-a"},data:{smtpAccountId:"responsive-smtp"}});
+  await db.businessCategory.update({where:{id:"responsive-b"},data:{smtpAccountId:"responsive-smtp-2"}});
   await db.bulkPolicy.create({ data: { id: 1, paused: true, reason: "Test ortamında gönderim kapalı" } });
   console.log("Responsive fixture ready: 65 firms, two form types, an empty category, synthetic history, mail paused.");
 }

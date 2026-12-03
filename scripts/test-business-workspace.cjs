@@ -260,6 +260,7 @@ async function mailPreview(){
     id:"fixture-preview-smtp",name:"Local only",fromName:"Fixture",fromEmail:"sender@example.test",host:"127.0.0.1",port:2529,security:"none",username:"local",
     password:"unused-fixture-value",active:true,
   }});
+  await db.businessCategory.update({where:{id:A},data:{smtpAccountId:"fixture-preview-smtp"}});
   const before=await db.bulkJob.count();
   const body={categoryId:A,templateId:"fixture-preview-template",accountIds:["fixture-preview-smtp"],ids:[],
     workspaceSelection:{mode:"filtered",query:new URLSearchParams({categoryId:A,search:"Kapasite Firma 00"}).toString(),excluded:["perf-a-2"]}};

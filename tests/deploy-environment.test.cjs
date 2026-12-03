@@ -42,7 +42,8 @@ test("production migrations follow successful release checks, including current 
   assert.deepEqual(calls.slice(0, checks.length), expectedCommands);
   assert.equal(calls[checks.length], backupCommand);
   assert.ok(calls[checks.length + 1].startsWith("npx "));
-  assert.ok(calls.at(-2).includes("20261202_short_business_instagram/migration.sql"));
+  assert.ok(calls.at(-3).includes("20261202_short_business_instagram/migration.sql"));
+  assert.ok(calls.at(-2).includes("20261203_category_smtp_assignment/migration.sql"));
   assert.equal(calls.at(-1), backupCommand + " --verify-schema");
   assert.ok(!calls.some(call => call.includes("reset-crm-data")));
 });
@@ -65,7 +66,7 @@ const { guardBusinessMigrations } = require("../scripts/verify-business-migratio
 const direct = "postgresql://fixture@127.0.0.1/example";
 const production = { VERCEL_ENV: "production", DIRECT_URL: direct, DATABASE_URL: direct, CRM_YENI_DATABASE_URL_UNPOOLED: direct };
 
-function simulatedSchema(index, column) {
+function simulatedSchema(index, column, smtp="ready") {
   const calls = [];
   const dependencies = {
     PrismaClient: class {
@@ -73,7 +74,8 @@ function simulatedSchema(index, column) {
       async $queryRaw(parts) {
         assert.match(parts[0], /^\s*SELECT /);
         calls.push(["inspect"]);
-        return [{ identity_index: index, instagram_column: column }];
+        return [{ identity_index:index, instagram_column:column,category_sender:smtp,system_sender:smtp,
+          category_sender_unique:smtp,system_sender_unique:smtp,sender_fk:smtp,system_role_check:smtp }];
       }
       async $disconnect() { calls.push(["disconnect"]); }
     },
@@ -109,10 +111,13 @@ test("preflight never backs up a different target, and archives each first-insta
     const f = simulatedSchema(index, column);
     await guardBusinessMigrations(production, false, f.dependencies);
     assert.deepEqual(f.calls, [
-      ["connect", direct], ["inspect"], ["private", "migrations/business-identity-and-instagram"],
+      ["connect", direct], ["inspect"], ["private", "migrations/business-identity-instagram-and-smtp-assignment"],
       ["dump", "test-dump", direct], ["verify", "test-readback", ["--file=/dev/null"]], ["disconnect"],
     ]);
   }
+  const smtp = simulatedSchema("ready","ready","missing");
+  await guardBusinessMigrations(production,false,smtp.dependencies);
+  assert.ok(smtp.calls.some(call=>call[0]==="private"));
 });
 
 test("a failed private readback, unexpected schema or incomplete installation fails the release", async () => {

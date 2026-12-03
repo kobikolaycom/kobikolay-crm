@@ -2,6 +2,7 @@ import { constants as osConstants } from "node:os";
 import prisma from "@/lib/prisma";
 import { crmResetPaused, crmResetMessage } from "@/lib/crm-reset-maintenance";
 import { accountPassword, createMailTransport, smtpFailure } from "./SmtpService";
+import { SYSTEM_SMTP_ROLE } from "@/lib/integrations/smtp-assignment";
 
 export interface MailAttachment {
   filename: string;
@@ -17,6 +18,7 @@ export interface SendEmailArgs {
   text?: string;
   attachments?: MailAttachment[];
   accountId?: string;
+  categoryId?: string;
   mailLogId?: string;
   messageId?: string;
   unsubscribeUrl?: string;
@@ -35,13 +37,15 @@ async function markFailed(id: string) {
 }
 
 export class MailService {
-  static async sendEmail({ to, subject, html, text, attachments, accountId, mailLogId, messageId, unsubscribeUrl }: SendEmailArgs) {
+  static async sendEmail({ to, subject, html, text, attachments, accountId, categoryId, mailLogId, messageId, unsubscribeUrl }: SendEmailArgs) {
     let account;
     let delivery;
     let transport;
     let headers: Record<string, string> | undefined;
     try {
       if (await crmResetPaused()) throw new MailDeliveryError(crmResetMessage, false, false, true);
+      if ((mailLogId || unsubscribeUrl) && !categoryId)
+        throw new MailDeliveryError("Kategoriye atanmış gönderici gerekli.", false, false, true);
       if (unsubscribeUrl) {
         const url = new URL(unsubscribeUrl);
         if (url.pathname !== "/api/unsubscribe" || !url.searchParams.get("token") || !url.searchParams.get("jobId") ||
@@ -50,12 +54,14 @@ export class MailService {
         }
         headers = { "List-Unsubscribe": "<" + url.href + ">", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" };
       }
-      // Staff reports and task notifications keep the first active system account.
+      // Marketing can only use its category's single assigned account.
+      // Internal reports and notifications exclusively use the designated system account.
       account = await prisma.smtpAccount.findFirst({
-        where: { active: true, ...(accountId !== undefined ? { id: accountId } : {}) },
+        where: { active: true, ...(accountId !== undefined ? { id: accountId } : {}),
+          ...(categoryId ? {systemRole:null,category:{is:{id:categoryId}}} : {systemRole:SYSTEM_SMTP_ROLE,category:{is:null}}) },
         orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       });
-      if (!account) throw new MailDeliveryError("Etkin bir gönderici hesabı bulunamadı.", false, false, true);
+      if (!account) throw new MailDeliveryError(categoryId?"Bu kategoriye atanmış etkin SMTP hesabı bulunamadı.":"Yönetici raporu ve bildirimler için etkin Sistem SMTP hesabı atanmadı.", false, false, true);
       delivery = await prisma.smtpDelivery.create({
         data: {
           accountId: account.id, accountName: account.name, fromEmail: account.fromEmail, fromName: account.fromName,
@@ -92,7 +98,8 @@ export class MailService {
     return true;
   }
 
-  static async sendOfferMail(companyName: string, to: string, offerId: string, accountId?: string) {
+  static async sendOfferMail(companyName: string, to: string, offerId: string, accountId?: string, categoryId?: string) {
+    if (!categoryId) throw new MailDeliveryError("Teklif gönderimi için işletme kategorisi gerekli.",false,false,true);
     const subject = `KobiKolay CRM: Sektörel Çözüm Önerimiz (Teklif ID: ${offerId})`;
     const html = `
       <div style="font-family: sans-serif; padding: 20px; color: #333;">
@@ -104,6 +111,6 @@ export class MailService {
       </div>
     `;
 
-    return this.sendEmail({ to, subject, html, accountId });
+    return this.sendEmail({ to, subject, html, accountId, categoryId });
   }
 }

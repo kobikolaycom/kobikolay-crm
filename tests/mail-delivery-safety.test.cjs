@@ -19,10 +19,11 @@ test("marketing messages carry standard opt-out headers; internal reports do not
   const {MailService}=load("services/MailService.ts",{
     "@/lib/prisma":{default:{smtpAccount:{findFirst:async()=>account},smtpDelivery:{create:async()=>({id:"delivery"}),update:async()=>{}}}},
     "@/lib/crm-reset-maintenance":{crmResetPaused:async()=>false},
+    "@/lib/integrations/smtp-assignment":load("lib/integrations/smtp-assignment.ts",{}),
     "./SmtpService":{accountPassword:()=>undefined,createMailTransport:()=>({sendMail:async mail=>sent.push(mail),close(){}})},
   });
   const url="https://example.invalid/api/unsubscribe?token=fixture-token&jobId=fixture-job";
-  await MailService.sendEmail({to:"recipient@example.invalid",subject:"Fixture",text:"Fixture",unsubscribeUrl:url});
+  await MailService.sendEmail({to:"recipient@example.invalid",subject:"Fixture",text:"Fixture",unsubscribeUrl:url,categoryId:"fixture-category"});
   assert.deepEqual(sent[0].headers,{"List-Unsubscribe":"<"+url+">","List-Unsubscribe-Post":"List-Unsubscribe=One-Click"});
   await MailService.sendEmail({to:"admin@example.invalid",subject:"Fixture",text:"Fixture"});
   assert.equal(sent[1].headers,undefined);
@@ -48,6 +49,7 @@ test("production SMTP transport refuses unencrypted connections before contactin
     "@/lib/prisma":{default:{}},
     "@/lib/integrations/crypto.cjs":{},
     "@/lib/integrations/fields":{},
+    "@/lib/integrations/smtp-assignment":load("lib/integrations/smtp-assignment.ts",{}),
   });
   assert.throws(()=>createMailTransport({security:"NONE"}),/requires encryption/);
   assert.equal(transports,0);

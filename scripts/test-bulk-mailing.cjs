@@ -22,6 +22,9 @@ const {
   recordFeedback,
 } = require("../src/services/BulkWorker");
 const { dayStart, accountLimit } = require("../src/lib/bulk/policy");
+const { MailService }=require("../src/services/MailService");
+const { editAccount }=require("../src/services/SmtpService");
+const { SYSTEM_SMTP_ROLE }=require("../src/lib/integrations/smtp-assignment");
 let received = 0,
   spam = false,
   recipientAttempts = 0;
@@ -99,8 +102,8 @@ async function main() {
         name,
         fromName: name,
         fromEmail: name + "@example.invalid",
-        username: "local",
-        password: encryptSecret("local", "smtp." + id),
+        username: "fixture-"+name,
+        password: encryptSecret(randomUUID(), "smtp." + id),
         host: "127.0.0.1",
         port: smtp.server.address().port,
         security: "NONE",
@@ -109,6 +112,24 @@ async function main() {
     });
     accounts.push(id);
   }
+  await prisma.businessCategory.update({where:{id:category.id},data:{smtpAccountId:accounts[1]}});
+  const otherCategory=await prisma.businessCategory.create({data:{name:"Fixture B",slug:"fixture-b",formType:"SHORT",smtpAccountId:accounts[0]}});
+  await assert.rejects(prisma.businessCategory.update({where:{id:otherCategory.id},data:{smtpAccountId:accounts[1]}}));
+  const vacant=await prisma.businessCategory.create({data:{name:"Fixture C",slug:"fixture-c",formType:"SHORT"}});
+  const entered={assignment:category.id,name:"Fixture",fromName:"Fixture",fromEmail:"new@example.invalid",
+    host:"127.0.0.1",port:String(smtp.server.address().port),security:"NONE",username:"fixture-new",password:randomUUID(),dailyLimit:"20",dkimSelector:"",replyTo:""};
+  const conflict=await editAccount({active:true,values:entered},false,actor.id);
+  assert.match(conflict.errors.assignment,/zaten/);
+  const duplicate=await editAccount({active:true,values:{...entered,assignment:vacant.id,fromEmail:"B@example.invalid"}},false,actor.id);
+  assert.match(duplicate.errors.assignment,/başka bir kullanım/);
+  const created=await editAccount({active:true,values:{...entered,assignment:vacant.id}},false,actor.id);
+  assert.equal(created.saved,true);
+  assert.equal((await prisma.businessCategory.findUniqueOrThrow({where:{id:vacant.id}})).smtpAccountId,created.id);
+  const savedAccount=await prisma.smtpAccount.findUniqueOrThrow({where:{id:created.id}});
+  const released=await editAccount({id:created.id,version:savedAccount.updatedAt.toISOString(),active:true,
+    values:{...entered,assignment:"__unassigned__",password:""}},false,actor.id);
+  assert.equal(released.saved,true);
+  assert.equal((await prisma.businessCategory.findUniqueOrThrow({where:{id:vacant.id}})).smtpAccountId,null);
   const ids = [];
   for (let i = 0; i < 8; i++) {
     const a = await prisma.agency.create({
@@ -128,8 +149,11 @@ async function main() {
     categoryId: category.id,
     templateId: template.id,
     ids,
-    accountIds: accounts,
+    accountIds: [accounts[1]],
   };
+  await assert.rejects(inspectSelection(prisma,{...input,accountIds:[accounts[0]]},actor.id),/bu kategoriye/);
+  await assert.rejects(inspectSelection(prisma,{...input,accountIds:accounts},actor.id));
+  await assert.rejects(inspectSelection(prisma,{...input,accountIds:[]},actor.id));
   const blocked = await prisma.agency.create({
     data: {
       categoryId: category.id, companyName: "Engelli Firma", status: "BLOCKED",
@@ -156,6 +180,14 @@ async function main() {
   console.log("T-10 PASS");
   const id = uuid();
   await confirmRun(input, actor.id, id, preview.signature);
+  const assigned=await prisma.smtpAccount.findUniqueOrThrow({where:{id:accounts[1]}});
+  const editLocked=await editAccount({id:assigned.id,version:assigned.updatedAt.toISOString(),active:true,values:{
+    assignment:vacant.id,name:assigned.name,fromName:assigned.fromName,fromEmail:assigned.fromEmail,
+    host:assigned.host,port:String(assigned.port),security:assigned.security,username:assigned.username,password:"",
+    dailyLimit:String(assigned.dailyLimit),dkimSelector:assigned.dkimSelector,replyTo:assigned.replyTo||"",
+  }},false,actor.id);
+  assert.match(editLocked.error,/bekleyen|devam eden/);
+  assert.equal((await prisma.businessCategory.findUniqueOrThrow({where:{id:category.id}})).smtpAccountId,accounts[1]);
   assert.equal(
     (await inspectSelection(prisma, input, actor.id)).recipients.length,
     0,
@@ -227,7 +259,7 @@ async function main() {
     where: { attemptedAt: { gte: dayStart(now) }, state: "SENT" },
   });
   assert.equal(today.length, 2);
-  assert.equal(new Set(today.map((j) => j.accountId)).size, 2);
+  assert.ok(today.every(j=>j.accountId===accounts[1]),"A category always uses its single assigned sender");
   assert.equal(
     accountLimit({ dailyLimit: 150, warmStarted: null, lastBulkAt: null }, now),
     20,
@@ -442,6 +474,47 @@ async function main() {
   assert.match(revoked.detail, /yetkisi kaldırıldı/);
   assert.equal(recipientAttempts, attemptsBeforeRevocation);
   console.log("Onaydan sonra kategori yetkisi kaldırılınca SMTP'ye ulaşmadan atlandı PASS");
+
+  // A different category has its own sole sender and quota. Old mixed-account
+  // runs remain inert, never silently redirected to another SMTP account.
+  await prisma.user.update({where:{id:actor.id},data:{roleId:actor.roleId}});
+  const otherTemplate=await prisma.emailTemplate.create({data:{categoryId:otherCategory.id,name:"Fixture",content:"Merhaba",subject:"Fixture"}});
+  const others=[];
+  for(let i=0;i<2;i++){
+    const a=await prisma.agency.create({data:{categoryId:otherCategory.id,companyName:"Fixture B "+i,documentNo:"fixture-b-"+i,
+      contacts:{create:{email:"other-fixture-"+i+"@example.invalid"}}}});
+    others.push(a.id);
+  }
+  now=new Date("2027-03-02T10:00:00+03:00");
+  await changePause(actor.id,false);
+  const second={categoryId:otherCategory.id,templateId:otherTemplate.id,ids:others,accountIds:[accounts[0]]};
+  const secondPreview=await inspectSelection(prisma,second,actor.id,now);
+  const secondRun=uuid();
+  // Use the same service clock for creating the signed preview and approval.
+  const approval=await inspectSelection(prisma,second,actor.id);
+  await confirmRun(second,actor.id,secondRun,approval.signature);
+  assert.equal(secondPreview.recipients.length,2);
+  const badTemplate=await prisma.emailTemplate.create({data:{categoryId:otherCategory.id,name:"Legacy Fixture",content:"Merhaba",subject:"Fixture"}});
+  const badRun=uuid();
+  await prisma.bulkRun.create({data:{id:badRun,ownerId:actor.id,categoryId:otherCategory.id,categoryName:"Fixture B",
+    templateId:badTemplate.id,templateName:"Legacy Fixture",subject:"Fixture",content:"Fixture",accountIds:[accounts[1]],createdAt:new Date(+now-3600000)}});
+  await prisma.bulkJob.create({data:{runId:badRun,agencyId:others[1],categoryId:otherCategory.id,templateId:badTemplate.id,companyName:"Legacy Fixture",email:"other-fixture-1@example.invalid"}});
+  const beforeSecond=recipientAttempts;
+  await tick();
+  await next();
+  await tick();
+  assert.equal(recipientAttempts,beforeSecond+1);
+  assert.equal(await prisma.bulkJob.count({where:{runId:secondRun,state:"SENT",accountId:accounts[0]}}),1);
+  assert.equal(await prisma.bulkJob.count({where:{runId:secondRun,state:"QUEUED"}}),1);
+  assert.equal(await prisma.bulkJob.count({where:{runId:badRun,state:"QUEUED"}}),1);
+  await assert.rejects(MailService.sendEmail({to:"report@example.invalid",subject:"Fixture",text:"Fixture"}),/Sistem SMTP/);
+  const systemId=uuid();
+  await prisma.smtpAccount.create({data:{id:systemId,name:"System",fromName:"System",fromEmail:"system@example.invalid",
+    host:"127.0.0.1",port:smtp.server.address().port,security:"NONE",username:"fixture-system",password:encryptSecret(randomUUID(),"smtp."+systemId),systemRole:SYSTEM_SMTP_ROLE}});
+  await assert.rejects(inspectSelection(prisma,{...second,accountIds:[systemId]},actor.id));
+  await MailService.sendEmail({to:"report@example.invalid",subject:"Fixture",text:"Fixture"});
+  assert.equal(await prisma.smtpDelivery.count({where:{accountId:systemId,status:"SENT"}}),1);
+  console.log("Category sender isolation, independent limit, stale queued run and dedicated system sender PASS");
 }
 main()
   .catch((e) => {

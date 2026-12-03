@@ -9,17 +9,21 @@ import { ResponsiveSelect } from "@/components/ui/responsive-select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { fields, integrationPath, securityOptions, tabs, untested, validate, type Fields, type Integration, type TestState } from "@/lib/integrations/fields";
+import { assignmentValue, SYSTEM_SMTP_ASSIGNMENT, SYSTEM_SMTP_ROLE, UNASSIGNED_SMTP } from "@/lib/integrations/smtp-assignment";
 
 type Account = TestState & {
   id: string; name: string; fromEmail: string; updatedAt: string; active: boolean; hasPassword: boolean;
   fromName: string; host: string; port: number; username: string; security: string; replyTo: string | null;
+  systemRole: string | null; category: {id:string;name:string}|null;
 };
+type CategoryAssignment = { id:string;name:string;smtpAccountId:string|null };
 type Editor = { id?: string; version: string; values: Fields; secrets: string[]; test: TestState };
 type Target = { tab: Integration } | { editor: Editor } | { href: string };
-const newAccount = (): Editor => ({ version: "", values: {dailyLimit:"150", dkimSelector:"", port: "587", security: "STARTTLS", active: "true" }, secrets: [], test: untested });
+const newAccount = (): Editor => ({ version: "", values: {assignment:"",dailyLimit:"150", dkimSelector:"", port: "587", security: "STARTTLS", active: "true" }, secrets: [], test: untested });
 function fromAccount(account: Account): Editor {
   const values: Fields = { active: String(account.active) };
   for (const { key } of fields.smtp) values[key] = String(account[key as keyof Account] ?? "");
+  values.assignment=assignmentValue(account);
   return { id: account.id, version: account.updatedAt, values, secrets: account.hasPassword ? ["password"] : [], test: account };
 }
 function statusText(state: TestState) {
@@ -42,6 +46,7 @@ export function IntegrationTabs() {
   const [tab, setTab] = useState<Integration>(routeTab);
   const [lastRouteTab, setLastRouteTab] = useState(routeTab);
   const [accounts, setAccounts] = useState<Account[]>([]);
+  const [categories,setCategories]=useState<CategoryAssignment[]>([]);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [baseline, setBaseline] = useState("");
   const [pending, setPending] = useState(false);
@@ -66,6 +71,7 @@ export function IntegrationTabs() {
       if (!res.ok) throw new Error(data.error);
       if (section === "smtp") {
         setAccounts(data.accounts);
+        setCategories(data.categories || []);
         const account = data.accounts.find((a: Account) => a.id === id);
         openEditor(account ? fromAccount(account) : data.accounts.length ? null : newAccount());
       } else openEditor({ version: data.version, values: data.values, secrets: data.savedSecrets, test: data.test });
@@ -189,6 +195,7 @@ export function IntegrationTabs() {
         {accounts.map(a => <div key={a.id} className="min-w-0 bg-white border rounded-xl p-4 space-y-3">
           <div className="flex flex-wrap gap-2 items-center"><strong className="break-words min-w-0">{a.name}</strong><span className={"text-xs rounded-full px-2 py-1 "+(a.active?"bg-emerald-50 text-emerald-800":"bg-slate-100 text-slate-600")}>{a.active ? "Aktif" : "Pasif"}</span></div>
           <p className="text-sm text-slate-600 break-all">{a.fromEmail}</p>
+          <p className={"text-xs font-medium break-words "+(a.category||a.systemRole?"text-slate-700":"text-amber-800")}>{a.systemRole===SYSTEM_SMTP_ROLE?"Sistem · Yönetici raporu ve bildirimler":a.category?"Kategori: "+a.category.name:"Atama yok · Gönderimde kullanılamaz"}</p>
           <Status state={a} />
           <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={pending} onClick={() => ask({ editor: fromAccount(a) })}>Düzenle / test et</Button>
             <Button variant="outline" className="text-red-700" disabled={pending || dirty} onClick={() => setDeleting(a)}>Sil</Button></div>
@@ -203,7 +210,12 @@ export function IntegrationTabs() {
           {fields[tab].map(f => <div key={f.key} className="min-w-0 space-y-1.5">
             <Label htmlFor={"field-" + f.key}>{f.label}</Label>
             {f.type === "select" ? <ResponsiveSelect id={"field-" + f.key} label={f.label} disabled={pending} hasError={!!errors[f.key]} describedBy={"help-"+f.key} className="w-full h-10 border rounded-md p-2" value={editor.values[f.key] || ""} onChange={value=>field(f.key,value)}
-              choices={Object.entries(securityOptions).map(([value,label])=>({value,label}))}/> : <Input id={"field-" + f.key} type={f.type || "text"} value={editor.values[f.key] || ""} autoComplete={f.type === "password" ? "new-password" : "off"}
+              choices={f.key==="assignment"?[
+                {value:"",label:"Kategori veya sistem hesabı seçin",disabled:true},
+                {value:SYSTEM_SMTP_ASSIGNMENT,label:"Sistem · Yönetici raporu ve bildirimler",disabled:accounts.some(a=>a.id!==editor.id&&a.systemRole===SYSTEM_SMTP_ROLE)},
+                ...categories.map(c=>({value:c.id,label:c.name+(c.smtpAccountId&&c.smtpAccountId!==editor.id?" (atanmış)":""),disabled:!!c.smtpAccountId&&c.smtpAccountId!==editor.id})),
+                ...(editor.id?[{value:UNASSIGNED_SMTP,label:"Atamayı kaldır · Gönderime kapalı"}]:[]),
+              ]:Object.entries(securityOptions).map(([value,label])=>({value,label}))}/> : <Input id={"field-" + f.key} type={f.type || "text"} value={editor.values[f.key] || ""} autoComplete={f.type === "password" ? "new-password" : "off"}
               placeholder={editor.secrets.includes(f.key) ? "••••••••" : undefined} onChange={e => field(f.key, e.target.value)}
               aria-invalid={!!errors[f.key]} aria-describedby={"help-" + f.key} />}
             <p className="text-xs text-muted-foreground" id={"help-" + f.key}>{f.help}</p>
@@ -212,7 +224,7 @@ export function IntegrationTabs() {
           {tab === "smtp" && <div><Label htmlFor="smtp-active">Durum</Label>
             <ResponsiveSelect className="w-full h-10 rounded-md border p-2" id="smtp-active" label="Durum" disabled={pending} value={editor.values.active} onChange={value=>field("active",value)}
               choices={[{value:"true",label:"Aktif"},{value:"false",label:"Pasif"}]}/>
-            <p className="text-xs text-muted-foreground">Mailing’de yalnızca aktif hesaplar seçilebilir.</p></div>}
+            <p className="text-xs text-muted-foreground">Yalnızca aktif ve ilgili alana atanmış hesaplar gönderimde kullanılır.</p></div>}
         </fieldset>
         {(tab === "meta" || tab === "whatsapp") && <div className="text-xs"><strong>Webhook adresi</strong>
           <p className="select-all break-all">{window.location.origin}/api/webhooks/{tab === "meta" ? "instagram" : "whatsapp"}</p></div>}

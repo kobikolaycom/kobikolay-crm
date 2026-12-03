@@ -17,6 +17,7 @@ import { getBaseUrl } from "@/lib/utils";
 import { renderBulkEmail, renderBulkText, unsubscribeLinks } from "@/lib/bulk/email";
 import { bulkMessageId, parseBulkMessageId } from "@/lib/bulk/message-id";
 import { mayDispatchToCategory } from "@/lib/agency-role";
+import { singleSenderMatches } from "@/lib/integrations/smtp-assignment";
 
 type Tx = Prisma.TransactionClient;
 async function pause(tx: Tx, actor: string, reason: string) {
@@ -179,9 +180,10 @@ async function reserve(now: Date) {
       );
       if (next > now) return { delay: Math.ceil((+next - +now) / 1000) };
       const accounts = await tx.smtpAccount.findMany({
-        where: { active: true },
+        where: { active: true, systemRole:null, category:{isNot:null} },
         select: {
           id: true,
+          category:{select:{id:true}},
           name: true,
           fromEmail: true,
           dailyLimit: true,
@@ -206,13 +208,13 @@ async function reserve(now: Date) {
               .filter((g) => g._count >= categoryLimit)
               .map((g) => g.categoryId),
           },
-          run: { accountIds: { hasSome: available.map((a) => a.id) } },
+          OR: available.flatMap(a=>a.category?[{AND:[{categoryId:a.category.id},{run:{categoryId:a.category.id,accountIds:{equals:[a.id]}}}]}]:[]),
         },
         include: { run: true },
         orderBy: [{ run: { createdAt: "asc" } }, { id: "asc" }],
       });
       if (!job) return { delay: Math.ceil((+tomorrow - +now) / 1000) };
-      const account = available.find((a) => job.run.accountIds.includes(a.id))!;
+      const account = available.find((a) => a.category?.id===job.categoryId && singleSenderMatches(a.id,job.run.accountIds))!;
       await tx.bulkJob.update({
         where: { id: job.id },
         data: {
@@ -257,8 +259,8 @@ export async function workOne(
   const job = { ...claim.job, email: claim.job.email.trim().toLowerCase() };
   // Keep the claim committed even if the function dies after SMTP acceptance.
   // A duplicate callback must never transmit an indeterminate delivery again.
-  const sender = await prisma.smtpAccount.findUnique({
-    where: { id: accountId },
+  const sender = await prisma.smtpAccount.findFirst({
+    where: { id: accountId,active:true,systemRole:null,category:{is:{id:job.categoryId}} },
     select: { fromEmail: true, dkimSelector: true },
   });
   const validDns =
@@ -281,7 +283,7 @@ export async function workOne(
       }
       const [usedAddresses, account, business, blocked, owner, template] = await Promise.all([
         usedTemplateAddresses(tx, job.templateId, [job.email], job.id),
-        tx.smtpAccount.findFirst({ where: { id: accountId, active: true } }),
+        tx.smtpAccount.findFirst({ where: { id: accountId, active: true,systemRole:null,category:{is:{id:job.categoryId}} } }),
         tx.agency.findFirst({
           where: {
             id: job.agencyId,
@@ -324,7 +326,7 @@ export async function workOne(
           ) || "";
       if (detail) state = "SKIPPED";
       else if (
-        !account ||
+        !account || !singleSenderMatches(accountId,job.run.accountIds) || job.run.categoryId!==job.categoryId ||
         (process.env.VERCEL_ENV === "production" && !["TLS", "STARTTLS"].includes(account.security)) ||
         !validDns ||
         account.fromEmail !== sender?.fromEmail ||
@@ -333,7 +335,7 @@ export async function workOne(
         await pause(
           tx,
           "system",
-          "Gönderici etkin değil, şifreli SMTP kullanılmıyor veya SPF, DKIM, DMARC kayıtları doğrulanamadı.",
+          "Kategori göndericisi etkin değil, atama değişti veya SMTP/DNS doğrulaması başarısız.",
         );
         await tx.bulkJob.update({
           where: { id: job.id },
@@ -380,6 +382,7 @@ export async function workOne(
     await MailService.sendEmail({
       to: job.email,
       accountId,
+      categoryId: job.categoryId,
       messageId: bulkMessageId(job.id, claim.messageSender),
       mailLogId: log.id,
       subject,

@@ -2,17 +2,13 @@
 
 import { useEffect,useRef,useState,type ReactNode } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import * as MenuPrimitive from "@radix-ui/react-dropdown-menu";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertCircle,ArrowUpRight,Building2,Check,CheckCircle2,ChevronDown,Eye,Info,Layers,Loader2,Mail,MailPlus,Plus,RefreshCw,Send,Settings,ShieldCheck,UsersRound,X } from "lucide-react";
+import { AlertCircle,ArrowUpRight,Building2,CheckCircle2,ChevronDown,Eye,Info,Layers,Loader2,Mail,MailPlus,Plus,RefreshCw,Send,Settings,ShieldCheck,UsersRound,X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Dialog,DialogClose,DialogContent,DialogDescription,DialogHeader,DialogOverlay,DialogPortal,DialogTitle,DialogTrigger } from "@/components/ui/dialog";
-import { DropdownMenu,DropdownMenuContent,DropdownMenuItem,DropdownMenuLabel,DropdownMenuSeparator,DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Dialog,DialogClose,DialogDescription,DialogOverlay,DialogPortal,DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
-import { Checkbox } from "@/components/ui/checkbox";
 import { ResponsiveSelect } from "@/components/ui/responsive-select";
-import { useCompactLayout } from "@/components/layout/MobileViewport";
 import { smtpPath } from "@/lib/integrations/fields";
 import { cn } from "@/lib/utils";
 import type { MailingProgress } from "@/services/MailingService";
@@ -68,46 +64,11 @@ function CategoryCard({category}:{category:MailingContext["category"]}){
     </div>
   </section>;
 }
-function SenderSelect({accounts,selected,disabled,onChange}:{accounts:MailingContext["accounts"];selected:string[];disabled:boolean;onChange:(ids:string[])=>void}){
-  const chosen=accounts.filter(a=>selected.includes(a.id));
-  const compact=useCompactLayout();
-  const trigger=<Button id="mail-sender" aria-label="Gönderici Hesabı" aria-describedby="mail-sender-value" variant="outline" disabled={disabled||!accounts.length}
-        className={cn(selectStyle,"justify-between gap-3 font-normal hover:bg-slate-50 active:scale-100 disabled:opacity-100")}>
-        {chosen.length===1?<span className="flex min-w-0 items-center gap-2"><span className="truncate font-medium">{chosen[0].name}</span><span className="hidden min-w-0 truncate text-xs text-slate-500 min-[480px]:inline">· {chosen[0].fromEmail}</span></span>
-          :chosen.length>1?<span className="min-w-0 truncate font-medium">{mailingNumber(chosen.length)} gönderici hesabı seçildi</span>
-          :<span className="truncate text-slate-500">{accounts.length?"Gönderici hesabı seçin":"Aktif hesap bulunamadı"}</span>}
-        <span id="mail-sender-value" className="sr-only">{chosen.length?chosen.map(a=>a.name+" · "+a.fromEmail).join(", "):accounts.length?"Hesap seçilmedi":"Aktif hesap bulunamadı"}</span>
-        <ChevronDown className="size-4 shrink-0 text-slate-400" aria-hidden="true"/>
-      </Button>;
-  if(compact)return <Dialog>
-    <DialogTrigger asChild>{trigger}</DialogTrigger>
-    <DialogContent layerClassName="z-[70]">
-      <DialogHeader><DialogTitle>Gönderici hesabı</DialogTitle><DialogDescription>Aktif gönderici hesaplarını seçin.</DialogDescription></DialogHeader>
-      <div className="max-h-[52dvh] overflow-y-auto space-y-2">
-        {accounts.map(account=><label key={account.id} className="flex items-center gap-2 rounded-xl border bg-slate-50 p-2">
-          <Checkbox aria-label={account.name+" seç"} checked={selected.includes(account.id)} onCheckedChange={checked=>onChange(accounts.filter(a=>a.id===account.id?checked===true:selected.includes(a.id)).map(a=>a.id))}/>
-          <span className="min-w-0 flex-1"><span className="block break-words font-medium text-sm">{account.name}</span><span className="block break-all text-xs text-slate-500">{account.fromEmail}</span></span>
-          <span className="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-xs text-emerald-700">Aktif</span>
-        </label>)}
-      </div>
-      <DialogClose asChild><Button className="w-full">Tamam</Button></DialogClose>
-    </DialogContent>
-  </Dialog>;
-  return <DropdownMenu modal={false}>
-    <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
-    <DropdownMenuContent align="start" sideOffset={6} className="z-[80] max-h-[min(320px,var(--radix-dropdown-menu-content-available-height))] w-[var(--radix-dropdown-menu-trigger-width)] max-w-[calc(100vw-32px)] overflow-y-auto rounded-xl border-slate-200 bg-white p-1.5 shadow-lg">
-      <DropdownMenuLabel className="px-3 py-2 text-xs font-medium text-slate-500">Aktif gönderici hesapları</DropdownMenuLabel>
-      {accounts.map(account=><MenuPrimitive.CheckboxItem key={account.id} textValue={account.name+" "+account.fromEmail} checked={selected.includes(account.id)}
-        onSelect={e=>e.preventDefault()} onCheckedChange={checked=>onChange(accounts.filter(a=>a.id===account.id?checked:selected.includes(a.id)).map(a=>a.id))}
-        className="relative flex cursor-pointer select-none items-center gap-3 rounded-lg py-2.5 pl-3 pr-3 text-sm outline-none focus:bg-blue-50">
-        <span className={cn("flex size-4 shrink-0 items-center justify-center rounded border",selected.includes(account.id)?"border-blue-600 bg-blue-600 text-white":"border-slate-300 bg-white")}><MenuPrimitive.ItemIndicator><Check className="size-3.5"/></MenuPrimitive.ItemIndicator></span>
-        <span className="min-w-0 flex-1"><span className="block break-words font-medium text-slate-900">{account.name}</span><span className="block break-all text-xs text-slate-500">{account.fromEmail}</span></span>
-        <span className="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">Aktif</span>
-      </MenuPrimitive.CheckboxItem>)}
-      <DropdownMenuSeparator className="bg-slate-100"/>
-      <DropdownMenuItem className="cursor-pointer justify-end px-3 py-2.5 font-semibold text-blue-700">Tamam</DropdownMenuItem>
-    </DropdownMenuContent>
-  </DropdownMenu>;
+function AssignedSender({accounts}:{accounts:MailingContext["accounts"]}){
+  const sender=accounts.length===1?accounts[0]:null;
+  return <div id="mail-sender" aria-label="Gönderici Hesabı" className="flex min-h-12 items-center gap-3 rounded-[10px] border border-slate-200 bg-slate-50 p-3">
+    {sender?<><div className="min-w-0 flex-1"><p className="break-words font-medium text-sm">{sender.name}</p><p className="break-all text-xs text-slate-600">{sender.fromEmail}</p></div><span className="shrink-0 rounded-full bg-emerald-50 text-emerald-800 px-2 py-1 text-xs">Atanmış</span></>:<p className="text-sm text-slate-500">Bu kategoriye aktif SMTP hesabı atanmamış.</p>}
+  </div>;
 }
 function LoadingConfiguration(){
   return <div aria-busy="true" role="status" className="space-y-5">
@@ -189,7 +150,7 @@ export function MailingComposer({categoryId,ids,workspaceSelection,runId,onClose
     if(preview&&previewRef.current)previewRef.current.scrollIntoView({block:"start",inline:"nearest"});
   },[preview]);
 
-  function updateSelection(values:Partial<Pick<MailingConfiguration,"templateId"|"accountIds">>){
+  function updateSelection(values:Partial<Pick<MailingConfiguration,"templateId">>){
     setConfiguration(current=>current?.scope===scope?{...current,...values}:current);
     setApproval(null);setError("");
   }
@@ -266,13 +227,9 @@ export function MailingComposer({categoryId,ids,workspaceSelection,runId,onClose
             </section>
             <section className="space-y-3" aria-label="Gönderici seçimi">
               <Label htmlFor="mail-sender" className="flex items-center gap-2 text-sm font-semibold text-slate-800"><Send className="size-[18px] text-slate-500" aria-hidden="true"/>Gönderici Hesabı <span aria-hidden="true" className="text-red-500">*</span></Label>
-              <SenderSelect accounts={context.accounts} selected={accountIds} disabled={disabled} onChange={accountIds=>updateSelection({accountIds})}/>
-              {!context.accounts.length?<SetupWarning actions={<SetupLink href={smtpPath}><Settings className="size-4 shrink-0" aria-hidden="true"/>E-posta (SMTP) Ayarları</SetupLink>}>Gönderimi başlatabilmek için en az bir aktif e-posta hesabı tanımlamanız gerekiyor.</SetupWarning>
-              :<div className="space-y-1.5">
-                {accountIds.length>1&&<ul className="flex flex-wrap gap-1.5 text-xs text-slate-600">{context.accounts.filter(a=>accountIds.includes(a.id)).map(a=><li key={a.id} className="max-w-full break-all rounded-md border bg-slate-50 px-2 py-1">{a.name} · {a.fromEmail}</li>)}</ul>}
-                {context.accounts.length===1&&accountIds.length===1&&<p className="break-all text-xs text-slate-500 min-[480px]:hidden">{context.accounts.find(a=>a.id===accountIds[0])?.fromEmail}</p>}
-                <p className="text-xs leading-relaxed text-slate-500">{context.accounts.length>1?"Bir veya birden fazla aktif gönderici hesabı seçebilirsiniz. Gönderimler mevcut hesap ve kategori limitlerine göre planlanır.":accountIds.length===1?"Gönderici hesabının günlük gönderim limiti uygulanır.":"Aktif hesabı seçin."}</p>
-              </div>}
+              <AssignedSender accounts={context.accounts}/>
+              {context.accounts.length!==1?<SetupWarning actions={<SetupLink href={smtpPath}><Settings className="size-4 shrink-0" aria-hidden="true"/>E-posta (SMTP) Ayarları</SetupLink>}>Gönderim için bu kategoriye bir aktif SMTP hesabı atamanız gerekiyor.</SetupWarning>
+              :<p className="text-xs leading-relaxed text-slate-500">Kategoriye atanan tek hesap otomatik kullanılır; başka bir hesabı seçemezsiniz.</p>}
             </section>
             {(!context.templates.length||!context.accounts.length)&&<div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
               <span className="flex items-start gap-2"><Info className="mt-0.5 size-3.5 shrink-0" aria-hidden="true"/>Ayarları yeni sekmede tamamlayıp bu pencereye dönün; bilgiler otomatik güncellenir.</span>
