@@ -1,6 +1,6 @@
 import {
   OSM_CREDIT, OSM_LICENSE, cleanText, countryName, foldDiscovery, instagramProfile, phoneValue,
-  publicHttpUrl, publicMailbox, sameDiscoveryPlace, type DiscoverySearch, type LocationChoice,
+  publicHttpUrl, publicMailbox, sameDiscoveryPlace, selectDiscoveryCandidates, type DiscoveryCandidateSelection, type DiscoverySearch, type LocationChoice,
   type OpenDiscoveryRecord, turkeyProvinces,
 } from "@/lib/discovery-data";
 import { DiscoveryProviderError } from "./google-places";
@@ -19,7 +19,7 @@ const CACHE_LIMIT=32;
 // Cache successful, public-only observations briefly, per running worker. This
 // keeps repeated identical searches off the shared service; tokens are always
 // issued separately per CRM user. Failures are never cached or retried.
-const openCache=new WeakMap<typeof fetch,Map<string,{expiresAt:number;rows:OpenDiscoveryRecord[]}>>();
+const openCache=new WeakMap<typeof fetch,Map<string,{expiresAt:number;rows:OpenDiscoveryRecord[];windowFull:boolean}>>();
 const businessTags = ["amenity","shop","office","craft","healthcare","tourism","leisure","industrial","club","sport"];
 // Aliases supplement name and arbitrary OSM tag search; the UI never restricts
 // the user's search text to a predefined set of occupations.
@@ -184,17 +184,25 @@ export async function limitedJson(response:Response, maxBytes:number) {
   } finally {await reader.cancel().catch(()=>{});}
 }
 
-export async function searchOpenPlaces(search:DiscoverySearch,researchSite:boolean,signal?:AbortSignal,fetcher:typeof fetch=fetch) {
-  const query=openPlacesQuery(search);
+export const OSM_DISCOVERY_CANDIDATE_LIMIT=1000;
+export async function searchOpenPlaces(search:DiscoverySearch,researchSite:boolean,signal?:AbortSignal,fetcher:typeof fetch=fetch,selection?:DiscoveryCandidateSelection) {
+  // A bounded wider source window is necessary when the first N POIs have
+  // already been imported. Still make a single request and cap its size.
+  const window=Math.min(OSM_DISCOVERY_CANDIDATE_LIMIT,Math.max(search.limit,Math.floor(selection?.osmWindow||search.limit)));
+  const query=openPlacesQuery({...search,limit:window});
   const regional=search.country==="TR";
   const endpoint=regional?OVERPASS_TURKEY_ENDPOINT:OVERPASS_WORLD_ENDPOINT;
   const provider=regional?"dresel-europe":"private.coffee";
   if(signal?.aborted)throw new DiscoveryProviderError(499,"Tarama durduruldu.");
   let cache=openCache.get(fetcher);
   if(!cache){cache=new Map();openCache.set(fetcher,cache);}
-  const cacheKey=JSON.stringify([endpoint,search.country,search.province,search.district,search.neighborhood,search.query,search.limit,researchSite]);
+  const cacheKey=JSON.stringify([endpoint,search.country,search.province,search.district,search.neighborhood,search.query,window,researchSite]);
   const cached=cache.get(cacheKey);
-  if(cached&&cached.expiresAt>Date.now())return cached.rows.map(row=>({...row}));
+  if(cached&&cached.expiresAt>Date.now()){
+    const rows=selectDiscoveryCandidates(cached.rows,search.limit,selection?.accept);
+    if(cached.windowFull&&rows.length<search.limit)selection?.onOsmWindowFull?.();
+    return rows.map(row=>({...row}));
+  }
   if(cached)cache.delete(cacheKey);
   const started=Date.now(),timeout=AbortSignal.timeout(OVERPASS_REQUEST_MS);
   const requestSignal=signal?AbortSignal.any([signal,timeout]):timeout;
@@ -238,14 +246,17 @@ export async function searchOpenPlaces(search:DiscoverySearch,researchSite:boole
     for(const element of response.elements) {
       const row=element&&typeof element==="object"?openRecord(element,search,observedAt,researchSite):null;
       if(row&&!records.some(existing=>sameDiscoveryPlace(existing,row)))records.push(row);
-      if(records.length===search.limit)break;
+      if(records.length===window)break;
     }
+    const windowFull=response.elements.length-counts.length>=window;
+    const selected=selectDiscoveryCandidates(records,search.limit,selection?.accept);
+    if(windowFull&&selected.length<search.limit)selection?.onOsmWindowFull?.();
     if(!requestSignal.aborted){
       if(cache.size>=CACHE_LIMIT){const oldest=cache.keys().next();if(!oldest.done)cache.delete(oldest.value);}
-      cache.set(cacheKey,{expiresAt:Date.now()+CACHE_TTL_MS,rows:records.map(row=>({...row}))});
+      cache.set(cacheKey,{expiresAt:Date.now()+CACHE_TTL_MS,rows:records.map(row=>({...row})),windowFull});
     }
-    console.info("[discovery/overpass]",{provider,reason:"ok",elapsedMs:Date.now()-started,count:records.length});
-    return records;
+    console.info("[discovery/overpass]",{provider,reason:"ok",elapsedMs:Date.now()-started,count:selected.length});
+    return selected;
   } catch(error) {
     if(signal?.aborted)throw new DiscoveryProviderError(499,"Tarama durduruldu.");
     if(timeout.aborted||(error instanceof Error&&error.name==="TimeoutError"))return fail(504,

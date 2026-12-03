@@ -72,7 +72,8 @@ with sync_playwright() as pw:
         if action=="search":
             assert payload["search"]=={"country":"TR","province":"İstanbul","district":"Ümraniye","neighborhood":"Atakent","query":"Çiçek atölyesi","limit":50}
             assert payload["researchSite"] is True
-            route.fulfill(json={"rows":rows})
+            assert payload["categoryId"] in ("discovery-a","discovery-b","discovery-travel") and payload["transferFilter"]=="all"
+            route.fulfill(json={"rows":rows if seen.count("search")==1 else fixture["settled"]})
         elif action=="enrich":
             if payload["token"]==rows[0]["token"]:
                 route.fulfill(json={"row":fixture["enriched"]})
@@ -161,6 +162,9 @@ with sync_playwright() as pw:
     print("PASS styled search pickers, Turkish folding, keyboard, independent clears, cascade reset, retry and mobile menu layout.")
     page.get_by_label("Sektör veya işletme adı",exact=True).fill("Çiçek atölyesi")
     expect(page.get_by_label("Maksimum işletme",exact=True)).to_have_value("50")
+    expect(page.get_by_role("button",name="Taramayı başlat",exact=True)).to_be_disabled()
+    page.get_by_role("combobox",name="Hedef kategori",exact=True).select_option("discovery-b")
+    page.get_by_role("combobox",name="Aktarım durumu",exact=True).select_option("all")
     page.get_by_role("button",name="Taramayı başlat",exact=True).click()
     expect(page.locator("tbody tr")).to_have_count(4)
     expect(page.get_by_role("cell",name="info@florist.example.test Kaynak",exact=True)).to_be_visible()
@@ -194,7 +198,6 @@ with sync_playwright() as pw:
     check_layout(390,844);check_layout(768,950);check_layout(1440,950)
     print("PASS mobile, tablet and desktop layout: table scrolls inside its card, without page overflow.")
 
-    page.get_by_label("Hedef kategori",exact=True).select_option("discovery-b")
     expect(page.get_by_role("button",name="Tüm uygunları seç (3)",exact=True)).to_be_enabled()
     first=page.locator("tbody tr").filter(has_text="Işıl Çiçek Atölyesi UI Fixture")
     first.get_by_role("button",name="Aktar",exact=True).click()
@@ -204,10 +207,14 @@ with sync_playwright() as pw:
     page.get_by_role("button",name="Seçilenleri aktar (2)",exact=True).click()
     expect(page.get_by_role("status").filter(has_text="2 yeni işletme, 0 kategoriye bağlandı, 0 zaten kayıtlı.")).to_be_visible()
     expect(page.locator("tbody tr").filter(has_text="İletişim Yok UI Fixture").get_by_role("button",name="Aktar",exact=True)).to_be_disabled()
-    page.get_by_label("Hedef kategori",exact=True).select_option("discovery-a")
+    page.get_by_role("combobox",name="Hedef kategori",exact=True).select_option("discovery-a")
+    page.get_by_role("button",name="Taramayı başlat",exact=True).click()
+    expect(page.get_by_text("Tarama tamamlandı.",exact=True)).to_be_visible()
     first.get_by_role("button",name="Aktar",exact=True).click()
     expect(first.get_by_text("Kategoriye bağlandı",exact=True)).to_be_visible()
-    page.get_by_label("Hedef kategori",exact=True).select_option("discovery-travel")
+    page.get_by_role("combobox",name="Hedef kategori",exact=True).select_option("discovery-travel")
+    page.get_by_role("button",name="Taramayı başlat",exact=True).click()
+    expect(page.get_by_text("Tarama tamamlandı.",exact=True)).to_be_visible()
     hospital=page.locator("tbody tr").filter(has_text="Çağrı Hastane UI Fixture")
     expect(hospital.get_by_role("button",name="Aktar",exact=True)).to_be_disabled()
     hospital.get_by_role("textbox",name="Çağrı Hastane UI Fixture belge numarası").fill("019104")

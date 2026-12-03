@@ -8,6 +8,8 @@ export const OVERTURE_CREDIT = "Overture Maps Foundation ve veri katkıcıları"
 export const OVERTURE_LICENSE = "https://docs.overturemaps.org/attribution/";
 export const discoverySources = ["auto", "overture", "osm"] as const;
 export type DiscoverySourceChoice = typeof discoverySources[number];
+export const discoveryTransferFilters = ["unimported", "imported", "all"] as const;
+export type DiscoveryTransferFilter = typeof discoveryTransferFilters[number];
 export const OSM_TURKEY_PROVIDER_TERMS = "https://ovp.dresel.systems/faq.html";
 export const OSM_WORLD_PROVIDER_TERMS = "https://overpass.private.coffee/";
 export const GOOGLE_SETTINGS_PATH = "/settings/integrations/google-places";
@@ -62,7 +64,7 @@ const discoveryRecordFields = z.object({
 export const openDiscoveryRecordSchema = z.discriminatedUnion("provider", [discoveryRecordFields.extend(osmSource.shape), discoveryRecordFields.extend(overtureSource.shape)]);
 export type OpenDiscoveryRecord = z.infer<typeof openDiscoveryRecordSchema>;
 export type DiscoverySourceReference = z.infer<typeof sourceReferenceSchema>;
-export type DiscoveryRow = OpenDiscoveryRecord & { token: string };
+export type DiscoveryRow = OpenDiscoveryRecord & { token: string; alreadyImported?: boolean };
 export function discoverySourceLabel(source: Pick<DiscoverySourceReference,"provider">) {
   return source.provider === "overture" ? "Overture Maps" : "OpenStreetMap";
 }
@@ -164,4 +166,17 @@ export function sameDiscoveryPlace(a:OpenDiscoveryRecord,b:OpenDiscoveryRecord) 
   const samePhone = !!a.phone && !!b.phone && phoneIdentity(a.phone)===phoneIdentity(b.phone);
   const sameEmail = !!a.email && a.email===b.email;
   return bothAddresses ? samePhone || sameEmail || foldDiscovery(a.address)===foldDiscovery(b.address) : samePhone && sameEmail;
+}
+
+// Server-side category matching is applied before the final requested limit.
+// Provider caches contain only public source rows, never category decisions.
+export type DiscoveryCandidateSelection = { accept:(record:OpenDiscoveryRecord)=>boolean; osmWindow?:number; onOsmWindowFull?:()=>void };
+export function selectDiscoveryCandidates(candidates:readonly OpenDiscoveryRecord[],limit:number,accept:(record:OpenDiscoveryRecord)=>boolean=()=>true) {
+  const rows:OpenDiscoveryRecord[]=[];
+  for(const candidate of candidates){
+    if(!accept(candidate)||rows.some(row=>sameDiscoveryPlace(row,candidate)))continue;
+    rows.push(candidate);
+    if(rows.length>=limit)break;
+  }
+  return rows;
 }

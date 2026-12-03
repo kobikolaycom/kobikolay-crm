@@ -6,7 +6,9 @@ const bcrypt=require("bcryptjs");
 const XLSX=require("xlsx");
 const {openRecord}=require("../src/services/discovery/open-places.ts");
 const {overtureRecord}=require("../src/services/discovery/overture-places.ts");
-const {mergeDiscoveryResults}=require("../src/services/discovery/search.ts");
+const {mergeDiscoveryResults,searchDiscoveryPlaces}=require("../src/services/discovery/search.ts");
+const {loadCategoryDiscoveryHistory,isDiscoveryImportedInCategory}=require("../src/services/discovery/category-history.ts");
+const {selectDiscoveryCandidates}=require("../src/lib/discovery-data.ts");
 const {signDiscoveryRecord,reserveDiscoveryRequest}=require("../src/services/discovery/records.ts");
 const {identityKey}=require("../src/services/BusinessIdentityService.ts");
 const {readIntegration,editIntegration}=require("../src/services/IntegrationService.ts");
@@ -150,7 +152,7 @@ async function api(){
 
 async function browserFixtures(){
   const enriched={...uiRecords[0],email:"info@florist.example.test",emailSource:"https://florist.example.test/iletisim",instagramUsername:"fixture_florist",instagramUrl:"https://www.instagram.com/fixture_florist/",instagramSource:"https://florist.example.test/",websiteState:"checked"};
-  process.stdout.write(JSON.stringify({rows:uiRecords.map(row=>signDiscoveryRecord(row,admin)),enriched:signDiscoveryRecord(enriched,admin)}));
+  process.stdout.write(JSON.stringify({rows:uiRecords.map(row=>signDiscoveryRecord(row,admin)),enriched:signDiscoveryRecord(enriched,admin),settled:[enriched,...uiRecords.slice(1).map(row=>row.websiteState==="pending"?{...row,websiteState:"not_requested"}:row)].map(row=>signDiscoveryRecord(row,admin))}));
 }
 async function verifyBrowser(){
   const first=await db.businessDiscoverySource.findUniqueOrThrow({where:{id:"osm:node:9101"},include:{business:{include:{memberships:true}}}});
@@ -209,17 +211,54 @@ async function overtureApi(){
   console.log("PASS Overture real API import, independent source aliases, cross-category deduplication, details and workbook provenance; no mail.");
 }
 async function overtureBrowserFixtures(){
-  const {merged}=overtureFixtures("UI");process.stdout.write(JSON.stringify(signDiscoveryRecord(merged,admin)));
+  const {merged,place}=overtureFixtures("UI");
+  const nextId="cccccccc-2222-4333-8444-555555555555",sourceUrl=place.sourceUrl.replace(/#.*$/,"#"+nextId);
+  const unimported={...place,companyName:"Overture Otel Sorgu Fixture",sourceId:"overture:"+nextId,sourceUrl,address:"Sinanpaşa Mah. Örnek Sokak 2, Beşiktaş",addressSource:sourceUrl,phone:"02125559101",phoneSource:sourceUrl,email:"info@overture-sorgu.example.test",emailSource:sourceUrl,website:"https://overture-sorgu.example.test/",websiteSource:sourceUrl};
+  process.stdout.write(JSON.stringify({row:signDiscoveryRecord(merged,admin),unimported:signDiscoveryRecord(unimported,admin)}));
 }
 async function overtureLiveApi(){
   // Opt-in read-only at the real public provider, through the production-built
   // local API. No business import, website scanning or email.
   const request=await login(admin),before=await db.business.count();
-  const result=await json(await send(request,"/api/discovery",{action:"search",source:"overture",researchSite:false,search:{country:"TR",province:"İstanbul",district:"Beşiktaş",neighborhood:"",query:"otel",limit:5}}));
-  assert.equal(result.rows.length,5);assert.ok(result.rows.every(row=>row.provider==="overture"&&row.token&&row.websiteState!=="pending"));
+  const result=await json(await send(request,"/api/discovery",{action:"search",source:"overture",categoryId:B,transferFilter:"unimported",researchSite:false,search:{country:"TR",province:"İstanbul",district:"Beşiktaş",neighborhood:"",query:"otel",limit:5}}));
+  assert.equal(result.rows.length,5);assert.ok(result.rows.every(row=>row.provider==="overture"&&row.token&&row.websiteState!=="pending"&&!row.alreadyImported));
   assert.equal(result.sources[0].status,"ok");assert.equal(await db.business.count(),before);assert.equal(await db.bulkJob.count(),0);assert.equal(await db.mailLog.count(),0);
   console.log("PASS real Overture provider through compiled local API, five signed observations, no business or mail writes.");
 }
+async function transferFilterApi(){
+  const X="discovery-history-a",Y="discovery-history-b";
+  assert.equal(await db.businessCategory.count({where:{id:{in:[X,Y]}}}),0,"Use a fresh synthetic scenario");
+  await db.businessCategory.createMany({data:[{id:X,name:"Aktarım geçmişi A Fixture",slug:X,formType:"SHORT"},{id:Y,name:"Aktarım geçmişi B Fixture",slug:Y,formType:"SHORT"}]});
+  const scope={country:"TR",province:"İstanbul",district:"Beşiktaş",neighborhood:"",query:"otel",limit:50};
+  const rows=Array.from({length:90},(_,i)=>openRecord({type:"node",id:93000+i,tags:{name:"Geçmiş Otel "+String(i+1).padStart(3,"0")+" Fixture",tourism:"hotel","addr:full":`Test Sokak ${i+1}, Beşiktaş`,phone:"0212666"+String(i+1).padStart(4,"0"),email:`info@history-${i+1}.example.test`,website:`https://history-${i+1}.example.test`}},scope,new Date().toISOString(),false));
+  const request=await login(admin),restricted=await login(scoped),post=(body,status=200)=>send(request,"/api/discovery",body).then(r=>json(r,status));
+  const searchPayload={action:"search",source:"overture",researchSite:false,search:scope};
+  await post(searchPayload,400);
+  await json(await send(restricted,"/api/discovery",{...searchPayload,categoryId:X,transferFilter:"unimported"}),403);
+  await post({...searchPayload,categoryId:"nonexistent-category-fixture"},404);
+  const providers={overture:async(search,research,signal,selection)=>selectDiscoveryCandidates(rows,search.limit,selection?.accept),osm:async()=>assert.fail("Mock Overture-only scope")};
+  async function query(categoryId,limit,filter="unimported"){
+    const history=await loadCategoryDiscoveryHistory(categoryId,scope);
+    const result=await searchDiscoveryPlaces({...scope,limit},false,"overture",undefined,providers,{...history,filter});
+    return {history,rows:result.rows};
+  }
+  const first=await query(X,50);assert.equal(first.rows.length,50);
+  const transferred=first.rows.slice(0,35);
+  for(let offset=0;offset<transferred.length;offset+=10){const outcome=await post({action:"import",categoryId:X,rows:transferred.slice(offset,offset+10).map(record=>({token:signDiscoveryRecord(record,admin).token}))});assert.ok(outcome.outcomes.every(item=>item.status==="new"));}
+  // New request, no in-memory import state: persisted database is authoritative.
+  const second=await query(X,30);
+  assert.equal(second.rows.length,30);assert.ok(second.rows.every(record=>!second.history.isImported(record)));
+  assert.ok(first.rows.slice(35).every(record=>second.rows.some(next=>next.sourceId===record.sourceId)));
+  assert.equal(second.rows.filter(record=>!first.rows.some(previous=>previous.sourceId===record.sourceId)).length,15);
+  assert.equal((await query(X,50,"imported")).rows.length,35);
+  assert.equal((await query(X,50,"all")).rows.length,50);
+  assert.equal((await query(Y,30)).rows[0].sourceId,first.rows[0].sourceId);
+  const other={...overtureFixtures("API").place,companyName:transferred[0].companyName,phone:transferred[0].phone,email:transferred[0].email,address:transferred[0].address,province:scope.province,district:scope.district};
+  assert.ok(await isDiscoveryImportedInCategory(X,other));assert.equal(await isDiscoveryImportedInCategory(Y,other),false);
+  const unknown={...other,phone:"",email:"",address:""};assert.equal(await isDiscoveryImportedInCategory(X,unknown),false);
+  assert.equal(await db.agency.count({where:{categoryId:X}}),35);assert.equal(await db.bulkJob.count(),0);assert.equal(await db.mailLog.count(),0);
+  console.log("PASS category history API: 50 queried, 35 imported, next 30 = 15 unimported + 15 later; imported/all views and different category; permission checks; zero mail.");
+}
 const phase=process.argv[2];
-({seed,api,fixtures:browserFixtures,verify:verifyBrowser,"reset-ui":resetBrowserFixtures,overture:overtureApi,"overture-fixtures":overtureBrowserFixtures,"overture-live-api":overtureLiveApi}[phase]||(()=>{throw Error("Unknown phase");}))()
+({seed,api,fixtures:browserFixtures,verify:verifyBrowser,"reset-ui":resetBrowserFixtures,overture:overtureApi,"overture-fixtures":overtureBrowserFixtures,"overture-live-api":overtureLiveApi,"transfer-filter":transferFilterApi}[phase]||(()=>{throw Error("Unknown phase");}))()
   .catch(error=>{console.error(error);process.exitCode=1;}).finally(async()=>{await db.$disconnect();await singleton.$disconnect();});

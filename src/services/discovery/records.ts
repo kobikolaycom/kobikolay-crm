@@ -79,7 +79,8 @@ function conflicting(a:string|null|undefined,b:string|null|undefined) {return !!
 // existing full document/contact identity rules take precedence. A partial
 // contact match requires the same company name, a matching contact and no
 // conflict in known address/location or the other contact field.
-export function partialDiscoveryMatch(candidate:SharedBusiness,other:SharedBusiness):"match"|"review"|"different" {
+type MatchableBusiness=Pick<SharedBusiness,"companyName"|"contacts"|"documentNo">;
+export function partialDiscoveryMatch(candidate:MatchableBusiness,other:MatchableBusiness):"match"|"review"|"different" {
   if(!sameText(candidate.companyName,other.companyName))return "different";
   const c=candidate.contacts[0];
   if(!c)return "different";

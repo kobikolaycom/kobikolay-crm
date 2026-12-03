@@ -40,6 +40,7 @@ const exportsService=load("services/discovery/workbooks.ts");
 const overture=load("services/discovery/overture-places.ts");
 const outline=load("services/discovery/overture-boundaries.ts");
 const multi=load("services/discovery/search.ts");
+const categoryHistory=load("services/discovery/category-history.ts");
 const search={country:"TR",province:"İstanbul",district:"Ümraniye",neighborhood:"Atakent",query:"diş hekimleri",limit:50};
 const observed="2026-12-01T10:00:00.000Z";
 const point=(id,tags,type="node")=>({type,id,tags});
@@ -111,6 +112,45 @@ test("independent source selection keeps partial results and merges only corrobo
   try{const signed=records.signDiscoveryRecord(combined[0],"fixture",1000);assert.deepEqual(records.readDiscoveryToken(signed.token,"fixture",1100),data.openDiscoveryRecordSchema.parse(combined[0]));}
   finally{if(old===undefined)delete process.env.AUTH_SECRET;else process.env.AUTH_SECRET=old;}
   const cells=exportsService.discoveryCells(combined[0]);assert.match(cells.at(-2),/Overture Maps/);assert.match(cells.at(-2),/OpenStreetMap/);assert.ok(cells.at(-1).includes(data.OVERTURE_LICENSE));assert.ok(cells.at(-1).includes(data.OSM_LICENSE));
+});
+
+function fixtureHotels(count=90){
+  return Array.from({length:count},(_,index)=>osm.openRecord(point(30001+index,{name:`Fixture Hotel ${String(index+1).padStart(3,"0")}`,tourism:"hotel","addr:full":`Örnek Sokak ${index+1}, Beşiktaş`,phone:"0212555"+String(index+1).padStart(4,"0"),email:`info@hotel-${index+1}.example.test`,website:`https://hotel-${index+1}.example.test`}),hotelSearch,observed,false));
+}
+function historyRow(record){return {companyName:record.companyName,documentNo:null,contacts:[{phone:record.phone,email:record.email,address:record.address,province:record.province,district:record.district}],discoverySources:[{id:record.sourceId,data:record}]};}
+
+test("50 found, 35 transferred: tomorrow's 30 omit only imported records, fill from later candidates, and respect target category",async()=>{
+  const candidates=fixtureHotels();
+  const empty=categoryHistory.buildCategoryDiscoveryHistory([],hotelSearch);
+  const providers={overture:async(search,research,signal,selection)=>data.selectDiscoveryCandidates(candidates,search.limit,selection?.accept),osm:async()=>assert.fail("only one provider selected")};
+  const run=(scope,limit,filter="unimported")=>multi.searchDiscoveryPlaces({...hotelSearch,limit},false,"overture",undefined,providers,{...scope,filter});
+  const first=(await run(empty,50)).rows;assert.equal(first.length,50);
+  const imported=first.slice(0,35),scope=categoryHistory.buildCategoryDiscoveryHistory(imported.map(historyRow),hotelSearch);
+  const second=(await run(scope,30)).rows;
+  assert.equal(second.length,30);assert.ok(second.every(record=>!scope.isImported(record)));
+  assert.ok(first.slice(35).every(record=>second.some(row=>row.sourceId===record.sourceId)),"Query-only records must return");
+  assert.equal(second.filter(record=>!first.some(row=>row.sourceId===record.sourceId)).length,15,"Fill beyond first 50");
+  assert.equal((await run(scope,50,"imported")).rows.length,35);
+  assert.equal((await run(scope,50,"all")).rows.length,50);
+  assert.equal((await run(empty,30)).rows[0].sourceId,first[0].sourceId,"A different category must allow the same business");
+  const otherProvider={...overtureFixture(),companyName:first[0].companyName,phone:first[0].phone,email:first[0].email,address:first[0].address};
+  assert.equal(scope.isImported(otherProvider),true,"Cross-provider identity match uses same company and contact");
+  assert.equal(scope.isImported({...otherProvider,address:"Farklı şube",phone:"02125559999",email:"info@other.example.test"}),false,"Never suppress a branch on name alone");
+  const exactRef={...otherProvider,relatedSources:data.discoveryRecordSources(first[0])};
+  assert.equal(scope.isImported(exactRef),true,"Corroborating source ID is recognized");
+});
+
+test("OSM reads a bounded wider window before hiding imports and its raw cache is category-neutral",async()=>{
+  const candidates=fixtureHotels(90),seen=new Set(candidates.slice(0,35).map(row=>row.sourceId));let calls=0;
+  const responseElements=candidates.map((row,index)=>point(30001+index,{name:row.companyName,tourism:"hotel","addr:full":row.address,phone:row.phone,email:row.email,website:row.website}));
+  const fetcher=async(url,request)=>{calls++;assert.match(request.body.get("data"),/out tags 90 qt;/);return Response.json({elements:[{type:"count",tags:{total:1}},{type:"count",tags:{total:1}},...responseElements]});};
+  const search={...hotelSearch,limit:30};
+  const rows=await osm.searchOpenPlaces(search,false,undefined,fetcher,{osmWindow:90,accept:record=>!seen.has(record.sourceId)});
+  assert.equal(rows.length,30);assert.equal(rows[0].sourceId,"osm:node:30036");
+  const other=await osm.searchOpenPlaces(search,false,undefined,fetcher,{osmWindow:90,accept:()=>true});
+  assert.equal(other.length,30);assert.equal(other[0].sourceId,"osm:node:30001");assert.equal(calls,1);
+  let full=false;const none=await osm.searchOpenPlaces(search,false,undefined,fetcher,{osmWindow:90,accept:()=>false,onOsmWindowFull:()=>{full=true;}});
+  assert.equal(none.length,0);assert.ok(full);assert.equal(calls,1);
 });
 const fixture=(overrides={})=>osm.openRecord(point(1234,{name:"Şeker Diş Fixture",amenity:"dentist","addr:street":"Gül Sokak","addr:housenumber":"7","contact:phone":"+90 216 555 01 23","contact:email":"info@clinic.example.test",website:"https://clinic.example.test/","contact:instagram":"@seker_fixture",...overrides}),search,observed,true);
 

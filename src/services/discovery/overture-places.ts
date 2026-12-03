@@ -1,7 +1,7 @@
 import { parquetMetadataAsync, parquetReadObjects, type AsyncBuffer, type FileMetaData, type RowGroup } from "hyparquet";
 import { compressors } from "hyparquet-compressors";
 import catalog from "@/data/discovery-overture-places.json";
-import { OVERTURE_CREDIT, OVERTURE_LICENSE, cleanText, countryName, foldDiscovery, instagramProfile, phoneValue, publicHttpUrl, publicMailbox, sameDiscoveryPlace, type DiscoverySearch, type OpenDiscoveryRecord } from "@/lib/discovery-data";
+import { OVERTURE_CREDIT, OVERTURE_LICENSE, cleanText, countryName, foldDiscovery, instagramProfile, phoneValue, publicHttpUrl, publicMailbox, selectDiscoveryCandidates, type DiscoveryCandidateSelection, type DiscoverySearch, type OpenDiscoveryRecord } from "@/lib/discovery-data";
 import { DiscoveryProviderError } from "./google-places";
 import { insideOvertureDistrict, intersectsBounds, overtureDistrict, type Bounds } from "./overture-boundaries";
 
@@ -136,13 +136,15 @@ export function overtureRowGroups(metadata:Pick<FileMetaData,"row_groups">,bound
 export function discoveryCompleteness(row:OpenDiscoveryRecord){return Number(!!row.email)*8+Number(!!row.phone)*7+Number(!!row.website)*4+Number(!!row.address)*2+Number(!!row.instagramUrl);}
 const caches=new WeakMap<typeof fetch,Map<string,{until:number;rows:OpenDiscoveryRecord[]}>>();
 
-export async function searchOverturePlaces(search:DiscoverySearch,researchSite:boolean,signal?:AbortSignal,fetcher:typeof fetch=fetch):Promise<OpenDiscoveryRecord[]> {
+export async function searchOverturePlaces(search:DiscoverySearch,researchSite:boolean,signal?:AbortSignal,fetcher:typeof fetch=fetch,selection?:DiscoveryCandidateSelection):Promise<OpenDiscoveryRecord[]> {
   const district=overtureDistrict(search);
   if(!district)throw new DiscoveryProviderError(422,"Overture Beta şu anda Türkiye'de listeden seçilen il ve ilçelerde kullanılabilir. Diğer bölgeler için OpenStreetMap'i seçin.");
   if(signal?.aborted)throw new DiscoveryProviderError(499,"Tarama durduruldu.");
   let cache=caches.get(fetcher);if(!cache){cache=new Map();caches.set(fetcher,cache);}
-  const key=JSON.stringify([search,researchSite]);const cached=cache.get(key);
-  if(cached&&cached.until>Date.now())return cached.rows.map(row=>({...row}));
+  // Only public, unfiltered source observations are cached. A changed target
+  // category or a successful import immediately changes selection on cache hits.
+  const key=JSON.stringify([search.country,search.province,search.district,search.neighborhood,search.query,researchSite]);const cached=cache.get(key);
+  if(cached&&cached.until>Date.now())return selectDiscoveryCandidates(cached.rows,search.limit,selection?.accept).map(row=>({...row}));
   const deadline=AbortSignal.timeout(TIME_LIMIT),abort=new AbortController(),combined=AbortSignal.any([deadline,abort.signal,...(signal?[signal]:[])]),budget={bytes:0},started=Date.now();
   const assets=catalog.files.filter(asset=>intersectsBounds(asset.bbox,district.bbox));
   try{
@@ -159,10 +161,9 @@ export async function searchOverturePlaces(search:DiscoverySearch,researchSite:b
       }));
     }
     candidates.sort((a,b)=>discoveryCompleteness(b)-discoveryCompleteness(a)||a.companyName.localeCompare(b.companyName,"tr")||a.sourceId.localeCompare(b.sourceId));
-    const rows:OpenDiscoveryRecord[]=[];
-    for(const candidate of candidates){if(!rows.some(row=>sameDiscoveryPlace(row,candidate)))rows.push(candidate);if(rows.length>=search.limit)break;}
+    const rows=selectDiscoveryCandidates(candidates,search.limit,selection?.accept);
     if(combined.aborted)throw combined.reason;
-    if(cache.size>=16)cache.delete(cache.keys().next().value!);cache.set(key,{until:Date.now()+5*60*1000,rows});
+    if(candidates.length<=4000){if(cache.size>=8)cache.delete(cache.keys().next().value!);cache.set(key,{until:Date.now()+5*60*1000,rows:candidates});}
     console.info("[discovery/overture]",{release:OVERTURE_RELEASE,elapsedMs:Date.now()-started,bytes:budget.bytes,count:rows.length});
     return rows;
   }catch(error){
