@@ -34,10 +34,12 @@ export async function POST(request: Request) {
   const user = (await auth())?.user;
   if (!user?.id || user.isActive === false) return Response.json({ error: "Oturum gerekli." }, { status: 401 });
   try {
+    const actor = await agencyActor(user.id);
+    if (!actor?.canView || !actor.canMail) return Response.json({ error: "Mailing yetkiniz yok." }, { status: 403 });
     if (await crmResetPaused()) return crmResetResponse();
     const data = await request.json();
 
-    if (data.action === "cancel" && typeof data.id === "string") return Response.json(await decideMailing(data.id, user.id));
+    if (data.action === "cancel" && typeof data.id === "string") return Response.json(await decideMailing(data.id, user.id, actor.allowedCategoryIds));
     if (["start", "step", "retry", "skip"].includes(data.action)) return Response.json({ error: "Toplu gönderim güvenlik kontrolü için kapalı." }, { status: 423 });
     return Response.json({ error: "Geçersiz işlem." }, { status: 400 });
   } catch (e) {

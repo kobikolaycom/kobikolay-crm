@@ -1,5 +1,26 @@
 import { escapeHtml } from "@/lib/utils";
 
+export function unsubscribeLinks(base: string, token: string, jobId: string) {
+  const query = new URLSearchParams({ token, jobId });
+  return {
+    visible: new URL("/unsubscribe?" + query, base).href,
+    oneClick: new URL("/api/unsubscribe?" + query, base).href,
+  };
+}
+
+// A conventional text alternative also makes the opt-out accessible in text-only clients.
+export function renderBulkText(content: string, authorizedPerson: string | null, fromName: string, fromEmail: string, unsubscribeUrl: string) {
+  const plain = content.replace(/<(style|script)\b[^>]*>[\s\S]*?<\/\1>/gi, "")
+    .replace(/<br\s*\/?\s*>|<\/(p|div|li|h[1-6]|tr)>/gi, "\n")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&(amp|lt|gt|quot|#039|#39|nbsp);/g, (_, entity: string) => ({amp:"&",lt:"<",gt:">",quot:'"', "#039":"'", "#39":"'",nbsp:" "} as Record<string,string>)[entity])
+    .trim();
+  return [authorizedPerson ? "Sayın " + authorizedPerson + "," : "Sayın Yetkili,", plain,
+    "Saygılarımızla,\n" + fromName + " · " + fromEmail,
+    "KOBİ KOLAY YAZILIM LİMİTED ŞİRKETİ\nBarbaros Mah. Şebboy Sokak No:4/1 İç Kapı No:1 Ataşehir/İstanbul (Dijitalpark Teknokent)",
+    "E-posta listesinden çıkmak için: " + unsubscribeUrl].join("\n\n");
+}
+
 export function renderBulkEmail(
   content: string,
   authorizedPerson: string | null,

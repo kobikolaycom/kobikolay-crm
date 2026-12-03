@@ -18,10 +18,10 @@ export function runSummary(run: Summary) {
 }
 export type MailingProgress = ReturnType<typeof runSummary>;
 
-export async function decideMailing(id: string, ownerId: string) {
+export async function decideMailing(id: string, ownerId: string, allowedCategoryIds?: string[]) {
   return prisma.$transaction(async tx => {
     await tx.$queryRaw`SELECT id FROM campaigns WHERE id = ${id} FOR UPDATE`;
-    const r = await tx.campaign.findFirst({ where: { id, ownerId, status: "SENDING" } });
+    const r = await tx.campaign.findFirst({ where: { id, ownerId, status: "SENDING", ...(allowedCategoryIds ? {categoryId:{in:allowedCategoryIds}} : {}) } });
     if (!r) throw new MailingError("Devam eden gönderim bulunamadı.");
     const s = runSummary(r);
     if (s.busy) throw new MailingError("Alıcı işleniyor. Gönderim durumunu yenileyin.");

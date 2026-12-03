@@ -7,7 +7,7 @@ import { ActivityService } from "@/services/ActivityService";
 import { ConversationService } from "@/services/ConversationService";
 import prisma from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
-import { AgencyStatus,type ActivityType, type CallStatus, type ChannelType } from "@prisma/client";
+import { AgencyStatus, ActivityType, CallStatus, type ChannelType } from "@prisma/client";
 import { requireAgencyActor,requireAgencyMembership } from "@/lib/agency-access";
 import { requireCrmWrites } from "@/lib/crm-reset-maintenance";
 import { istanbulDateOnly } from "@/lib/turkey-date";
@@ -31,6 +31,12 @@ export async function createActivityAction(data: {
   const actor=await requireAgencyActor("canEdit");
   await requireAgencyMembership(actor,data.agencyId);
   await requireCrmWrites();
+  if (!Object.hasOwn(ActivityType,data.type) || (data.callStatus && !Object.hasOwn(CallStatus,data.callStatus)) ||
+      typeof data.content !== "string" || data.content.length > 8000 || !data.content.trim()) {
+    throw new Error("Geçerli işlem türü, sonuç ve açıklama girin.");
+  }
+  if (data.assignedToId && !await prisma.user.findFirst({where:{id:data.assignedToId,isActive:true},select:{id:true}}))
+    throw new Error("Etkin temsilci seçin.");
 
   const result = await ActivityService.createActivity(
     data.agencyId,
@@ -50,7 +56,7 @@ export async function completeTaskAction(taskId: string, agencyId: string, compl
   const actor=await requireAgencyActor("canEdit");
   await requireAgencyMembership(actor,agencyId);
   await requireCrmWrites();
-  const result=await prisma.activity.updateMany({where:{id:taskId,agencyId,status:"PENDING"},data:{status:"COMPLETED",completionNote:completionNote||null}});
+  const result=await prisma.activity.updateMany({where:{id:taskId,agencyId,status:"PENDING",type:{in:["TASK_ASSIGNMENT","SELF_REMINDER"]}},data:{status:"COMPLETED",completionNote:completionNote||null}});
   if (!result.count) throw new Error("Görev bulunamadı.");
   revalidatePath(`/agents/${agencyId}`);
 }

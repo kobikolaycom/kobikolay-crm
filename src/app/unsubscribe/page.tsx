@@ -11,11 +11,12 @@ import { MailX, AlertTriangle, CheckCircle2, ShieldAlert, Loader2 } from "lucide
 function UnsubscribeContent() {
   const searchParams = useSearchParams();
   const token = searchParams.get("token");
+  const jobId = searchParams.get("jobId");
 
-  return <UnsubscribeForm key={token} token={token} />;
+  return <UnsubscribeForm key={token + ":" + jobId} token={token} jobId={jobId} />;
 }
 
-function UnsubscribeForm({ token }: { token: string | null }) {
+function UnsubscribeForm({ token, jobId }: { token: string | null; jobId: string | null }) {
   const [loading, setLoading] = useState(Boolean(token));
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(token ? null : "Geçersiz veya eksik bağlantı token'ı. Lütfen e-postanızdaki bağlantıyı kontrol edin.");
@@ -27,7 +28,8 @@ function UnsubscribeForm({ token }: { token: string | null }) {
   useEffect(() => {
     if (!token) return;
     const controller = new AbortController();
-    fetch(`/api/unsubscribe?token=${encodeURIComponent(token)}`, {signal: controller.signal})
+    const params = new URLSearchParams({token, ...(jobId ? {jobId} : {})});
+    fetch(`/api/unsubscribe?${params}`, {signal: controller.signal, cache:"no-store"})
       .then((res) => {
         if (!res.ok) {
           throw new Error("İşletme bulunamadı veya bağlantı süresi dolmuş.");
@@ -48,10 +50,11 @@ function UnsubscribeForm({ token }: { token: string | null }) {
         setLoading(false);
       });
     return () => controller.abort();
-  }, [token]);
+  }, [token, jobId]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     if (!confirmUnsubscribe) {
       alert("Lütfen e-posta listesinden çıkmak istediğinizi onaylayın.");
       return;
@@ -62,7 +65,7 @@ function UnsubscribeForm({ token }: { token: string | null }) {
       const res = await fetch("/api/unsubscribe", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token, confirm: true }),
+        body: JSON.stringify({ token, ...(jobId ? {jobId} : {}), confirm: true }),
       });
 
       if (!res.ok) {

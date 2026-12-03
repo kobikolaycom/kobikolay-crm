@@ -281,6 +281,7 @@ export function MailingComposer({categoryId,ids,workspaceSelection,runId,onClose
               </button>
             </div>}
             {preview&&<div ref={previewRef}><MailingRecipientPreview preview={preview}/></div>}
+            <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-relaxed text-amber-900">Yalnızca iletişim izni ve yasal uygunluğu doğrulanmış alıcılara gönderim yapın. Kamuya açık e-posta adresi, kendiliğinden gönderim izni değildir.</p>
           </>}
           {queued&&<div role="status" className="flex items-start gap-4 rounded-xl border border-emerald-200 bg-emerald-50 p-5 text-emerald-900">
             <CheckCircle2 className="mt-1 size-6 shrink-0 text-emerald-600"/>

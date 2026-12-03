@@ -12,7 +12,12 @@ export const publicAccountFields = {
 } as const;
 
 export type MailConnection = Pick<SmtpAccount, "host" | "port" | "security" | "username"> & { password: string };
+export const requiresEncryptedSmtp = () => process.env.VERCEL_ENV === "production";
+export const encryptedSmtp = (security: string) => security === "TLS" || security === "STARTTLS";
 export function createMailTransport(connection: MailConnection) {
+  if (requiresEncryptedSmtp() && !encryptedSmtp(connection.security)) {
+    throw Object.assign(new Error("Production SMTP requires encryption"), { code: "ETLS" });
+  }
   return nodemailer.createTransport({
     host: connection.host, port: connection.port,
     secure: connection.security === "TLS",
@@ -40,14 +45,15 @@ export function accountPassword(account: Pick<SmtpAccount, "id" | "password">) {
 }
 
 export async function testAccount(connection: MailConnection) {
-  const transport = createMailTransport(connection);
+  let transport: ReturnType<typeof createMailTransport> | undefined;
   try {
+    transport = createMailTransport(connection);
     await transport.verify();
     return { testStatus: "connected", testedAt: new Date(), testError: null };
   } catch (error) {
     return { testStatus: "disconnected", testedAt: new Date(), testError: smtpFailure(error) };
   } finally {
-    transport.close();
+    transport?.close();
   }
 }
 
@@ -65,6 +71,7 @@ export async function editAccount(input: { id?: string; values: Fields; active: 
   if(input.values.dailyLimit === undefined)data.dailyLimit=String(old?.dailyLimit??150);
   if(input.values.dkimSelector === undefined)data.dkimSelector=old?.dkimSelector??"";
   const errors = validate("smtp", data, old?.password && sameConnection ? ["password"] : []);
+  if (requiresEncryptedSmtp() && !encryptedSmtp(data.security)) errors.security = "Canlı sistemde SSL/TLS veya STARTTLS zorunludur.";
   if (!data.password && old && !sameConnection) errors.password = "Bağlantı bilgisi değişti. Bu sunucu için şifreyi girin.";
   if (Object.keys(errors).length) return { errors };
   if (old && input.version !== old.updatedAt.toISOString()) return { error: "Hesap değişti. Listeyi yenileyip tekrar deneyin." };

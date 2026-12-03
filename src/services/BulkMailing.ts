@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
 import { mailingTemplateTypes } from "./EmailTemplateService";
+import { checkDomain } from "@/lib/bulk/dns";
 import {
   accountLimit,
   categoryLimit,
@@ -350,6 +351,15 @@ export async function confirmRun(
     !/^[0-9a-f]{64}$/.test(signature)
   )
     throw new BulkError("Gönderim özetini onaylayın.");
+  if (process.env.VERCEL_ENV === "production") {
+    if (!Array.isArray(input.accountIds) || !input.accountIds.length) throw new BulkError("Gönderici hesabı seçin.");
+    const accounts = await prisma.smtpAccount.findMany({ where: { id: { in: input.accountIds }, active: true },
+      select: { id: true, security: true, fromEmail: true, dkimSelector: true } });
+    if (accounts.length !== new Set(input.accountIds).size || accounts.some(a => !["TLS", "STARTTLS"].includes(a.security)))
+      throw new BulkError("Etkin, şifreli SMTP hesaplarını seçin.");
+    const verified = await Promise.all(accounts.map(a => checkDomain(a.fromEmail, a.dkimSelector)));
+    if (verified.some(result => !result)) throw new BulkError("SPF, DKIM veya DMARC kayıtları doğrulanamadı. E-posta ayarlarını kontrol edin.");
+  }
   return prisma.$transaction(
     async (tx) => {
       await lockPolicy(tx);
