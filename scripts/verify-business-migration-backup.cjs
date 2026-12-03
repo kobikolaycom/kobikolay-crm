@@ -41,9 +41,18 @@ async function inspectSchema(db) {
           JOIN pg_attribute b ON b.attrelid=k.confrelid AND b.attname='id'
         WHERE k.conrelid='public.business_categories'::regclass AND k.conname='business_categories_smtp_account_id_fkey'),'missing') AS sender_fk,
       COALESCE((SELECT CASE WHEN contype='c' AND convalidated AND pg_get_constraintdef(oid) LIKE '%NOTIFICATIONS%' THEN 'ready' ELSE 'unexpected' END
-        FROM pg_constraint WHERE conrelid='public.smtp_accounts'::regclass AND conname='smtp_accounts_system_role_check'),'missing') AS system_role_check`;
+        FROM pg_constraint WHERE conrelid='public.smtp_accounts'::regclass AND conname='smtp_accounts_system_role_check'),'missing') AS system_role_check,
+      COALESCE((SELECT CASE WHEN a.atttypid='integer'::regtype AND a.attnotnull AND pg_get_expr(d.adbin,d.adrelid)='0' THEN 'ready' ELSE 'unexpected' END
+        FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum
+        WHERE a.attrelid=to_regclass('public.bulk_policy') AND a.attname='startMinute' AND a.attnum>0 AND NOT a.attisdropped),'missing') AS start_minute,
+      COALESCE((SELECT CASE WHEN a.atttypid='integer'::regtype AND a.attnotnull AND pg_get_expr(d.adbin,d.adrelid)='0' THEN 'ready' ELSE 'unexpected' END
+        FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum
+        WHERE a.attrelid=to_regclass('public.bulk_policy') AND a.attname='endMinute' AND a.attnum>0 AND NOT a.attisdropped),'missing') AS end_minute,
+      COALESCE((SELECT CASE WHEN contype='c' AND convalidated AND pg_get_constraintdef(oid) LIKE '%startMinute%' AND pg_get_constraintdef(oid) LIKE '%endMinute%' THEN 'ready' ELSE 'unexpected' END
+        FROM pg_constraint WHERE conrelid=to_regclass('public.bulk_policy') AND conname='bulk_policy_mailing_window_check'),'missing') AS mailing_window`;
   const states = [row?.identity_index, row?.instagram_column, row?.category_sender, row?.system_sender,
-    row?.category_sender_unique, row?.system_sender_unique, row?.sender_fk, row?.system_role_check];
+    row?.category_sender_unique, row?.system_sender_unique, row?.sender_fk, row?.system_role_check,
+    row?.start_minute, row?.end_minute, row?.mailing_window];
   if (states.some(state => state !== "ready" && state !== "missing")) {
     throw new Error("Unexpected CRM migration schema");
   }

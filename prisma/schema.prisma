@@ -551,7 +551,9 @@ model BulkPolicy {
   minSeconds Int @default(60)
   maxSeconds Int @default(180)
   startHour Int @default(9)
+  startMinute Int @default(0)
   endHour Int @default(18)
+  endMinute Int @default(0)
   weekends Boolean @default(false)
   nextAt DateTime?
   @@map("bulk_policy")

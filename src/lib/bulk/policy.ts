@@ -1,5 +1,5 @@
 import { randomInt } from "node:crypto";
-type Window = { startHour: number; endHour: number; weekends: boolean };
+import { windowMinutes, type MailingWindow } from "./window";
 export const categoryLimit = 150;
 export const minimumIntervalSeconds = 60;
 export function safeInterval(min: number, max: number) {
@@ -12,12 +12,16 @@ const dayFormatter = new Intl.DateTimeFormat("sv-SE", {
 export function dayStart(date: Date) {
   return new Date(dayFormatter.format(date) + "T00:00:00+03:00");
 }
-export function windowStart(now: Date, p: Window) {
+export function windowEnd(now: Date, p: MailingWindow) {
+  return new Date(+dayStart(now) + windowMinutes(p).end * 60000);
+}
+export function windowStart(now: Date, p: MailingWindow) {
+  const minutes = windowMinutes(p);
   let midnight = dayStart(now).getTime();
   for (;;) {
     const weekday = new Date(midnight + 12 * 3600000).getUTCDay();
-    const start = midnight + p.startHour * 3600000,
-      end = midnight + p.endHour * 3600000;
+    const start = midnight + minutes.start * 60000,
+      end = midnight + minutes.end * 60000;
     if ((p.weekends || (weekday !== 0 && weekday !== 6)) && now.getTime() < end)
       return new Date(Math.max(now.getTime(), start));
     midnight += 86400000;

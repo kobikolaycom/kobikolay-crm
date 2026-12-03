@@ -9,6 +9,7 @@ import {
   categoryLimit,
   dayStart,
   windowStart,
+  windowEnd,
   recipientProblem,
   isValidRecipientEmail,
   minimumIntervalSeconds,
@@ -249,7 +250,7 @@ export async function inspectSelection(
     let capacity = Math.min(
       policy.dailyLimit - (sameDay ? all : 0),
       Math.ceil(
-        (+midnight + policy.endHour * 3600000 - +start) /
+        (+windowEnd(start, policy) - +start) /
           (1000 * maxSeconds),
       ),
     );
@@ -311,6 +312,7 @@ export async function inspectSelection(
     version: template.updatedAt,
     accounts: accounts.map((a) => [a.id, a.name, a.fromEmail, a.dailyLimit]),
     recipients,
+    window: [policy.startHour, policy.startMinute, policy.endHour, policy.endMinute, policy.weekends],
     schedule,
     backlog,
   };

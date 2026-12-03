@@ -11,7 +11,8 @@ function load(filename){
   return out.exports;
 }
 const {reconcileMailingConfiguration,mailingPreviewReason,mailingConfirmReason,configurationRevision}=load("src/components/mailings/mailing-composer-state.ts");
-const {isValidRecipientEmail,recipientProblem}=load("src/lib/bulk/policy.ts");
+const loadModule=require("./helpers/load-module.cjs");
+const {isValidRecipientEmail,recipientProblem}=loadModule("lib/bulk/policy.ts",{"./window":loadModule("lib/bulk/window.ts",{})});
 const category={id:"c",name:"Şirketler",firmCount:4};
 const template={id:"t",name:"Tanıtım",content:"Merhaba",subject:"Merhaba",updatedAt:"v1",isDefault:false};
 const sender={id:"s",name:"Satış",fromEmail:"sender@example.invalid",updatedAt:"v1"};

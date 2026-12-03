@@ -10,6 +10,7 @@ import {
 import { changePause, recordFeedback } from "@/services/BulkWorker";
 import { wakeWorker } from "@/lib/bulk/wake";
 import { accountLimit, dayStart, minimumIntervalSeconds, safeInterval } from "@/lib/bulk/policy";
+import { validMailingWindow } from "@/lib/bulk/window";
 import { checkDomain } from "@/lib/bulk/dns";
 import { z } from "zod";
 import { agencyActor,agencyCategory,AgencyAccessError } from "@/lib/agency-access";
@@ -24,10 +25,13 @@ const policySchema = z
     minSeconds: z.number().int().min(1).max(86400),
     maxSeconds: z.number().int().min(1).max(86400),
     startHour: z.number().int().min(0).max(23),
-    endHour: z.number().int().min(1).max(24),
+    startMinute: z.number().int().min(0).max(59),
+    endHour: z.number().int().min(0).max(24),
+    endMinute: z.number().int().min(0).max(59),
     weekends: z.boolean(),
   })
-  .refine((v) => v.minSeconds <= v.maxSeconds && v.startHour < v.endHour);
+  .refine((v) => v.minSeconds <= v.maxSeconds)
+  .refine(validMailingWindow);
 export async function GET(req: Request) {
   const u = await agencyActor();
   if (!u) return new Response(null, { status: 401 });
@@ -235,6 +239,8 @@ export async function POST(req: Request) {
       await changePause(u.id, false);
       await wakeWorker();
     } else if (data.action === "policy") {
+      if (!data.settings || !validMailingWindow(data.settings))
+        throw new BulkError("Bitiş saati başlangıçtan sonra olmalıdır. Türkiye saatiyle 00:00–24:00 aralığını kullanın.");
       const settings = policySchema.parse(data.settings);
       if (settings.minSeconds < minimumIntervalSeconds)
         throw new BulkError(`Gönderimler arasında en az ${minimumIntervalSeconds} saniye olmalı.`);
