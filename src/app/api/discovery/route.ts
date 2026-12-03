@@ -2,11 +2,12 @@ import { z } from "zod";
 import { AgencyAccessError,agencyCategory,requireAgencyActor } from "@/lib/agency-access";
 import { agencyApiError,agencyJson } from "@/lib/agency-api";
 import { requireCrmWrites } from "@/lib/crm-reset-maintenance";
-import { DISCOVERY_LIMIT,discoverySearchSchema,discoverySources,type DiscoveryImportOutcome } from "@/lib/discovery-data";
+import { DISCOVERY_LIMIT,discoverySearchSchema,discoverySources,discoveryTransferFilters,type DiscoveryImportOutcome } from "@/lib/discovery-data";
 import { SystemSettingService } from "@/services/SystemSettingService";
 import { DiscoveryProviderError,googlePlacePreview } from "@/services/discovery/google-places";
 import { turkeyLocations } from "@/services/discovery/open-places";
 import { searchDiscoveryPlaces } from "@/services/discovery/search";
+import { isDiscoveryImportedInCategory,loadCategoryDiscoveryHistory } from "@/services/discovery/category-history";
 import { enrichOpenRecord } from "@/services/discovery/site-contacts";
 import { importDiscoveryRecord,readDiscoveryToken,reserveDiscoveryRequest,signDiscoveryRecord } from "@/services/discovery/records";
 import { discoveryCsv,discoveryWorkbook } from "@/services/discovery/workbooks";
@@ -16,10 +17,11 @@ export const runtime="nodejs";
 export const maxDuration=60;
 
 const token=z.string().min(1).max(16000);
+const categoryId=z.string().min(1).max(200);
 const input=z.discriminatedUnion("action",[
-  z.object({action:z.literal("search"),search:discoverySearchSchema,researchSite:z.boolean(),source:z.enum(discoverySources).default("auto")}),
+  z.object({action:z.literal("search"),search:discoverySearchSchema,researchSite:z.boolean(),source:z.enum(discoverySources).default("auto"),categoryId,transferFilter:z.enum(discoveryTransferFilters).default("unimported")}),
   z.object({action:z.literal("google"),search:discoverySearchSchema}),
-  z.object({action:z.literal("enrich"),token}),
+  z.object({action:z.literal("enrich"),token,categoryId:categoryId.optional()}),
   z.object({action:z.literal("import"),categoryId:z.string().min(1).max(200),rows:z.array(z.object({token,documentNo:z.string().trim().max(120).optional()})).min(1).max(10)}),
   z.object({action:z.literal("export"),format:z.enum(["xlsx","csv"]),tokens:z.array(token).min(1).max(DISCOVERY_LIMIT)}),
 ]);
@@ -53,9 +55,11 @@ export async function POST(request:Request){
     }
     await requireCrmWrites();
     if(data.action==="search"){
+      const category=await agencyCategory(actor,data.categoryId);
       await reserveDiscoveryRequest("open");
-      const result=await searchDiscoveryPlaces(data.search,data.researchSite,data.source,request.signal);
-      return agencyJson({rows:result.rows.map(record=>signDiscoveryRecord(record,actor.id)),sources:result.sources});
+      const history=await loadCategoryDiscoveryHistory(category.id,data.search);
+      const result=await searchDiscoveryPlaces(data.search,data.researchSite,data.source,request.signal,undefined,{filter:data.transferFilter,...history});
+      return agencyJson({rows:result.rows.map(record=>({...signDiscoveryRecord(record,actor.id),alreadyImported:history.isImported(record)})),sources:result.sources});
     }
     if(data.action==="google"){
       const key=await SystemSettingService.get("google_places","apiKey");
@@ -64,10 +68,14 @@ export async function POST(request:Request){
       return agencyJson({place:await googlePlacePreview(key,data.search,request.signal)});
     }
     if(data.action==="enrich"){
+      const category=data.categoryId?await agencyCategory(actor,data.categoryId):null;
       const record=readDiscoveryToken(data.token,actor.id);
-      if(record.websiteState!=="pending")return agencyJson({row:signDiscoveryRecord(record,actor.id)});
-      await reserveDiscoveryRequest("website");
-      return agencyJson({row:signDiscoveryRecord(await enrichOpenRecord(record,request.signal),actor.id)});
+      let next=record;
+      if(record.websiteState==="pending"&&(!category||!await isDiscoveryImportedInCategory(category.id,record))){
+        await reserveDiscoveryRequest("website");
+        next=await enrichOpenRecord(record,request.signal);
+      }
+      return agencyJson({row:{...signDiscoveryRecord(next,actor.id),...(category?{alreadyImported:await isDiscoveryImportedInCategory(category.id,next)}:{})}});
     }
     const category=await agencyCategory(actor,data.categoryId);
     const records=data.rows.map(row=>({record:readDiscoveryToken(row.token,actor.id),documentNo:row.documentNo}));
