@@ -6,7 +6,7 @@ test("mail click tracking retains approved navigation when recording is unavaila
   t.mock.method(console,"error",()=>{});
   const {GET}=load("app/api/track/route.ts",{
     "@/lib/prisma":{default:{mailLog:{updateMany:async()=>{throw Error("offline");}}}},
-    "@/lib/utils":{getBaseUrl:()=>"https://app.example.invalid"},
+    "@/lib/utils":{isCrmOrigin:origin=>origin==="https://app.example.invalid"},
   });
   const make=to=>new Request("https://app.example.invalid/api/track?"+new URLSearchParams({tid:"fixture",type:"click",url:to}));
   const trusted=await GET(make("https://app.example.invalid/dashboard"));

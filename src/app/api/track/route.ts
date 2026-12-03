@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
-import { getBaseUrl } from "@/lib/utils";
+import { isCrmOrigin } from "@/lib/utils";
 
 /**
  * ═══════════════════════════════════════════════════════════════
@@ -31,11 +31,11 @@ const TRACKING_PIXEL = Buffer.from(
 function trackingDestination(value: string): URL | null {
   try {
     const url = new URL(value);
-    const app = new URL(getBaseUrl());
     const trusted = ["kobikolay.com", "acenteyazilim.com", "api.whatsapp.com", "wa.me", "web.whatsapp.com"];
-    const allowed = url.origin === app.origin || trusted.some(domain => url.hostname === domain || url.hostname.endsWith("." + domain));
+    const crmOrigin = isCrmOrigin(url.origin);
+    const allowed = crmOrigin || trusted.some(domain => url.hostname === domain || url.hostname.endsWith("." + domain));
     return allowed && ["https:", "http:"].includes(url.protocol) && !url.username && !url.password &&
-      (!url.port || url.origin === app.origin) ? url : null;
+      (!url.port || crmOrigin) ? url : null;
   } catch {
     return null;
   }
