@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { createRequire } = require("node:module");
-const { PrismaClient } = require("@prisma/client");
+const { PrismaClient, Prisma } = require("@prisma/client");
 const ts = require("typescript");
 const url = new URL(process.env.DATABASE_URL || "");
 assert.equal(url.hostname, "127.0.0.1");
@@ -49,6 +49,23 @@ async function verifyIstanbulReportDays() {
 
 async function run() {
   await verifyIstanbulReportDays();
+  for (const category of ["report-a", "report-b"]) {
+    for (const type of ["MANUAL_NOTE", "EMAIL"]) {
+      for (const representativeId of ["all", "limited", "unassigned"]) {
+        const scoped=representativeId==="all"?Prisma.empty:representativeId==="unassigned"?Prisma.sql`AND a.representative_id IS NULL`:Prisma.sql`AND a.representative_id=${representativeId}`;
+        const count=type==="MANUAL_NOTE"?Prisma.sql`
+          SELECT count(*)::int AS n FROM conversations n JOIN agencies a ON a.id=n.agency_id
+          WHERE a.category_id=${category} AND a.status<>'DELETED' AND n.channel_type='MANUAL_NOTE' ${scoped}`:Prisma.sql`
+          SELECT ((SELECT count(*) FROM mail_logs m JOIN agencies a ON a.id=m.agency_id WHERE a.category_id=${category} AND a.status<>'DELETED' ${scoped})+
+          (SELECT count(*) FROM campaign_logs l JOIN agencies a ON a.id=l.agency_id WHERE a.category_id=${category} AND a.status<>'DELETED' ${scoped}))::int AS n`;
+        const [expected]=await db.$queryRaw(count);
+        const page=await reports.getOperationPage(category,{...params.emptyReportFilters,type,representativeId,page:1},db);
+        assert.equal(page.total,expected.n,`${category} ${type} ${representativeId}`);
+        assert.ok(page.rows.every(row=>row.type===type&&row.categoryId===category));
+      }
+    }
+  }
+  console.log("PASS note-only and email-only history, category and representative filters agree with independent database counts.");
   await db.$queryRaw`SELECT 1`;
   durations = [];
   const observations = [];

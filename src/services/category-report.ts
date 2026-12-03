@@ -54,7 +54,10 @@ function eventKeys(categoryId: string, filters: ReportFilters, now: Date) {
       FROM public.campaign_logs l JOIN scoped b ON b.id = l.agency_id WHERE TRUE ${time("l")}`);
   }
   if (!branches.length) throw new Error("Geçersiz işlem türü.");
-  return sql`WITH ${scope(categoryId, filters.representativeId)}, event_keys AS MATERIALIZED (${Prisma.join(branches, " UNION ALL ")})`;
+  // A filtered report may omit the activity branch entirely. Name the CTE
+  // columns explicitly so note-only and email-only queries share the same
+  // projection and sorting contract as the combined history.
+  return sql`WITH ${scope(categoryId, filters.representativeId)}, event_keys(id, source, kind, agency_id, created_at) AS MATERIALIZED (${Prisma.join(branches, " UNION ALL ")})`;
 }
 
 const dateString = (alias: Prisma.Sql) => sql`to_char(${alias}, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
