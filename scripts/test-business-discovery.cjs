@@ -5,6 +5,8 @@ const {PrismaClient}=require("@prisma/client");
 const bcrypt=require("bcryptjs");
 const XLSX=require("xlsx");
 const {openRecord}=require("../src/services/discovery/open-places.ts");
+const {overtureRecord}=require("../src/services/discovery/overture-places.ts");
+const {mergeDiscoveryResults}=require("../src/services/discovery/search.ts");
 const {signDiscoveryRecord,reserveDiscoveryRequest}=require("../src/services/discovery/records.ts");
 const {identityKey}=require("../src/services/BusinessIdentityService.ts");
 const {readIntegration,editIntegration}=require("../src/services/IntegrationService.ts");
@@ -129,7 +131,7 @@ async function api(){
   const normal=await workspacePost({action:"create",categoryId:A,values:{companyName:"Normal form Fixture",phone:"02121111999",email:"info@normal.example.test"}});assert.equal(normal.status,"new");
   const response=await request(`/api/agencies/export?categoryId=${B}`);assert.equal(response.status,200);assert.equal(response.headers.get("X-Export-Row-Count"),"3");
   const mainWorkbook=XLSX.read(Buffer.from(await response.arrayBuffer()),{type:"buffer"});assert.ok(mainWorkbook.SheetNames.includes("Keşif kaynakları"));
-  assert.deepEqual(XLSX.utils.sheet_to_json(mainWorkbook.Sheets.Veri,{header:1})[0],["İşletme adı *","Adres","Telefon *","E-posta *","Yetkili kişi adı","Sektör","İl"]);
+  assert.deepEqual(XLSX.utils.sheet_to_json(mainWorkbook.Sheets.Veri,{header:1})[0],["İşletme adı *","Adres","Telefon *","E-posta *","Yetkili kişi adı","Sektör","İl","Instagram adresi"]);
   assert.equal(XLSX.utils.sheet_to_json(mainWorkbook.Sheets["Keşif kaynakları"],{header:1}).length,4);
   for(const format of ["xlsx","csv"]){
     const res=await send(request,"/api/discovery",{action:"export",format,tokens:signed.map(row=>row.token)});
@@ -172,6 +174,52 @@ async function resetBrowserFixtures(){
   });
   console.log("Reset only the isolated synthetic browser fixture records; source cascade verified.");
 }
+function overtureFixtures(kind){
+  const scope={country:"TR",province:"İstanbul",district:"Beşiktaş",neighborhood:"",query:"otel",limit:20};
+  const isUI=kind==="UI",name=`Overture Otel ${kind} Fixture`,id=isUI?"aaaaaaaa-2222-4333-8444-555555555555":"bbbbbbbb-2222-4333-8444-555555555555",osmId=isUI?99100:99200;
+  const phone=isUI?"02125559100":"02125559200",email=`info@overture-${kind.toLowerCase()}.example.test`,address="Sinanpaşa Mah. Örnek Sokak 1, Beşiktaş";
+  const place=overtureRecord({id,names:{primary:name},basic_category:"hotel",taxonomy:{primary:"hotel"},bbox:{xmin:29.006,ymin:41.043},addresses:[{freeform:address,country:"TR"}],phones:[phone],websites:[`https://overture-${kind.toLowerCase()}.example.test/`],emails:[],confidence:0.9,operating_status:"open"},scope,"https://stac.overturemaps.org/2026-11-18.0/places/place/00008/00008.json",new Date().toISOString(),false);
+  assert.ok(place);
+  const osm=openRecord({type:"node",id:osmId,tags:{name,tourism:"hotel","addr:full":address,phone,email}},scope,place.observedAt,false);
+  const merged=mergeDiscoveryResults([place,osm],20);assert.equal(merged.length,1);
+  return {place,osm,merged:merged[0]};
+}
+async function overtureApi(){
+  const request=await login(admin),{place,osm,merged}=overtureFixtures("API");
+  const post=async(body)=>json(await send(request,"/api/discovery",body));
+  const submit=(record,categoryId)=>post({action:"import",categoryId,rows:[{token:signDiscoveryRecord(record,admin).token}]});
+  assert.equal((await submit(merged,B)).outcomes[0].status,"new");
+  const original=await db.businessDiscoverySource.findUniqueOrThrow({where:{id:place.sourceId}});
+  const corroborating=await db.businessDiscoverySource.findUniqueOrThrow({where:{id:osm.sourceId}});
+  assert.equal(original.businessId,corroborating.businessId);
+  assert.equal((await submit(osm,B)).outcomes[0].status,"existing");
+  assert.equal((await submit(place,A)).outcomes[0].status,"linked");
+  assert.equal(await db.business.count({where:{companyName:place.companyName}}),1);
+  const business=await db.business.findUniqueOrThrow({where:{id:original.businessId},include:{memberships:true}});
+  assert.equal(business.memberships.length,2);assert.equal(business.contacts[0].email,merged.email);
+  const member=business.memberships.find(m=>m.categoryId===B);
+  const detail=await json(await request(`/api/agencies/workspace?businessId=${business.id}&categoryId=${B}&agencyId=${member.id}`));
+  assert.equal(detail.discoverySources.length,1,"Combined source aliases must not duplicate the displayed observation");
+  assert.ok(detail.discoverySources[0].relatedSources.length===1);
+  const result=await send(request,"/api/discovery",{action:"export",format:"xlsx",tokens:[signDiscoveryRecord(merged,admin).token]});
+  assert.equal(result.status,200);const workbook=XLSX.read(Buffer.from(await result.arrayBuffer()),{type:"buffer"});
+  const rows=XLSX.utils.sheet_to_json(workbook.Sheets["İşletmeler"],{header:1});
+  assert.equal(rows.length,2);assert.match(rows[1].at(-2),/Overture Maps/);assert.match(rows[1].at(-2),/OpenStreetMap/);
+  assert.equal(await db.bulkJob.count(),0);assert.equal(await db.mailLog.count(),0);
+  console.log("PASS Overture real API import, independent source aliases, cross-category deduplication, details and workbook provenance; no mail.");
+}
+async function overtureBrowserFixtures(){
+  const {merged}=overtureFixtures("UI");process.stdout.write(JSON.stringify(signDiscoveryRecord(merged,admin)));
+}
+async function overtureLiveApi(){
+  // Opt-in read-only at the real public provider, through the production-built
+  // local API. No business import, website scanning or email.
+  const request=await login(admin),before=await db.business.count();
+  const result=await json(await send(request,"/api/discovery",{action:"search",source:"overture",researchSite:false,search:{country:"TR",province:"İstanbul",district:"Beşiktaş",neighborhood:"",query:"otel",limit:5}}));
+  assert.equal(result.rows.length,5);assert.ok(result.rows.every(row=>row.provider==="overture"&&row.token&&row.websiteState!=="pending"));
+  assert.equal(result.sources[0].status,"ok");assert.equal(await db.business.count(),before);assert.equal(await db.bulkJob.count(),0);assert.equal(await db.mailLog.count(),0);
+  console.log("PASS real Overture provider through compiled local API, five signed observations, no business or mail writes.");
+}
 const phase=process.argv[2];
-({seed,api,fixtures:browserFixtures,verify:verifyBrowser,"reset-ui":resetBrowserFixtures}[phase]||(()=>{throw Error("Unknown phase");}))()
+({seed,api,fixtures:browserFixtures,verify:verifyBrowser,"reset-ui":resetBrowserFixtures,overture:overtureApi,"overture-fixtures":overtureBrowserFixtures,"overture-live-api":overtureLiveApi}[phase]||(()=>{throw Error("Unknown phase");}))()
   .catch(error=>{console.error(error);process.exitCode=1;}).finally(async()=>{await db.$disconnect();await singleton.$disconnect();});

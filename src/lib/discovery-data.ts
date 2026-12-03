@@ -4,6 +4,10 @@ import type { BusinessFormType } from "@prisma/client";
 export const DISCOVERY_LIMIT = 100;
 export const OSM_CREDIT = "© OpenStreetMap contributors";
 export const OSM_LICENSE = "https://www.openstreetmap.org/copyright";
+export const OVERTURE_CREDIT = "Overture Maps Foundation ve veri katkıcıları";
+export const OVERTURE_LICENSE = "https://docs.overturemaps.org/attribution/";
+export const discoverySources = ["auto", "overture", "osm"] as const;
+export type DiscoverySourceChoice = typeof discoverySources[number];
 export const OSM_TURKEY_PROVIDER_TERMS = "https://ovp.dresel.systems/faq.html";
 export const OSM_WORLD_PROVIDER_TERMS = "https://overpass.private.coffee/";
 export const GOOGLE_SETTINGS_PATH = "/settings/integrations/google-places";
@@ -30,9 +34,18 @@ export const discoverySearchSchema = z.object({
 });
 export type DiscoverySearch = z.infer<typeof discoverySearchSchema>;
 export type WebsiteState = "pending" | "checked" | "not_allowed" | "unavailable" | "no_website" | "not_requested";
-export const openDiscoveryRecordSchema = z.object({
+const osmSource = z.object({
   provider: z.literal("openstreetmap"),
   sourceId: z.string().regex(/^osm:(node|way|relation):[1-9][0-9]{0,17}$/),
+  sourceUrl: z.string().max(300), attribution: z.literal(OSM_CREDIT), licenseUrl: z.literal(OSM_LICENSE),
+});
+const overtureSource = z.object({
+  provider: z.literal("overture"),
+  sourceId: z.string().regex(/^overture:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i),
+  sourceUrl: z.string().max(300), attribution: z.literal(OVERTURE_CREDIT), licenseUrl: z.literal(OVERTURE_LICENSE),
+});
+const sourceReferenceSchema = z.discriminatedUnion("provider", [osmSource, overtureSource]);
+const discoveryRecordFields = z.object({
   sourceUrl: z.string().max(300),
   observedAt: z.iso.datetime(),
   companyName: z.string().min(1).max(300),
@@ -42,11 +55,21 @@ export const openDiscoveryRecordSchema = z.object({
   phone: z.string().max(60), email: z.string().max(320), website: z.string().max(1000),
   instagramUsername: z.string().max(30), instagramUrl: z.string().max(150),
   phoneSource: z.string().max(1000), emailSource: z.string().max(1000), instagramSource: z.string().max(1000),
+  addressSource: z.string().max(1000).optional(), websiteSource: z.string().max(1000).optional(),
+  relatedSources: z.array(sourceReferenceSchema).max(4).optional(),
   websiteState: z.enum(["pending", "checked", "not_allowed", "unavailable", "no_website", "not_requested"]),
-  attribution: z.literal(OSM_CREDIT), licenseUrl: z.literal(OSM_LICENSE),
 });
+export const openDiscoveryRecordSchema = z.discriminatedUnion("provider", [discoveryRecordFields.extend(osmSource.shape), discoveryRecordFields.extend(overtureSource.shape)]);
 export type OpenDiscoveryRecord = z.infer<typeof openDiscoveryRecordSchema>;
+export type DiscoverySourceReference = z.infer<typeof sourceReferenceSchema>;
 export type DiscoveryRow = OpenDiscoveryRecord & { token: string };
+export function discoverySourceLabel(source: Pick<DiscoverySourceReference,"provider">) {
+  return source.provider === "overture" ? "Overture Maps" : "OpenStreetMap";
+}
+export function discoveryRecordSources(record: OpenDiscoveryRecord): DiscoverySourceReference[] {
+  const reference = sourceReferenceSchema.parse(record);
+  return [reference, ...(record.relatedSources || []).filter(source => source.sourceId !== reference.sourceId)];
+}
 export type GooglePlacePreview = { name: string; address: string; mapsUrl: string; attributions: {name:string;url:string}[] };
 export type DiscoveryImportOutcome = { sourceId:string; status:"new"|"linked"|"existing"|"error"; message:string };
 

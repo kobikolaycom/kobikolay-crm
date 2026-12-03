@@ -9,9 +9,10 @@ import { ResponsiveSelect } from "@/components/ui/responsive-select";
 import { DiscoveryLocationSelect } from "./DiscoveryLocationSelect";
 import { businessForms,type BusinessFormType } from "@/lib/business-forms";
 import {
-  DISCOVERY_LIMIT,discoveryEligibility,discoverySearchSchema,foldDiscovery,GOOGLE_SETTINGS_PATH,mapSearchLink,OSM_CREDIT,OSM_LICENSE,OSM_TURKEY_PROVIDER_TERMS,OSM_WORLD_PROVIDER_TERMS,
-  type DiscoveryImportOutcome,type DiscoveryRow,type DiscoverySearch,type GooglePlacePreview,type LocationChoice,type WebsiteState,
+  DISCOVERY_LIMIT,discoveryEligibility,discoveryRecordSources,discoverySearchSchema,discoverySourceLabel,foldDiscovery,GOOGLE_SETTINGS_PATH,mapSearchLink,OSM_CREDIT,OSM_LICENSE,OSM_TURKEY_PROVIDER_TERMS,OSM_WORLD_PROVIDER_TERMS,OVERTURE_CREDIT,OVERTURE_LICENSE,
+  type DiscoveryImportOutcome,type DiscoveryRow,type DiscoverySearch,type DiscoverySourceChoice,type GooglePlacePreview,type LocationChoice,type WebsiteState,
 } from "@/lib/discovery-data";
+import type { DiscoverySearchStatus } from "@/services/discovery/search";
 
 type Category={id:string;name:string;formType:BusinessFormType};
 type LocationList={key:number;attempt:number;items:LocationChoice[];error?:string};
@@ -59,6 +60,8 @@ function SourceLink({href,children}:{href:string;children:React.ReactNode}){
 export function DiscoveryClient({categories,canExport,googleConfigured,countries,provinces}:{categories:Category[];canExport:boolean;googleConfigured:boolean;countries:{code:string;name:string}[];provinces:LocationChoice[]}){
   const [search,setSearch]=useState<DiscoverySearch>({country:"TR",province:"",district:"",neighborhood:"",query:"",limit:50});
   const [researchSite,setResearchSite]=useState(true);
+  const [sourceChoice,setSourceChoice]=useState<DiscoverySourceChoice>("auto");
+  const [sourceStatuses,setSourceStatuses]=useState<DiscoverySearchStatus[]>([]);
   const [rows,setRows]=useState<DiscoveryRow[]>([]);
   const [lastSearch,setLastSearch]=useState<DiscoverySearch|null>(null);
   const [phase,setPhase]=useState<Phase>("idle");
@@ -95,7 +98,7 @@ export function DiscoveryClient({categories,canExport,googleConfigured,countries
   const emailCount=rows.filter(row=>row.email).length,instagramCount=rows.filter(row=>row.instagramUrl).length;
 
   useEffect(()=>()=>{scan.current?.abort();google.current?.abort();},[]);
-  function patch(next:Partial<DiscoverySearch>){setSearch(previous=>({...previous,...next}));setGooglePlace(null);setGoogleMessage("");}
+  function patch(next:Partial<DiscoverySearch>){setSearch(previous=>({...previous,...next}));if(next.country!==undefined&&next.country!=="TR"&&sourceChoice==="overture")setSourceChoice("auto");setGooglePlace(null);setGoogleMessage("");}
   function chooseCategory(next:string){setCategoryId(next);setSelected([]);setImportNotice("");setImportError("");}
   function toggle(id:string){setSelected(previous=>previous.includes(id)?previous.filter(value=>value!==id):[...previous,id]);}
 
@@ -104,12 +107,13 @@ export function DiscoveryClient({categories,canExport,googleConfigured,countries
     if(!navigator.onLine){setScanError("Bağlantı yok. Arama bilgileriniz ve bulunan sonuçlar korundu. Tekrar deneyin.");return;}
     const controller=new AbortController();scan.current=controller;
     const {signal}=controller, snapshot={...search};
-    setPhase("searching");setScanError("");setRows([]);setScanned(0);setLastSearch(snapshot);
+    setPhase("searching");setScanError("");setRows([]);setSourceStatuses([]);setScanned(0);setLastSearch(snapshot);
     setSelected([]);setDocuments({});setOutcomes({});setImportNotice("");setImportError("");setGooglePlace(null);setGoogleMessage("");
     try{
-      const found=await post<{rows:DiscoveryRow[]}>({action:"search",search:snapshot,researchSite},signal);
+      const found=await post<{rows:DiscoveryRow[];sources?:DiscoverySearchStatus[]}>({action:"search",search:snapshot,researchSite,source:sourceChoice},signal);
       if(signal.aborted)return;
       setRows(found.rows);
+      setSourceStatuses(found.sources||[]);
       const pending=found.rows.filter(row=>row.websiteState==="pending");
       setScanned(found.rows.length-pending.length);
       if(pending.length)setPhase("enriching");
@@ -178,7 +182,8 @@ export function DiscoveryClient({categories,canExport,googleConfigured,countries
   const stats=[{label:"Bulunan işletme",value:rows.length,Icon:Building2},{label:"Taranan işletme",value:scanned,Icon:Search},{label:"Bulunan e-posta",value:emailCount,Icon:Mail},{label:"Instagram hesabı",value:instagramCount,Icon:Camera}];
 
   return <div className="mx-auto max-w-[1700px] min-w-0 p-4 space-y-4 md:p-6 xl:space-y-5 xl:p-7">
-    <header className="pr-0 md:pr-28"><div className="flex items-center gap-3"><div className="rounded-xl bg-blue-50 text-blue-600 p-3"><Search className="size-6"/></div><div><h1 className="text-2xl font-semibold tracking-tight text-slate-900">İşletme Keşfi</h1><p className="text-sm leading-6 text-slate-500">İstediğiniz sektörü veya işletmeyi bulun, inceleyin ve CRM kategorisine aktarın.</p></div></div></header>
+    <header className="pr-0 md:pr-28"><div className="flex items-center gap-3"><div className="rounded-xl bg-blue-50 text-blue-600 p-3"><Search className="size-6"/></div><div className="min-w-0"><div className="flex flex-wrap items-center gap-x-3 gap-y-1"><h1 className="text-2xl font-semibold tracking-tight text-slate-900">İşletme Keşfi</h1><span className="rounded-full bg-amber-100 text-amber-900 border border-amber-200 px-2.5 py-1 text-xs font-semibold">BETA</span></div><p className="text-sm leading-6 text-slate-500">İstediğiniz sektörü veya işletmeyi bulun, inceleyin ve CRM kategorisine aktarın.</p></div></div></header>
+    <div role="status" className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-amber-900 sm:p-4"><AlertCircle className="size-5 shrink-0 mt-0.5"/><div className="min-w-0"><p className="text-sm font-semibold">Beta · Deneme sürümü</p><p className="mt-1 text-sm leading-6">İşletme Keşfi geliştirme aşamasındadır. Açık veri kaynaklarında eksik veya güncel olmayan bilgiler bulunabilir. Aktarmadan önce adres, telefon ve e-posta bilgilerini kontrol edin.</p></div></div>
 
     <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4" aria-labelledby="discovery-search-heading">
       <div className="flex flex-wrap items-start justify-between gap-2"><div><h2 id="discovery-search-heading" className="text-base font-semibold text-slate-900">İşletme ara</h2><p className="text-sm text-slate-500 mt-1">Serbest arama yapabilirsiniz: diş hekimi, oto galeri, hastane, lojistik veya doğrudan firma adı.</p></div><span className="rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-800">Aktarılabilir açık veri</span></div>
@@ -193,12 +198,16 @@ export function DiscoveryClient({categories,canExport,googleConfigured,countries
           <label className={fieldClass}>Sektör veya işletme adı<div className="relative"><Search className="absolute size-4 text-slate-400 left-3 top-3.5"/><Input aria-label="Sektör veya işletme adı" className="pl-9 h-11" required minLength={2} maxLength={120} disabled={disableSearch} value={search.query} onChange={e=>patch({query:e.target.value})} placeholder="Örn. seyahat acentesi, hastane, oto galeri"/></div></label>
           <label className={fieldClass}>Maksimum işletme<Input aria-label="Maksimum işletme" className="h-11" type="number" required min={1} max={DISCOVERY_LIMIT} step={1} value={search.limit||""} disabled={disableSearch} onChange={e=>patch({limit:e.target.valueAsNumber||0})}/></label>
         </div>
+        <div className="grid gap-2 sm:grid-cols-[minmax(0,360px)_1fr] sm:items-end">
+          <div className={fieldClass}><label htmlFor="discovery-source-choice">Veri kaynağı</label><ResponsiveSelect id="discovery-source-choice" label="Veri kaynağı" className={selectClass} value={sourceChoice} onChange={value=>setSourceChoice(value as DiscoverySourceChoice)} disabled={disableSearch} choices={[{value:"auto",label:"Otomatik (Overture + OpenStreetMap)"},{value:"overture",label:"Overture Maps (Beta)",disabled:search.country!=="TR"},{value:"osm",label:"OpenStreetMap"}]} /></div>
+          <p className="text-xs text-slate-500 leading-5">{search.country!=="TR"?"Overture Beta şimdilik Türkiye'de kullanılabilir.":search.neighborhood?"Overture yalnızca seçili mahalle adı adresinde açıkça belirtilen kayıtları getirir.":"Türkiye'de otomatik arama iki açık veri kaynağını karşılaştırır; daha dolu sonuçlar önce gelir."}</p>
+        </div>
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <label className="flex items-start gap-2.5 text-sm text-slate-700"><input type="checkbox" className="size-4 mt-0.5 accent-blue-600 shrink-0" checked={researchSite} disabled={disableSearch} onChange={e=>setResearchSite(e.target.checked)}/><span>İzinli web sitelerinden iletişimi araştır<span className="block text-xs font-normal leading-5 text-slate-500">Ana sayfa, iletişim ve footer. Yalnızca açık kurumsal bilgiler; Instagram’a otomatik istek gönderilmez.</span></span></label>
           <div className="hidden xl:flex flex-wrap gap-2 shrink-0"><Button type="submit" disabled={!queryValid||disableSearch} className="bg-blue-600 hover:bg-blue-700">{running?<Loader2 className="size-4 animate-spin"/>:<Search className="size-4"/>} Taramayı başlat</Button><Button type="button" variant="outline" disabled={!running} onClick={stop}><Square className="size-3.5"/> Durdur</Button></div>
         </div>
       </form>
-      <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 flex flex-col xl:flex-row xl:items-center justify-between gap-2.5 text-xs leading-5 text-slate-600"><p className="min-w-0 break-words">Kaynak: <a href={OSM_LICENSE} target="_blank" rel="noopener noreferrer" className="font-medium text-blue-700 hover:underline">{OSM_CREDIT}</a> (ODbL) · <a href={search.country==="TR"?OSM_TURKEY_PROVIDER_TERMS:OSM_WORLD_PROVIDER_TERMS} target="_blank" rel="noopener noreferrer" className="text-blue-700 hover:underline">Overpass kullanım / gizlilik koşulları</a>. Sonuçlar bölgedeki veri kapsamına bağlıdır; tek aramada en fazla {DISCOVERY_LIMIT} kayıt alınır. Aramalarda kişisel veya gizli bilgi kullanmayın.</p><span className="shrink-0">Kamuya açık bilgi, gönderim izni değildir.</span></div>
+      <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 flex flex-col xl:flex-row xl:items-center justify-between gap-2.5 text-xs leading-5 text-slate-600"><p className="min-w-0 break-words">Kaynaklar: <a href={OVERTURE_LICENSE} target="_blank" rel="noopener noreferrer" className="font-medium text-blue-700 hover:underline">{OVERTURE_CREDIT}</a> (Places veri lisansları) · <a href={OSM_LICENSE} target="_blank" rel="noopener noreferrer" className="font-medium text-blue-700 hover:underline">{OSM_CREDIT}</a> (ODbL) · <a href={search.country==="TR"?OSM_TURKEY_PROVIDER_TERMS:OSM_WORLD_PROVIDER_TERMS} target="_blank" rel="noopener noreferrer" className="text-blue-700 hover:underline">Overpass kullanım koşulları</a>. Tek aramada en fazla {DISCOVERY_LIMIT} kayıt alınır. Aramalarda kişisel veya gizli bilgi kullanmayın.</p><span className="shrink-0">Kamuya açık bilgi, gönderim izni değildir.</span></div>
     </section>
 
     <section className="rounded-xl border border-slate-200 bg-white px-4 py-3 sm:px-5 space-y-3" aria-label="Google Places konum kontrolü">
@@ -218,6 +227,7 @@ export function DiscoveryClient({categories,canExport,googleConfigured,countries
         <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="font-semibold text-slate-900">Bulunan işletmeler <span className="ml-1 text-sm font-normal text-slate-500">({rows.length})</span></h2><p role="status" className="mt-1 flex items-center gap-2 text-sm text-slate-500">{running&&<Loader2 className="size-4 animate-spin text-blue-600"/>}{phaseText}</p>{lastSearch&&<p className="text-xs text-slate-500 mt-1 break-words">{[lastSearch.query,lastSearch.neighborhood,lastSearch.district,lastSearch.province].filter(Boolean).join(" · ")}</p>}</div>{canExport&&<div className="flex flex-wrap gap-2"><Button variant="outline" size="sm" disabled={!rows.length||running||exporting||importing} onClick={()=>void download("xlsx")}><ArrowDownToLine className="size-4"/> Excel</Button><Button variant="outline" size="sm" disabled={!rows.length||running||exporting||importing} onClick={()=>void download("csv")}><ArrowDownToLine className="size-4"/> CSV</Button></div>}</div>
         {running&&rows.length>0&&<div className="h-1.5 bg-slate-100 rounded-full overflow-hidden" role="progressbar" aria-label="Tarama ilerlemesi" aria-valuenow={scanned} aria-valuemax={rows.length}><div className="h-full bg-blue-600 rounded-full transition-all" style={{width:`${scanned/rows.length*100}%`}}/></div>}
         {scanError&&<p role="alert" className="flex items-start gap-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900"><AlertCircle className="size-4 mt-0.5 shrink-0"/>{scanError}</p>}
+        {sourceStatuses.length>0&&<div className="flex flex-wrap gap-2" aria-label="Veri kaynaklarının durumu">{sourceStatuses.map(status=><div key={status.provider} className={"rounded-lg border px-3 py-2 text-xs "+(status.status==="ok"?"bg-emerald-50 text-emerald-900 border-emerald-200":"bg-amber-50 text-amber-900 border-amber-200")}><p className="font-semibold">{status.provider==="overture"?"Overture Maps":"OpenStreetMap"} · {status.status==="ok"?`${status.count} aday`:status.status==="skipped"?"Uygulanmadı":"Yanıt alınamadı"}</p>{status.message&&<p className="mt-1 leading-5">{status.message}</p>}</div>)}<p className="w-full text-xs text-slate-500">Ortak kayıtlar birleştirilir; aday toplamı liste sayısından farklı olabilir.</p></div>}
         <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 sm:p-4 space-y-3">
           <div className="flex flex-col xl:flex-row xl:items-end gap-3"><div className={fieldClass+" flex-1 max-w-xl"}><label htmlFor="discovery-category">Hedef kategori</label><ResponsiveSelect id="discovery-category" label="Hedef kategori" className={selectClass} value={categoryId} disabled={importing} onChange={chooseCategory} choices={[{value:"",label:"İşletme kategorisini seçin"},...categories.map(c=>({value:c.id,label:c.name}))]} /></div>
           <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={!category||!eligible.length||running||importing} onClick={()=>setSelected(eligible.map(row=>row.sourceId))}>Tüm uygunları seç ({eligible.length})</Button><Button className="bg-blue-600 hover:bg-blue-700" disabled={!picked.length||running||importing} onClick={()=>void importRows(picked)}>{importing?<Loader2 className="size-4 animate-spin"/>:<Upload className="size-4"/>} Seçilenleri aktar ({picked.length})</Button></div></div>
@@ -239,13 +249,13 @@ export function DiscoveryClient({categories,canExport,googleConfigured,countries
             <td data-field="email" data-label="E-posta" className="p-3 break-all max-w-64 text-slate-700">{row.email||<span className="text-slate-400">—</span>}{row.emailSource&&<div className="text-xs mt-1"><SourceLink href={row.emailSource}>Kaynak</SourceLink></div>}</td>
             <td data-field="website" data-label="Web sitesi" className="p-3 text-xs max-w-48"><SourceLink href={row.website}>{row.website.replace(/^https?:\/\//,"").replace(/\/$/,"")}</SourceLink></td>
             <td data-field="instagram" data-label="Instagram" className="p-3 text-xs max-w-40"><SourceLink href={row.instagramUrl}>{row.instagramUsername?"@"+row.instagramUsername:""}</SourceLink>{row.instagramSource&&<div className="mt-1"><SourceLink href={row.instagramSource}>Kaynak</SourceLink></div>}</td>
-            <td data-field="source" data-label="Kaynak" className="p-3 text-xs space-y-2"><SourceLink href={row.sourceUrl}>OSM kaydı</SourceLink><div><SourceLink href={mapSearchLink(row)}>Haritalarda ara</SourceLink></div></td>
+            <td data-field="source" data-label="Kaynak" className="p-3 text-xs space-y-2">{discoveryRecordSources(row).map(ref=><div key={ref.sourceId}><SourceLink href={ref.sourceUrl}>{ref.provider==="overture"?"Overture verisi":discoverySourceLabel(ref)}</SourceLink></div>)}<div><SourceLink href={mapSearchLink(row)}>Haritalarda ara</SourceLink></div></td>
             {category?.formType==="TRAVEL_AGENCY"&&<td data-field="document" data-label="TÜRSAB / belge no" className="p-3"><Input aria-label={row.companyName+" belge numarası"} placeholder="Belge no" maxLength={120} className="w-32 h-8" disabled={importing||!!outcome&&outcome.status!=="error"} value={documents[row.sourceId]||""} onChange={e=>setDocuments(previous=>({...previous,[row.sourceId]:e.target.value}))}/></td>}
             <td data-field="import" data-label="Aktarım" className="p-3">{outcome&&<div className={"text-xs font-medium mb-1 "+(outcome.status==="error"?"text-red-700":"text-emerald-700")}>{outcomeLabels[outcome.status]}</div>}{outcome&&<p className="text-xs leading-5 text-slate-500 max-w-48 break-words">{outcome.message}</p>}{(!outcome||outcome.status==="error")&&<><Button variant="outline" size="sm" disabled={!ready||running||importing} onClick={()=>void importRows([row])}><Upload className="size-3.5"/> Aktar</Button>{issue&&<p className="text-xs leading-5 text-slate-500 mt-1 max-w-48">{issue}</p>}</>}</td>
           </tr>;
         })}</tbody>
       </table></div>}
-      {rows.length>0&&<footer className="px-4 py-3 text-xs text-slate-500 border-t flex items-center gap-2"><Globe2 className="size-4 shrink-0"/><span>Bağımsız açık veri: <a className="text-blue-700 hover:underline" href={OSM_LICENSE} target="_blank" rel="noopener noreferrer">{OSM_CREDIT} · ODbL</a>. Haritalarda ara bağlantıları, doğrulanmış Google Places kayıtları değildir.</span></footer>}
+      {rows.length>0&&<footer className="px-4 py-3 text-xs text-slate-500 border-t flex items-center gap-2"><Globe2 className="size-4 shrink-0"/><span>Bağımsız açık veri: <a className="text-blue-700 hover:underline" href={OVERTURE_LICENSE} target="_blank" rel="noopener noreferrer">{OVERTURE_CREDIT}</a> · <a className="text-blue-700 hover:underline" href={OSM_LICENSE} target="_blank" rel="noopener noreferrer">{OSM_CREDIT} · ODbL</a>. Haritalarda ara bağlantıları, doğrulanmış Google Places kayıtları değildir.</span></footer>}
     </section>
     <div className="crm-page-actions flex gap-2 xl:hidden" aria-label="Tarama kontrolleri">
       <Button form="discovery-search-form" type="submit" disabled={!queryValid||disableSearch} className="flex-[1.7] min-w-0 whitespace-normal h-auto bg-blue-600 hover:bg-blue-700">{running?<Loader2 className="size-4 animate-spin"/>:<Search className="size-4"/>} Taramayı başlat</Button>

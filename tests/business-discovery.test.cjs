@@ -37,9 +37,81 @@ const google=load("services/discovery/google-places.ts");
 const sites=load("services/discovery/site-contacts.ts");
 const records=load("services/discovery/records.ts");
 const exportsService=load("services/discovery/workbooks.ts");
+const overture=load("services/discovery/overture-places.ts");
+const outline=load("services/discovery/overture-boundaries.ts");
+const multi=load("services/discovery/search.ts");
 const search={country:"TR",province:"İstanbul",district:"Ümraniye",neighborhood:"Atakent",query:"diş hekimleri",limit:50};
 const observed="2026-12-01T10:00:00.000Z";
 const point=(id,tags,type="node")=>({type,id,tags});
+
+const hotelSearch={country:"TR",province:"İstanbul",district:"Beşiktaş",neighborhood:"",query:"otel",limit:20};
+const sourceCatalog=require("../src/data/discovery-overture-places.json");
+const hotelAsset=sourceCatalog.files.find(file=>file.id==="00008");
+const placeFixture=(patch={})=>({
+  id:"11111111-2222-4333-8444-555555555555",names:{primary:"Örnek Otel"},basic_category:"hotel",taxonomy:{primary:"hotel",hierarchy:["travel","hotel"]},
+  bbox:{xmin:29.006,ymin:41.043},addresses:[{freeform:"Sinanpaşa Mah. Örnek Sokak 1, Beşiktaş",country:"TR"}],
+  photos:[],phones:["+90 212 555 01 23"],emails:["person@example.test","info@hotel.example.test"],websites:["https://hotel.example.test"],socials:["https://instagram.com/hotel_fixture"],confidence:0.9,operating_status:"open",...patch,
+});
+const overtureFixture=(patch={},research=true)=>overture.overtureRecord(placeFixture(patch),hotelSearch,hotelAsset.sourceUrl,observed,research);
+
+test("Overture beta uses pinned district polygons, Turkish categories and only valid public institutional contacts",()=>{
+  const district=outline.overtureDistrict(hotelSearch);
+  assert.ok(district);assert.ok(outline.insideOvertureDistrict(29.006,41.043,district));
+  assert.equal(outline.insideOvertureDistrict(29.05,41.04,district),false,"Bounding box alone must not include the Bosphorus/outside district");
+  const row=overtureFixture();assert.ok(row);assert.equal(row.provider,"overture");assert.equal(row.email,"info@hotel.example.test");
+  assert.equal(row.phone,"+90 212 555 01 23");assert.equal(row.instagramUsername,"hotel_fixture");assert.equal(row.websiteState,"pending");
+  assert.equal(row.licenseUrl,data.OVERTURE_LICENSE);assert.ok(row.sourceUrl.includes(placeFixture().id));assert.ok(data.openDiscoveryRecordSchema.safeParse(row).success);
+  assert.equal(overtureFixture({emails:["personal@example.test"]}).email,"");
+  assert.equal(overtureFixture({operating_status:"temporarily_closed"}),null);
+  assert.equal(overtureFixture({confidence:0.2}),null);
+  assert.equal(overtureFixture({bbox:{xmin:29.05,ymin:41.04}}),null);
+  assert.equal(overtureFixture({addresses:[{freeform:"Example",country:"GR"}]}),null);
+  assert.equal(overtureFixture({basic_category:"bar",taxonomy:{primary:"hotel_bar",hierarchy:["bar"]}}),null);
+  const forSearch=(patch,query,neighborhood="")=>overture.overtureRecord(placeFixture(patch),{...hotelSearch,query,neighborhood},hotelAsset.sourceUrl,observed,false);
+  assert.equal(forSearch({basic_category:"auto_dealer",taxonomy:{primary:"used_auto_dealer"}},"oto galeri").sector,"Otomotiv");
+  assert.equal(forSearch({basic_category:"dental_clinic",taxonomy:{primary:"dental_clinic"}},"DİŞ HEKİMLERİ").sector,"Diş hekimliği");
+  assert.equal(forSearch({},"ornek otel").companyName,"Örnek Otel");
+  assert.equal(forSearch({},"otel","Sinanpaşa").neighborhood,"Sinanpaşa");
+  assert.equal(forSearch({},"otel","Levent"),null);
+  assert.equal(outline.overtureDistrict({...hotelSearch,country:"NL"}),null);
+  assert.equal(outline.overtureDistrict({...hotelSearch,province:"Ankara"}),null);
+  let n=0;for(const province of data.turkeyProvinces)for(const d of trBoundaries.turkeyDistrictChoices(province.id)){assert.ok(outline.overtureDistrict({...hotelSearch,province:province.name,district:d.name}));n++;}assert.equal(n,973);
+});
+
+test("Overture reads only intersecting Parquet row groups and rejects ignored ranges / excessive reads",async()=>{
+  const stat=(path,min,max)=>({meta_data:{path_in_schema:path.split("."),statistics:{min,max},total_compressed_size:12n}});
+  const group=(x1,y1,x2,y2)=>({num_rows:10n,columns:[stat("bbox.xmin",x1,x2),stat("bbox.xmax",x1,x2),stat("bbox.ymin",y1,y2),stat("bbox.ymax",y1,y2)]});
+  const groups=overture.overtureRowGroups({row_groups:[group(0,0,1,1),group(28,41,30,42),group(35,40,36,41)]},[28.99,41.03,29.06,41.11]);
+  assert.deepEqual(groups,[{start:10,end:20,bytes:48}]);
+  const controller=new AbortController(),budget={bytes:0};let calls=0;
+  const file=overture.overtureRangeFile(hotelAsset,budget,controller.signal,async(url,options)=>{
+    calls++;assert.equal(url,hotelAsset.url);assert.equal(options.headers.Range,"bytes=0-3");
+    return new Response(new Uint8Array([1,2,3,4]),{status:206,headers:{"content-range":`bytes 0-3/${hotelAsset.byteLength}`}});
+  });
+  assert.deepEqual([...new Uint8Array(await file.slice(0,4))],[1,2,3,4]);assert.equal(budget.bytes,4);
+  await assert.rejects(file.slice(0,20*1024*1024),/budget/);assert.equal(calls,1);
+  const wrong=overture.overtureRangeFile(hotelAsset,{bytes:0},controller.signal,async()=>new Response("ignored range"));
+  await assert.rejects(wrong.slice(0,4),/range response/);
+});
+
+test("independent source selection keeps partial results and merges only corroborated businesses with provenance",async()=>{
+  const row=overtureFixture({emails:[],websites:[],socials:[]});
+  const other=osm.openRecord(point(999,{name:"Örnek Otel",tourism:"hotel","addr:full":row.address,phone:row.phone,email:"info@hotel.example.test",website:"https://hotel.example.test"}),hotelSearch,observed,true);
+  const combined=multi.mergeDiscoveryResults([row,other],20);
+  assert.equal(combined.length,1);assert.equal(combined[0].email,other.email);assert.equal(combined[0].emailSource,other.sourceUrl);assert.equal(combined[0].websiteState,"pending");
+  assert.equal(data.discoveryRecordSources(combined[0]).length,2);
+  assert.equal(multi.mergeDiscoveryResults([row,{...other,address:"Farklı Şube"}],20).length,2);
+  const result=await multi.searchDiscoveryPlaces(hotelSearch,false,"auto",undefined,{overture:async()=>[row],osm:async()=>{throw new google.DiscoveryProviderError(503,"OSM geçici hata");}});
+  assert.equal(result.rows.length,1);assert.equal(result.sources.find(s=>s.provider==="osm").status,"unavailable");
+  const direct=await multi.searchDiscoveryPlaces(hotelSearch,false,"overture",undefined,{overture:async()=>[row],osm:async()=>assert.fail("OSM must not be requested for Overture-only mode")});
+  assert.equal(direct.rows[0].provider,"overture");
+  const foreign=await multi.searchDiscoveryPlaces({...hotelSearch,country:"NL"},false,"auto",undefined,{overture:async()=>assert.fail("Unsupported area"),osm:async()=>[other]});
+  assert.equal(foreign.sources.find(s=>s.provider==="overture").status,"skipped");
+  const old=process.env.AUTH_SECRET;process.env.AUTH_SECRET="synthetic-overture-test-key";
+  try{const signed=records.signDiscoveryRecord(combined[0],"fixture",1000);assert.deepEqual(records.readDiscoveryToken(signed.token,"fixture",1100),data.openDiscoveryRecordSchema.parse(combined[0]));}
+  finally{if(old===undefined)delete process.env.AUTH_SECRET;else process.env.AUTH_SECRET=old;}
+  const cells=exportsService.discoveryCells(combined[0]);assert.match(cells.at(-2),/Overture Maps/);assert.match(cells.at(-2),/OpenStreetMap/);assert.ok(cells.at(-1).includes(data.OVERTURE_LICENSE));assert.ok(cells.at(-1).includes(data.OSM_LICENSE));
+});
 const fixture=(overrides={})=>osm.openRecord(point(1234,{name:"Şeker Diş Fixture",amenity:"dentist","addr:street":"Gül Sokak","addr:housenumber":"7","contact:phone":"+90 216 555 01 23","contact:email":"info@clinic.example.test",website:"https://clinic.example.test/","contact:instagram":"@seker_fixture",...overrides}),search,observed,true);
 
 test("arbitrary free text with a bounded country, city, district and optional neighborhood",()=>{

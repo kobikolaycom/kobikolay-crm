@@ -2,10 +2,11 @@ import { z } from "zod";
 import { AgencyAccessError,agencyCategory,requireAgencyActor } from "@/lib/agency-access";
 import { agencyApiError,agencyJson } from "@/lib/agency-api";
 import { requireCrmWrites } from "@/lib/crm-reset-maintenance";
-import { DISCOVERY_LIMIT,discoverySearchSchema,type DiscoveryImportOutcome } from "@/lib/discovery-data";
+import { DISCOVERY_LIMIT,discoverySearchSchema,discoverySources,type DiscoveryImportOutcome } from "@/lib/discovery-data";
 import { SystemSettingService } from "@/services/SystemSettingService";
 import { DiscoveryProviderError,googlePlacePreview } from "@/services/discovery/google-places";
-import { searchOpenPlaces,turkeyLocations } from "@/services/discovery/open-places";
+import { turkeyLocations } from "@/services/discovery/open-places";
+import { searchDiscoveryPlaces } from "@/services/discovery/search";
 import { enrichOpenRecord } from "@/services/discovery/site-contacts";
 import { importDiscoveryRecord,readDiscoveryToken,reserveDiscoveryRequest,signDiscoveryRecord } from "@/services/discovery/records";
 import { discoveryCsv,discoveryWorkbook } from "@/services/discovery/workbooks";
@@ -16,7 +17,7 @@ export const maxDuration=60;
 
 const token=z.string().min(1).max(16000);
 const input=z.discriminatedUnion("action",[
-  z.object({action:z.literal("search"),search:discoverySearchSchema,researchSite:z.boolean()}),
+  z.object({action:z.literal("search"),search:discoverySearchSchema,researchSite:z.boolean(),source:z.enum(discoverySources).default("auto")}),
   z.object({action:z.literal("google"),search:discoverySearchSchema}),
   z.object({action:z.literal("enrich"),token}),
   z.object({action:z.literal("import"),categoryId:z.string().min(1).max(200),rows:z.array(z.object({token,documentNo:z.string().trim().max(120).optional()})).min(1).max(10)}),
@@ -53,8 +54,8 @@ export async function POST(request:Request){
     await requireCrmWrites();
     if(data.action==="search"){
       await reserveDiscoveryRequest("open");
-      const records=await searchOpenPlaces(data.search,data.researchSite,request.signal);
-      return agencyJson({rows:records.map(record=>signDiscoveryRecord(record,actor.id))});
+      const result=await searchDiscoveryPlaces(data.search,data.researchSite,data.source,request.signal);
+      return agencyJson({rows:result.rows.map(record=>signDiscoveryRecord(record,actor.id)),sources:result.sources});
     }
     if(data.action==="google"){
       const key=await SystemSettingService.get("google_places","apiKey");
