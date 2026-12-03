@@ -22,7 +22,7 @@ function fixture(db) {
       renderDailyReport: data=>({subject:data.dateLabel,html:"<p>Rapor</p>",text:"Rapor"}),
       exampleDailyReport: dateLabel=>({dateLabel,categories:[]}),
     },
-    "./daily-report-data": { collectDailyCategories: async (start,end)=> { periods.push([start,end]); if (state.whilePreparing) await state.whilePreparing(); return []; } },
+    "./daily-report-data": { collectDailyCategories: async (start,end,previousStart)=> { periods.push(previousStart ? [start,end,previousStart] : [start,end]); if (state.whilePreparing) await state.whilePreparing(); return []; } },
     "./daily-report-settings": { getDailyReportPlan: async()=>({email:state.email,time:state.time,revision:state.revision}) },
     "./MailService": { MailDeliveryError, MailService:mailer },
   });
@@ -32,6 +32,43 @@ function fixture(db) {
 const day = "2026-12-02";
 const midnight = new Date("2026-12-01T21:00:00.000Z");
 const clock = (seconds=0) => ()=>new Date(+midnight + seconds*1000);
+
+test("weekly and monthly reports use completed Istanbul periods and independent duplicate protection", async t => {
+  const old = process.env.VERCEL_ENV;
+  t.after(()=>{if(old===undefined) delete process.env.VERCEL_ENV; else process.env.VERCEL_ENV=old;});
+  process.env.VERCEL_ENV="production";
+  const f=fixture();
+  const now=new Date("2026-10-31T21:00:00Z"); // Sunday, November 1 in Istanbul.
+  for (const kind of ["weekly","monthly"]) {
+    assert.equal((await f.schedulePeriodicReport(kind, new Date(+now-1000))).state,"not-due");
+    assert.equal((await f.schedulePeriodicReport(kind, now)).state,"scheduled");
+    const event=f.queue.find(item=>item.kind===kind);
+    assert.equal(event.day,"2026-11-01");
+    await Promise.all([f.processPeriodicReport(kind,event.day,()=>now,event.plan),f.processPeriodicReport(kind,event.day,()=>now,event.plan)]);
+    assert.equal((await f.processPeriodicReport(kind,event.day,()=>now,event.plan)).state,"sent");
+  }
+  await f.processDailyReport("2026-11-01",()=>now);
+  assert.equal(f.messages.length,3);
+  assert.ok(f.messages.every(m=>m.to===f.state.email && !m.accountId && !m.categoryId));
+  assert.deepEqual(f.periods.slice(0,2).map(p=>p.map(d=>d.toISOString())),[
+    ["2026-10-24T21:00:00.000Z","2026-10-31T21:00:00.000Z","2026-10-17T21:00:00.000Z"],
+    ["2026-09-30T21:00:00.000Z","2026-10-31T21:00:00.000Z","2026-08-31T21:00:00.000Z"],
+  ]);
+  const leap = f.reportDates("2028-03-01","monthly");
+  assert.equal(leap.start.toISOString(),"2028-01-31T21:00:00.000Z");
+  assert.equal(leap.end.toISOString(),"2028-02-29T21:00:00.000Z");
+  const year=f.reportDates("2027-01-01","monthly");
+  assert.equal(year.start.toISOString(),"2026-11-30T21:00:00.000Z");
+  assert.equal(year.previousStart.toISOString(),"2026-10-31T21:00:00.000Z");
+  assert.equal((await f.sendDailyReportTest("someone-else@example.invalid","weekly")).success,false);
+  assert.equal((await f.sendDailyReportTest(undefined,"weekly")).success,true);
+  assert.equal(f.messages.length,4);
+  assert.equal(f.periods.length,3);
+  process.env.VERCEL_ENV="preview";
+  assert.equal((await f.schedulePeriodicReport("weekly",now)).state,"non-production");
+  assert.equal((await f.processPeriodicReport("weekly","2026-11-01",()=>now)).state,"non-production");
+  assert.equal(f.messages.length,4);
+});
 
 test("daily scheduling follows the local calendar and updated time, including two concurrent due callbacks", async t=>{
   const old = process.env.VERCEL_ENV;

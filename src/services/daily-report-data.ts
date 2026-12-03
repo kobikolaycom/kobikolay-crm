@@ -157,9 +157,81 @@ async function reachedLimits(tx: Tx, start: Date, end: Date) {
   return limits;
 }
 
-export async function collectDailyCategories(start: Date, end: Date): Promise<DailyReportCategory[]> {
+type PeriodicDetails = NonNullable<DailyReportCategory["periodic"]>;
+type CountRow = { categoryId: string; metric: string; count: number };
+type PeriodicAlert = { categoryId: string; kind: "hotLeads" | "overdue" | "limits"; label: string };
+
+function emptyPeriodic(): PeriodicDetails {
+  return { opened: 0, clicked: 0, tasksCreated: 0, tasksCompleted: 0, notes: 0,
+    previous: { calls: 0, sent: 0, newBusinesses: 0, tasksCompleted: 0, opened: 0 },
+    hotLeads: [], overdue: [] };
+}
+
+async function periodicCounts(tx: Tx, {from, until}: Period, previous: Prisma.Sql) {
+  return tx.$queryRaw<CountRow[]>`
+    WITH eligible AS (
+      SELECT id,category_id,created_at FROM agencies WHERE status<>'DELETED' AND category_id IS NOT NULL
+    ), mail AS (
+      SELECT a.category_id,coalesce(m.sent_at,m.created_at) AS sent_at,m.opened_at,m.clicked_at
+      FROM mail_logs m JOIN eligible a ON a.id=m.agency_id WHERE m.status='SENT'
+      UNION ALL
+      SELECT a.category_id,coalesce(l.sent_at,l.created_at),NULL::timestamp,NULL::timestamp
+      FROM campaign_logs l JOIN eligible a ON a.id=l.agency_id WHERE l.status='SENT'
+    ), metrics AS (
+      SELECT category_id,'opened' AS metric,count(*)::int AS count FROM mail
+        WHERE sent_at>=${from} AND sent_at<${until} AND opened_at<${until} GROUP BY category_id
+      UNION ALL SELECT category_id,'clicked',count(*)::int FROM mail
+        WHERE sent_at>=${from} AND sent_at<${until} AND clicked_at<${until} GROUP BY category_id
+      UNION ALL SELECT a.category_id,'tasksCreated',count(*)::int FROM activities v JOIN eligible a ON a.id=v.agency_id
+        WHERE v.type='TASK_ASSIGNMENT' AND v.created_at>=${from} AND v.created_at<${until} GROUP BY a.category_id
+      UNION ALL SELECT a.category_id,'tasksCompleted',count(*)::int FROM activities v JOIN eligible a ON a.id=v.agency_id
+        WHERE v.type='TASK_ASSIGNMENT' AND v.status='COMPLETED' AND v.updated_at>=${from} AND v.updated_at<${until} GROUP BY a.category_id
+      UNION ALL SELECT a.category_id,'notes',count(*)::int FROM conversations c JOIN eligible a ON a.id=c.agency_id
+        WHERE c.channel_type='MANUAL_NOTE' AND c.created_at>=${from} AND c.created_at<${until} GROUP BY a.category_id
+      UNION ALL SELECT a.category_id,'previous.calls',count(*)::int FROM activities v JOIN eligible a ON a.id=v.agency_id
+        WHERE v.type='CALL_LOG' AND v.created_at>=${previous} AND v.created_at<${from} GROUP BY a.category_id
+      UNION ALL SELECT category_id,'previous.sent',count(*)::int FROM mail
+        WHERE sent_at>=${previous} AND sent_at<${from} GROUP BY category_id
+      UNION ALL SELECT category_id,'previous.opened',count(*)::int FROM mail
+        WHERE sent_at>=${previous} AND sent_at<${from} AND opened_at<${from} GROUP BY category_id
+      UNION ALL SELECT category_id,'previous.newBusinesses',count(*)::int FROM eligible
+        WHERE created_at>=${previous} AND created_at<${from} GROUP BY category_id
+      UNION ALL SELECT a.category_id,'previous.tasksCompleted',count(*)::int FROM activities v JOIN eligible a ON a.id=v.agency_id
+        WHERE v.type='TASK_ASSIGNMENT' AND v.status='COMPLETED' AND v.updated_at>=${previous} AND v.updated_at<${from} GROUP BY a.category_id
+    ) SELECT category_id AS "categoryId",metric,count FROM metrics`;
+}
+
+async function periodicAlerts(tx: Tx, {from, until}: Period) {
+  return tx.$queryRaw<PeriodicAlert[]>`
+    WITH leads AS (
+      SELECT a.category_id,a.id,a.company_name,max(m.clicked_at) AS clicked_at
+      FROM mail_logs m JOIN agencies a ON a.id=m.agency_id
+      WHERE a.status<>'DELETED' AND a.category_id IS NOT NULL AND m.status='SENT'
+        AND m.clicked_at>=${from} AND m.clicked_at<${until}
+      GROUP BY a.category_id,a.id,a.company_name
+    ), days AS (
+      SELECT "categoryId" AS category_id,("attemptedAt" AT TIME ZONE 'UTC' AT TIME ZONE 'Europe/Istanbul')::date AS day
+      FROM bulk_jobs WHERE "attemptedAt">=${from} AND "attemptedAt"<${until}
+      GROUP BY 1,2 HAVING count(*)>=${categoryLimit}
+    ), items AS (
+      SELECT category_id,'hotLeads' AS kind,company_name AS label,clicked_at AS at,id AS item FROM leads
+      UNION ALL SELECT a.category_id,'overdue',a.company_name || ' — ' ||
+        left(trim(regexp_replace(v.content,'[[:space:]]+',' ','g')),80) || ' (' || coalesce(u.name,'Atanmamış') || ')',
+        v.due_date,v.id FROM activities v JOIN agencies a ON a.id=v.agency_id LEFT JOIN users u ON u.id=v.assigned_to_id
+        WHERE a.status<>'DELETED' AND a.category_id IS NOT NULL AND v.type='TASK_ASSIGNMENT' AND v.status='PENDING'
+          AND v.created_at<${until} AND v.due_date<${until}
+      UNION ALL SELECT category_id,'limits',to_char(day,'DD.MM.YYYY'),day::timestamp,day::text FROM days
+    ), ranked AS (
+      SELECT *,row_number() OVER (PARTITION BY category_id,kind ORDER BY
+        CASE WHEN kind='overdue' THEN at END ASC,at DESC,item) AS rank FROM items
+    ) SELECT category_id AS "categoryId",kind,label FROM ranked WHERE rank<=5 ORDER BY category_id,kind,rank`;
+}
+
+export async function collectDailyCategories(start: Date, end: Date, previousStart?: Date): Promise<DailyReportCategory[]> {
   if (!Number.isFinite(+start) || !Number.isFinite(+end) || start >= end)
     throw new RangeError("Rapor tarih aralığı geçersiz.");
+  if (previousStart && (!Number.isFinite(+previousStart) || previousStart >= start))
+    throw new RangeError("Önceki rapor tarih aralığı geçersiz.");
 
   const period = {
     from: Prisma.sql`(${start}::timestamptz AT TIME ZONE 'UTC')`,
@@ -174,10 +246,11 @@ export async function collectDailyCategories(start: Date, end: Date): Promise<Da
     const byId = new Map<string, DailyReportCategory>(categories.map(({ id, name }) => [id, {
       name, calls: 0, newBusinesses: 0, sent: 0, positive: 0,
       staff: [], attention: { waiting: [], bounced: [], limits: [] },
+      ...(previousStart ? { periodic: emptyPeriodic() } : {}),
     }]));
     if (!byId.size) return [];
 
-    const [added, staff, alerts, limits] = await Promise.all([
+    const [added, staff, alerts, limits, counts, periodAlerts] = await Promise.all([
       tx.agency.groupBy({
         by: ["categoryId"],
         where: { categoryId: { not: null }, status: { not: "DELETED" }, createdAt: { gte: start, lt: end } },
@@ -185,7 +258,9 @@ export async function collectDailyCategories(start: Date, end: Date): Promise<Da
       }),
       dayStaff(tx, period),
       attentionRows(tx, period),
-      reachedLimits(tx, start, end),
+      previousStart ? Promise.resolve(new Map<string, string[]>()) : reachedLimits(tx, start, end),
+      previousStart ? periodicCounts(tx, period, Prisma.sql`(${previousStart}::timestamptz AT TIME ZONE 'UTC')`) : [],
+      previousStart ? periodicAlerts(tx, period) : [],
     ]);
     for (const row of added) {
       const category = row.categoryId && byId.get(row.categoryId);
@@ -211,6 +286,22 @@ export async function collectDailyCategories(start: Date, end: Date): Promise<Da
     for (const [categoryId, lines] of limits) {
       const category = byId.get(categoryId);
       if (category) category.attention.limits = lines;
+    }
+    for (const row of counts) {
+      const p = byId.get(row.categoryId)?.periodic;
+      if (!p) continue;
+      if (row.metric.startsWith("previous.")) {
+        const key = row.metric.slice(9) as keyof PeriodicDetails["previous"];
+        if (Object.hasOwn(p.previous, key)) p.previous[key] = row.count;
+      } else {
+        const key = row.metric as "opened" | "clicked" | "tasksCreated" | "tasksCompleted" | "notes";
+        if (typeof p[key] === "number") p[key] = row.count;
+      }
+    }
+    for (const row of periodAlerts) {
+      const category = byId.get(row.categoryId);
+      if (row.kind === "limits") category?.attention.limits.push(row.label);
+      else category?.periodic?.[row.kind].push(row.label);
     }
     return [...byId.values()];
   }, { isolationLevel: "RepeatableRead", timeout: 60000 });

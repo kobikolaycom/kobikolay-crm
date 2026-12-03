@@ -165,19 +165,3 @@ export async function updateUserPasswordAction(userId: string, newPassword: stri
   revalidatePath("/settings/users");
   return { success: true };
 }
-
-export async function toggleReportRecipientAction(userId: string) {
-  const actor = await requireUserManager();
-  await assertManagedUser(actor, userId);
-
-  const user = await prisma.user.findUnique({ where: { id: userId } });
-  if (!user) throw new Error("Kullanıcı bulunamadı");
-
-  await prisma.user.update({
-    where: { id: userId },
-    data: { receivesReports: !user.receivesReports },
-  });
-
-  revalidatePath("/settings/users");
-  return { success: true, receivesReports: !user.receivesReports };
-}

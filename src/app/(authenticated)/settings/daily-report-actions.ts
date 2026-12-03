@@ -5,7 +5,7 @@ import { getReportAccess } from "@/lib/report-access";
 import { dailyReportSettingsSchema, getDailyReportSettings, storeDailyReportSettings } from "@/services/daily-report-settings";
 import { scheduleDailyReports, sendDailyReportTest } from "@/services/daily-report-delivery";
 
-const denied = "Günlük yönetici raporu için tüm kategorilerde yönetici yetkisi gerekiyor.";
+const denied = "Yönetici raporları için tüm kategorilerde yönetici yetkisi gerekiyor.";
 
 async function canManageDailyReport() {
   const access = await getReportAccess();

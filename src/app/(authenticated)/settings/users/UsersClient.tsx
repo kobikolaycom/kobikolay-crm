@@ -21,7 +21,7 @@ import {
 } from "@/components/ui/dialog";
 import {
   Users, Mail, ShieldCheck, CheckCircle2, XCircle,
-  Plus, Trash2, Eye, EyeOff, KeyRound, UserPlus, BarChart3
+  Plus, Trash2, Eye, EyeOff, KeyRound, UserPlus
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -30,12 +30,11 @@ import {
   toggleUserStatusAction,
   deleteUserAction,
   updateUserPasswordAction,
-  toggleReportRecipientAction,
 } from "./actions";
 
 type StaffRole = Pick<import("@prisma/client").Role, "id" | "name" | "description">;
 type StaffUser = Pick<import("@prisma/client").User,
-  "id" | "name" | "email" | "isActive" | "receivesReports" | "roleId"
+  "id" | "name" | "email" | "isActive" | "roleId"
 > & { createdAt: string; role: StaffRole | null };
 
 interface UsersClientProps {
@@ -218,26 +217,6 @@ export function UsersClient({ users, roles }: UsersClientProps) {
                 <Badge variant="outline" className="gap-1 text-[10px]">
                   <ShieldCheck size={10} /> {user.role?.name || "—"}
                 </Badge>
-                <button
-                  onClick={() => {
-                    startTransition(async () => {
-                      try {
-                        await toggleReportRecipientAction(user.id);
-                        toast.success(user.receivesReports ? "Haftalık ve aylık rapor gönderimi kapatıldı" : "Haftalık ve aylık rapor gönderimi açıldı");
-                        router.refresh();
-                      } catch (e) { toast.error(errorMessage(e, "İşlem başarısız")); }
-                    });
-                  }}
-                  disabled={isPending}
-                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[10px] font-bold transition-all ${
-                    user.receivesReports
-                      ? "bg-emerald-100 text-emerald-700"
-                      : "bg-slate-100 text-slate-400"
-                  }`}
-                >
-                  <BarChart3 size={12} />
-                  {user.receivesReports ? "Haftalık / aylık rapor açık" : "Haftalık / aylık rapor kapalı"}
-                </button>
               </div>
               <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-3">
                 <Button variant="outline" size="sm" className="mr-auto" disabled={isPending} onClick={()=>handleToggleStatus(user.id)}>{user.isActive?"Pasif yap":"Aktif yap"}</Button>
@@ -269,14 +248,13 @@ export function UsersClient({ users, roles }: UsersClientProps) {
                 <th className="text-left px-6 py-3 font-semibold text-slate-600">Rol</th>
                 <th className="text-left px-6 py-3 font-semibold text-slate-600">Durum</th>
                 <th className="text-left px-6 py-3 font-semibold text-slate-600">Kayıt Tarihi</th>
-                <th className="text-left px-6 py-3 font-semibold text-slate-600">Haftalık / aylık rapor</th>
                 <th className="text-right px-6 py-3 font-semibold text-slate-600">İşlemler</th>
               </tr>
             </thead>
             <tbody className="divide-y">
               {users.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="text-center py-20">
+                  <td colSpan={6} className="text-center py-20">
                     <Users size={32} className="mx-auto text-muted-foreground/30 mb-3" />
                     <p className="text-muted-foreground">Personel bulunamadı</p>
                   </td>
@@ -320,29 +298,6 @@ export function UsersClient({ users, roles }: UsersClientProps) {
                         month: "short",
                         year: "numeric",
                       })}
-                    </td>
-                    <td className="px-6 py-4">
-                      <button
-                        onClick={() => {
-                          startTransition(async () => {
-                            try {
-                              await toggleReportRecipientAction(user.id);
-                              toast.success(user.receivesReports ? "Haftalık ve aylık rapor gönderimi kapatıldı" : "Haftalık ve aylık rapor gönderimi açıldı");
-                              router.refresh();
-                            } catch (e) { toast.error(errorMessage(e, "İşlem başarısız")); }
-                          });
-                        }}
-                        disabled={isPending}
-                        className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[10px] font-bold transition-all ${
-                          user.receivesReports
-                            ? "bg-emerald-100 text-emerald-700 hover:bg-emerald-200"
-                            : "bg-slate-100 text-slate-400 hover:bg-slate-200"
-                        }`}
-                        title={user.receivesReports ? "Haftalık ve aylık rapor alıyor. Kapatmak için tıklayın." : "Haftalık ve aylık rapor almıyor. Açmak için tıklayın."}
-                      >
-                        <BarChart3 size={12} />
-                        {user.receivesReports ? "Aktif" : "Kapalı"}
-                      </button>
                     </td>
                     <td className="px-6 py-4">
                       <div className="flex items-center justify-end gap-1">
