@@ -123,7 +123,10 @@ with sync_playwright() as pw:
     with page.expect_response(lambda response: "/api/agencies/workspace?" in response.url and response.request.method=="GET" and response.ok) as detail_response:
         page.get_by_role("button",name=row["companyName"],exact=True).click()
     detail=detail_response.value.json()
-    assert any(source["sourceId"]==row["sourceId"] for source in detail["discoverySources"])
+    # Merged source aliases may use either provider as the primary record.
+    expected_sources={row["sourceId"],*(source["sourceId"] for source in row.get("relatedSources",[]))}
+    actual_sources={ref["sourceId"] for source in detail["discoverySources"] for ref in [source,*source.get("relatedSources",[])]}
+    assert actual_sources==expected_sources and len(actual_sources)==2
     card=page.get_by_test_id("agency-detail-panel")
     expect(card.get_by_test_id("business-card-fields")).to_be_visible()
     expect(card.get_by_role("heading",name="İşletme keşfi · Kaynak bilgileri")).to_have_count(0)
