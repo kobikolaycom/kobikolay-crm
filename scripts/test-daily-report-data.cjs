@@ -106,6 +106,27 @@ async function run() {
   const [,note] = compact.split(" — ");
   assert.equal(Array.from(note).length,75);
   assert.ok(note.endsWith("…"));
+  // Periodic reports preserve the category boundary for both the current and the preceding period.
+  const weekStart = new Date(+start - 86400000);
+  const lastWeek = new Date(+weekStart - 7 * 86400000);
+  await db.mailLog.update({where:{id:"accepted"},data:{openedAt:start,clickedAt:start}});
+  await db.activity.createMany({data:[
+    {id:"overdue-task",agencyId:"a",creatorId:"ada",assignedToId:"ada",type:"TASK_ASSIGNMENT",content:"Teklif bekliyor",createdAt:before,dueDate:start},
+    {id:"completed-task",agencyId:"b",creatorId:"ada",assignedToId:"ada",type:"TASK_ASSIGNMENT",content:"Tamamlandı",status:"COMPLETED",createdAt:before,updatedAt:start,dueDate:start},
+    {id:"previous-call",agencyId:"b",creatorId:"can",assignedToId:"can",type:"CALL_LOG",content:"Önceki hafta",createdAt:lastWeek},
+  ]});
+  const [weekAgency,weekHotel,weekEmpty] = await collectDailyCategories(weekStart,end,lastWeek);
+  assert.deepEqual([weekAgency.periodic.opened,weekAgency.periodic.clicked,weekAgency.periodic.tasksCreated,weekAgency.periodic.tasksCompleted],[1,1,1,0]);
+  assert.deepEqual([weekHotel.periodic.opened,weekHotel.periodic.clicked,weekHotel.periodic.tasksCreated,weekHotel.periodic.tasksCompleted],[0,0,1,1]);
+  assert.deepEqual(weekAgency.periodic.hotLeads,["Ortak firma"]);
+  assert.deepEqual(weekHotel.periodic.hotLeads,[]);
+  assert.match(weekAgency.periodic.overdue[0],/Teklif bekliyor/);
+  assert.deepEqual(weekHotel.periodic.overdue,[]);
+  assert.deepEqual(weekAgency.attention.limits,["01.12.2026"]);
+  assert.deepEqual(weekHotel.attention.limits,[]);
+  assert.equal(weekHotel.periodic.previous.calls,1);
+  assert.equal(weekAgency.periodic.previous.calls,0);
+  assert.equal(weekEmpty.periodic.previous.calls,0);
   console.log("PostgreSQL: 3 kategori, 150 deneme, İstanbul gün sınırları, izinli personel, tekrar sayımı ve uyarılar doğrulandı ("+Math.round(performance.now()-at)+" ms).");
 }
 

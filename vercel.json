@@ -8,11 +8,11 @@
     },
     {
       "path": "/api/cron/report?type=weekly",
-      "schedule": "59 20 * * 6"
+      "schedule": "0 21 * * 6"
     },
     {
       "path": "/api/cron/report?type=monthly",
-      "schedule": "59 20 28-31 * *"
+      "schedule": "0 21 28-31 * *"
     },
     {
       "path": "/api/bulk/recover",

@@ -8,11 +8,9 @@ import Link from "next/link";
 
 import { getDailyReportSettingsForAdmin } from "./daily-report-actions";
 import { DailyReportSettings } from "./DailyReportSettings";
-import { getReportCategorySettings } from "./report-category-actions";
-import { ReportCategorySettings } from "./ReportCategorySettings";
 
 export default async function SettingsPage() {
-  const [reportSettings, dailySettings, actor] = await Promise.all([getReportCategorySettings(), getDailyReportSettingsForAdmin(), agencyActor()]);
+  const [dailySettings, actor] = await Promise.all([getDailyReportSettingsForAdmin(), agencyActor()]);
   const isAdmin = actor?.canDelete === true;
   const testMode = isAdmin && (await SystemSettingService.get("system", "testMode")) === "true";
 
@@ -78,13 +76,6 @@ export default async function SettingsPage() {
 
       {isAdmin && <SystemMode initial={testMode} allowMessageCleanup={isLocalTestResetEnvironment()} />}
       {dailySettings && <DailyReportSettings settings={dailySettings} />}
-      {reportSettings && (
-        <ReportCategorySettings
-          key={reportSettings.selectedId}
-          categories={reportSettings.categories}
-          selectedId={reportSettings.selectedId}
-        />
-      )}
     </div>
   );
 }

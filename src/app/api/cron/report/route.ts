@@ -52,19 +52,13 @@ export async function GET(request: NextRequest) {
     } else if (isTest) {
       result = await ReportService.sendDemoReport(type, testEmail!);
     } else if (type === "monthly") {
-      const now = new Date();
-      const tomorrow = new Date(now);
-      tomorrow.setDate(tomorrow.getDate() + 1);
-      if (tomorrow.getDate() !== 1 && !isTest) {
-        return NextResponse.json({ message: "Not the last day of month, skipping." });
-      }
       result = await ReportService.sendMonthlyReport();
     } else {
       result = await ReportService.sendWeeklyReport();
     }
 
     if (result.success) {
-      return NextResponse.json({ success: true, message: `${type} report sent successfully` });
+      return NextResponse.json({ success: true, message: isTest ? "Test raporu gönderildi." : "Rapor zamanlaması kontrol edildi." });
     } else {
       return NextResponse.json({ success: false, error: "Report sending failed" }, { status: 500 });
     }

@@ -1,76 +1,37 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const load = require("./helpers/load-module.cjs");
+const { renderDailyReport, exampleDailyReport } = load("lib/daily-report.ts", { "./utils": load("lib/utils.ts", {}) });
 
-function fixture(messagingEnabled = false) {
-  const sent = [], daily = [], dbReads = [];
-  const recipients = [{ email: "staff@example.invalid" }];
-  const managers = [{ id: "u", name: "Yetkili <Test>" }];
-  const db = {
-    user: { findMany: async ({ where }) => {
-      dbReads.push(where);
-      return where.receivesReports ? recipients : managers;
-    } },
-    agency: { count: async () => 3 }, activity: { findMany: async () => [], count: async () => 1 },
-    conversation: { count: async () => 1 }, conversationMessage: { findMany: async () => [] },
-    mailLog: { findMany: async () => [{ openedAt: null, clickedAt: null }], count: async () => 1 },
-  };
+test("all report entry points share the same delivery service", async () => {
+  const calls = [];
   const { ReportService } = load("services/ReportService.ts", {
-    "@/lib/prisma": { default: db }, "@/lib/messaging": { messagingEnabled },
-    "@/lib/utils": { escapeHtml: value => value.replaceAll("<", "&lt;").replaceAll(">", "&gt;"), errorMessage: e => e.message },
     "./daily-report-delivery": {
-      processDailyReport: async () => { daily.push("scheduled"); return { success: true }; },
-      sendDailyReportTest: async email => { daily.push(email); return { success: false, error: "Örnek sonuç" }; },
-    },
-    "./MailService": { MailService: { sendEmail: async message => sent.push(message) } },
-    "./SystemSettingService": {
-      REPORT_BUSINESS_CATEGORY_SETTING: { category: "reports", key: "businessCategoryId" },
-      SystemSettingService: { get: async () => null },
+      processDailyReport: async () => calls.push(["daily"]),
+      schedulePeriodicReport: async kind => calls.push([kind]),
+      sendDailyReportTest: async (email, kind) => calls.push(["test", kind, email]),
     },
   });
-  return { report: ReportService, sent, daily, dbReads };
-}
-
-test("günlük gönderim ve test tek yönetici raporu servisine devredilir", async () => {
-  const { report, daily, sent, dbReads } = fixture();
-  assert.deepEqual(await report.sendDailyReport(), { success: true });
-  assert.deepEqual(await report.sendDemoReport("daily", "manager@example.invalid"), { success: false, error: "Örnek sonuç" });
-  assert.deepEqual(daily, ["scheduled", "manager@example.invalid"]);
-  assert.deepEqual(sent, []);
-  assert.deepEqual(dbReads, []);
+  await ReportService.sendDailyReport();
+  await ReportService.sendWeeklyReport();
+  await ReportService.sendMonthlyReport();
+  await ReportService.sendDemoReport("weekly", "manager@example.invalid");
+  assert.deepEqual(calls, [["daily"], ["weekly"], ["monthly"], ["test", "weekly", "manager@example.invalid"]]);
 });
 
-function sections(html) {
-  return [...html.matchAll(/<h2 [^>]*>([^<]+)<\/h2>/g)].map(match => match[1]);
-}
-
-for (const [period, method, title, previous] of [
-  ["weekly", "sendWeeklyReport", "Haftalık", "Geçen Hafta"],
-  ["monthly", "sendMonthlyReport", "Aylık", "Geçen Ay"],
-]) {
-  test(title + " rapor gerçek özetleri ve önceki dönem karşılaştırmasını korur", async () => {
-    const { report, sent, daily, dbReads } = fixture();
-    assert.deepEqual(await report[method](), { success: true });
-    assert.equal(daily.length, 0);
-    assert.equal(sent.length, 1);
-    assert.equal(sent[0].to, "staff@example.invalid");
-    assert.deepEqual(dbReads[0], { receivesReports: true, isActive: true });
-    assert.ok(sent[0].subject.includes(title));
-    assert.match(sent[0].html, /Yetkili &lt;Test&gt;/);
-    assert.deepEqual(sections(sent[0].html), [
-      "📧 Mail Gönderim Detayı", "📞 Arama Detayı", "✅ Görev & Not Detayı", "📈 Dönem Karşılaştırması (vs " + previous + ")",
-    ]);
-  });
-  test(title + " örnek rapor aynı bölümleri ve etkin mesajlaşma ayrımını korur", async () => {
-    const { report, sent, daily } = fixture(true);
-    assert.deepEqual(await report.sendDemoReport(period, "test@example.invalid"), { success: true });
-    assert.equal(daily.length, 0);
-    assert.equal(sent.length, 1);
-    assert.equal(sent[0].to, "test@example.invalid");
-    assert.match(sent[0].subject, /^\[TEST\]/);
-    assert.deepEqual(sections(sent[0].html), [
-      "📧 Mail Gönderim Detayı", "📞 Arama Detayı", "💬 Mesajlaşma Detayı", "✅ Görev & Not Detayı",
-      "📈 Dönem Karşılaştırması (vs " + previous + ")",
-    ]);
+for (const [period, title] of [["weekly", "Haftalık"], ["monthly", "Aylık"]]) {
+  test(title + " rapor: all category blocks including inactive categories and per-category comparisons", () => {
+    const example = exampleDailyReport("1–30 Kasım 2026", period);
+    const report = renderDailyReport(example);
+    assert.match(report.subject, new RegExp("^" + title + " Rapor"));
+    for (const body of [report.html, report.text]) {
+      for (const value of ["Örnek Seyahat Acenteleri", "Örnek Oteller", "2 görüşme · 1 yeni kayıt · 4 mail · 1 olumlu",
+        "0 görüşme · 0 yeni kayıt · 0 mail · 0 olumlu", "Bu dönemde işlem yok", "Sıcak fırsatlar", "Geciken görevler", "Önceki dönem → Bu dönem"]) {
+        assert.ok(body.includes(value), value);
+      }
+      assert.equal(body.match(/Görüşme: /g).length,2);
+      assert.doesNotMatch(body, /Bugün işlem yok|puan|sıralama|en iyi personel/i);
+    }
+    assert.match(renderDailyReport({ period, dateLabel:"Kasım", categories:[] }).text, /Bu dönemde işlem yok/);
   });
 }

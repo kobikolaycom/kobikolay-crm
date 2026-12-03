@@ -32,7 +32,6 @@ export class UserService {
         name: true,
         email: true,
         isActive: true,
-        receivesReports: true,
         createdAt: true,
         updatedAt: true,
         roleId: true,
