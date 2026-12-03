@@ -1,12 +1,11 @@
 "use client";
 import { useEffect,useRef,useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { X,Mail,ExternalLink,Pencil,Plus,RefreshCw,Check,CalendarClock,StickyNote,PhoneCall } from "lucide-react";
+import { X,Mail,Pencil,Plus,RefreshCw,Check,CalendarClock,StickyNote,PhoneCall } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ResponsiveSelect } from "@/components/ui/responsive-select";
 import { businessForms,businessRecordValues,formValues,type BusinessFormValues } from "@/lib/business-forms";
-import { discoveryRecordSources,discoverySourceLabel,publicHttpUrl } from "@/lib/discovery-data";
 import { stageLabels,type AgencySelection } from "@/lib/agency-list-params";
 import { agencyStatusLabels,callLabels,mailStateLabels,turkeyDate } from "@/lib/agency-labels";
 import type { AgencyListRow } from "@/services/agency-list";
@@ -164,15 +163,6 @@ export function AgencyDetailPanel({row,initialCategoryId,categories,users,permis
                 <div className="crm-dialog-actions flex justify-end gap-2"><Button type="button" variant="outline" disabled={busy} onClick={()=>{if(discard())setEditing(false);}}>Vazgeç</Button><Button type="submit" disabled={busy} className="bg-blue-600 hover:bg-blue-700">Ortak bilgileri kaydet</Button></div>
               </form>:<BusinessCardFields formType={detail.formType} business={detail.common}/>}
             </section>
-            {!!detail.discoverySources?.length&&!editing&&<section className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
-              <h3 className="font-semibold text-sm">İşletme keşfi · Kaynak bilgileri</h3>
-              {detail.discoverySources.map(source=><div key={source.sourceId} className="text-sm space-y-2 border-t pt-3 first:border-0 first:pt-0">
-                <p className="text-xs text-slate-500">{[source.country,source.province,source.district,source.neighborhood].filter(Boolean).join(" / ")} · {turkeyDate(source.observedAt)}</p>
-                {source.instagramUsername&&publicHttpUrl(source.instagramUrl)&&<a className="flex items-center gap-2 text-blue-700 break-all hover:underline" href={source.instagramUrl} target="_blank" rel="noopener noreferrer"><ExternalLink className="size-4"/>Instagram: @{source.instagramUsername}</a>}
-                {source.website&&publicHttpUrl(source.website)&&<a className="block text-blue-700 break-all hover:underline" href={source.website} target="_blank" rel="noopener noreferrer">Kaynak web sitesi</a>}
-                <div className="flex flex-wrap items-center gap-2 text-xs">{discoveryRecordSources(source).map(ref=><div key={ref.sourceId} className="flex flex-wrap items-center gap-2"><a className="text-blue-700 hover:underline" href={ref.sourceUrl} target="_blank" rel="noopener noreferrer">{discoverySourceLabel(ref)} ↗</a><a className="text-blue-700 hover:underline" href={ref.licenseUrl} target="_blank" rel="noopener noreferrer">{ref.attribution} · Lisans</a></div>)}{source.emailSource&&<a className="text-blue-700 hover:underline" href={source.emailSource} target="_blank" rel="noopener noreferrer">E-posta kaynağı ↗</a>}</div>
-              </div>)}
-            </section>}
             <section className="rounded-lg border bg-white p-4 space-y-3">
               <h3 className="text-sm font-semibold">Kategori ilişkileri</h3>
               <div className="flex flex-wrap gap-1.5">{detail.memberships.length?detail.memberships.map(member=><span key={member.id} className={"rounded px-2 py-1 text-xs "+(member.categoryId===categoryId?"bg-blue-100 text-blue-800":"bg-slate-100 text-slate-700")}>{member.name}</span>):<span className="text-sm text-slate-500">Kategori ilişkisi yok.</span>}</div>

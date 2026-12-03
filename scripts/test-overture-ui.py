@@ -116,6 +116,24 @@ with sync_playwright() as pw:
     expect(page.locator(".crm-discovery-results tbody tr")).to_have_count(2)
     expect(first.get_by_role("button",name="Aktar",exact=True)).to_be_enabled()
     assert calls.count("search")==5 and calls.count("import")==1 and calls.count("export")==1
+    # The imported record still has its source history but no technical
+    # source block in the customer card.
+    page.set_viewport_size({"width":1440,"height":900})
+    page.goto(base+"/agents?categoryId=discovery-b")
+    with page.expect_response(lambda response: "/api/agencies/workspace?" in response.url and response.request.method=="GET" and response.ok) as detail_response:
+        page.get_by_role("button",name=row["companyName"],exact=True).click()
+    detail=detail_response.value.json()
+    # Merged source aliases may use either provider as the primary record.
+    expected_sources={row["sourceId"],*(source["sourceId"] for source in row.get("relatedSources",[]))}
+    actual_sources={ref["sourceId"] for source in detail["discoverySources"] for ref in [source,*source.get("relatedSources",[])]}
+    assert actual_sources==expected_sources and len(actual_sources)==2
+    card=page.get_by_test_id("agency-detail-panel")
+    expect(card.get_by_test_id("business-card-fields")).to_be_visible()
+    expect(card.get_by_role("heading",name="İşletme keşfi · Kaynak bilgileri")).to_have_count(0)
+    expect(card.get_by_role("link",name="Kaynak web sitesi")).to_have_count(0)
+    expect(card.get_by_role("link",name="E-posta kaynağı ↗")).to_have_count(0)
+    expect(card.get_by_role("heading",name="Kategori ilişkileri")).to_be_visible()
+    print("PASS imported customer card hides technical sources; persisted source data and ordinary card sections remain.")
     assert not errors,errors
     assert not external,external
     print("PASS Beta, required target category, mobile transfer filter, imported row disappears, query-only row returns, imported/all modes, category isolation, real XLSX and local import; zero external or mail requests.")
