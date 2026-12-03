@@ -73,10 +73,12 @@ export function IntegrationTabs() {
         setAccounts(data.accounts);
         setCategories(data.categories || []);
         const account = data.accounts.find((a: Account) => a.id === id);
-        openEditor(account ? fromAccount(account) : data.accounts.length ? null : newAccount());
+        openEditor(account ? fromAccount(account) : newAccount());
       } else openEditor({ version: data.version, values: data.values, secrets: data.savedSecrets, test: data.test });
+      return true;
     }).catch(() => {
       if (!signal?.aborted && ticket === sequence.current) setNotice("Entegrasyon ayarları yüklenemedi.");
+      return false;
     }).finally(()=>{if(!signal?.aborted&&ticket===sequence.current)setLoading(false);});
   }, []);
   useEffect(() => {
@@ -158,9 +160,18 @@ export function IntegrationTabs() {
       if (!res.ok) {
         setErrors(result.errors || {}); setNotice(result.error || "İşaretli alanları kontrol edin."); setTarget(null); return false;
       }
-      if (action === "save" || !dirty) { setLoading(true); await load(tab, result.id || editor.id); }
+      let refreshed = true;
+      if (action === "save" && tab === "smtp") {
+        // Clear the saved account's credentials and edit identity immediately.
+        // A refresh selects a fresh draft, never the account just saved.
+        openEditor(newAccount());
+        setLoading(true);
+        refreshed = await load(tab) === true;
+      } else if (action === "save" || !dirty) { setLoading(true); refreshed = await load(tab, result.id || editor.id) === true; }
       else setEditor({ ...editor, version: result.version ?? editor.version, test: result.test });
-      setNotice(action === "save" ? "Kaydedildi." : "Bağlantı testi tamamlandı.");
+      setNotice(action === "save"
+        ? (refreshed ? "Kaydedildi." : "Kaydedildi. Liste yenilenemedi, sayfayı yenileyin.")
+        : (refreshed ? "Bağlantı testi tamamlandı." : "Bağlantı testi tamamlandı. Liste yenilenemedi, sayfayı yenileyin."));
       if (action === "save") router.refresh();
       return true;
     } catch { setNotice("İstek tamamlanamadı. Girdiğiniz bilgiler korundu. Tekrar deneyin."); setTarget(null); return false; }
