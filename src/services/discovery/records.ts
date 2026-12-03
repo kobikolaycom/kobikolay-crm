@@ -3,7 +3,7 @@ import type { BusinessFormType, Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
 import { AgencyAccessError, type AgencyActor } from "@/lib/agency-access";
 import {
-  discoveryEligibility, instagramProfile, emailValue, foldDiscovery, openDiscoveryRecordSchema, phoneIdentity, phoneValue,
+  discoveryEligibility, discoveryRecordSources, instagramProfile, emailValue, foldDiscovery, openDiscoveryRecordSchema, phoneIdentity, phoneValue,
   type DiscoveryImportOutcome, type DiscoveryRow, type OpenDiscoveryRecord,
 } from "@/lib/discovery-data";
 import {
@@ -135,12 +135,16 @@ export async function importDiscoveryRecord(actor:AgencyActor,category:Category,
     const candidate=prepareDiscoveryBusiness(record,category.formType,documentNo);
     return await prisma.$transaction(async tx=>{
       await lockBusinessIdentities(tx);
-      const source=await tx.businessDiscoverySource.findUnique({where:{id:sourceId}});
+      const references=discoveryRecordSources(record);
+      const knownSources=await tx.businessDiscoverySource.findMany({where:{id:{in:references.map(ref=>ref.sourceId)}}});
+      if(new Set(knownSources.map(source=>source.businessId)).size>1)throw new BusinessInputError("Kaynaklar farklı ortak işletmelere bağlı. Yönetici incelemesi gerekli.");
+      const source=knownSources.find(item=>item.id===sourceId);
+      const knownBusinessId=knownSources[0]?.businessId;
       const [strong,names]=await Promise.all([findIdentityCandidates(tx,[candidate]),namedCandidates(tx,candidate.companyName)]);
-      const ids=[...new Set([...strong.map(b=>b.id),...names,...(source?[source.businessId]:[])])];
+      const ids=[...new Set([...strong.map(b=>b.id),...names,...(knownBusinessId?[knownBusinessId]:[])])];
       const rows=ids.length?await tx.business.findMany({where:{id:{in:ids}},include:{memberships:{select:membershipSelect}}}):[];
       const full=identityMatches(candidate,rows.map(toSharedBusiness));
-      const sourceMatch=source?rows.find(b=>b.id===source.businessId):undefined;
+      const sourceMatch=knownBusinessId?rows.find(b=>b.id===knownBusinessId):undefined;
       if(sourceMatch&&full&&full.id!==sourceMatch.id)throw new BusinessInputError("Kaynak kimliği ve mevcut işletme kimliği çakışıyor. Yönetici incelemesi gerekli.");
       if(sourceMatch&&!full&&!sameText(sourceMatch.companyName,candidate.companyName))throw new BusinessInputError("Kaynak işletmenin adı değişmiş. Eşleşmeyi yönetici kontrol etmelidir.");
       let row=sourceMatch||rows.find(b=>b.id===full?.id);
@@ -170,6 +174,13 @@ export async function importDiscoveryRecord(actor:AgencyActor,category:Category,
       if(!source)await tx.businessDiscoverySource.create({data:{id:sourceId,businessId:shared.id,data:record,observedAt}});
       else if(observedAt>source.observedAt||(source.observedAt.getTime()===observedAt.getTime()&&record.websiteState==="checked"))
         await tx.businessDiscoverySource.update({where:{id:sourceId},data:{data:record,observedAt}});
+      // Bind corroborating provider IDs to the same shared business. An
+      // independently imported observation can still update its own source
+      // later; do not overwrite an existing observation from that provider.
+      for(const ref of references.slice(1))if(!knownSources.some(item=>item.id===ref.sourceId)){
+        const alias=openDiscoveryRecordSchema.parse({...record,...ref,relatedSources:references.filter(item=>item.sourceId!==ref.sourceId)});
+        await tx.businessDiscoverySource.create({data:{id:ref.sourceId,businessId:shared.id,data:alias,observedAt}});
+      }
       const status=membership.created?(row?"linked":"new"):"existing";
       return {sourceId,status,message:status==="new"?"İşletme kategoriye eklendi.":status==="linked"?"Ortak işletme bu kategoriye bağlandı. Mevcut geçmiş korundu.":"İşletme zaten seçili kategoride."};
     },{timeout:20000});
@@ -182,10 +193,11 @@ export async function importDiscoveryRecord(actor:AgencyActor,category:Category,
 
 export async function discoverySourcesForBusinesses(db:Tx,ids:string[]) {
   const sources:{businessId:string;record:OpenDiscoveryRecord}[]=[];
+  const seen=new Set<string>();
   const unique=[...new Set(ids)];
   for(let start=0;start<unique.length;start+=1000){
     const rows=await db.businessDiscoverySource.findMany({where:{businessId:{in:unique.slice(start,start+1000)}},orderBy:[{observedAt:"desc"},{id:"asc"}]});
-    for(const row of rows){const parsed=openDiscoveryRecordSchema.safeParse(row.data);if(parsed.success)sources.push({businessId:row.businessId,record:parsed.data});}
+    for(const row of rows){const parsed=openDiscoveryRecordSchema.safeParse(row.data);if(parsed.success){const record=parsed.data;const key=JSON.stringify([row.businessId,record.observedAt,discoveryRecordSources(record).map(ref=>ref.sourceId).sort()]);if(!seen.has(key)){seen.add(key);sources.push({businessId:row.businessId,record});}}}
   }
   return sources;
 }

@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ResponsiveSelect } from "@/components/ui/responsive-select";
 import type { BusinessFormValues } from "@/lib/business-forms";
-import { OSM_CREDIT,OSM_LICENSE,publicHttpUrl,instagramProfile } from "@/lib/discovery-data";
+import { discoveryRecordSources,discoverySourceLabel,publicHttpUrl,instagramProfile } from "@/lib/discovery-data";
 import { stageLabels,type AgencySelection } from "@/lib/agency-list-params";
 import { agencyStatusLabels,callLabels,mailStateLabels,turkeyDate } from "@/lib/agency-labels";
 import type { AgencyListRow } from "@/services/agency-list";
@@ -183,7 +183,7 @@ export function AgencyDetailPanel({row,initialCategoryId,categories,users,permis
                 <p className="text-xs text-slate-500">{[source.country,source.province,source.district,source.neighborhood].filter(Boolean).join(" / ")} · {turkeyDate(source.observedAt)}</p>
                 {source.instagramUsername&&publicHttpUrl(source.instagramUrl)&&<a className="flex items-center gap-2 text-blue-700 break-all hover:underline" href={source.instagramUrl} target="_blank" rel="noopener noreferrer"><ExternalLink className="size-4"/>Instagram: @{source.instagramUsername}</a>}
                 {source.website&&publicHttpUrl(source.website)&&<a className="block text-blue-700 break-all hover:underline" href={source.website} target="_blank" rel="noopener noreferrer">Kaynak web sitesi</a>}
-                <div className="flex flex-wrap items-center gap-2 text-xs"><a className="text-blue-700 hover:underline" href={source.sourceUrl} target="_blank" rel="noopener noreferrer">OSM kaydı ↗</a>{source.emailSource&&<a className="text-blue-700 hover:underline" href={source.emailSource} target="_blank" rel="noopener noreferrer">E-posta kaynağı ↗</a>}<a className="text-blue-700 hover:underline" href={OSM_LICENSE} target="_blank" rel="noopener noreferrer">{OSM_CREDIT} · ODbL</a></div>
+                <div className="flex flex-wrap items-center gap-2 text-xs">{discoveryRecordSources(source).map(ref=><div key={ref.sourceId} className="flex flex-wrap items-center gap-2"><a className="text-blue-700 hover:underline" href={ref.sourceUrl} target="_blank" rel="noopener noreferrer">{discoverySourceLabel(ref)} ↗</a><a className="text-blue-700 hover:underline" href={ref.licenseUrl} target="_blank" rel="noopener noreferrer">{ref.attribution} · Lisans</a></div>)}{source.emailSource&&<a className="text-blue-700 hover:underline" href={source.emailSource} target="_blank" rel="noopener noreferrer">E-posta kaynağı ↗</a>}</div>
               </div>)}
             </section>}
             <section className="rounded-lg border bg-white p-4 space-y-3">

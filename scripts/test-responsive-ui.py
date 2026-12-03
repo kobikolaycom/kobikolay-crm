@@ -735,7 +735,7 @@ def discovery(browser):
     requested, pending, external = [], [], []
     row = {"provider":"openstreetmap", "sourceId":"osm:node:99101", "sourceUrl":"https://example.test/source", "observedAt":"2026-01-01T00:00:00Z",
            "companyName":"Şeker Çiçek Atölyesi – Mobil test", "address":"İğde Sokak 12", "country":"Türkiye", "province":"Ankara", "district":"Çankaya", "neighborhood":"Ayrancı",
-           "sector":"Çiçekçi", "phone":"02165550101", "email":"iletisim@fixture.example.test", "website":"https://fixture.example.test/cok-uzun-bir-web-sitesi-adresi", "instagramUsername":"fixture", "instagramUrl":"https://example.test/fixture", "phoneSource":"https://example.test/phone", "emailSource":"https://example.test/email", "instagramSource":"", "websiteState":"pending", "attribution":"© OpenStreetMap contributors", "licenseUrl":"https://example.test/license", "token":"synthetic-ui-test-only"}
+           "sector":"Çiçekçi", "phone":"02165550101", "email":"iletisim@fixture.example.test", "website":"https://fixture.example.test/cok-uzun-bir-web-sitesi-adresi", "instagramUsername":"fixture", "instagramUrl":"https://example.test/fixture", "phoneSource":"https://example.test/phone", "emailSource":"https://example.test/email", "instagramSource":"", "websiteState":"pending", "attribution":"© OpenStreetMap contributors", "licenseUrl":"https://www.openstreetmap.org/copyright", "token":"synthetic-ui-test-only"}
     other = {**row, "sourceId":"osm:node:99102", "companyName":"İletişimsiz örnek", "phone":"", "email":"", "website":"", "instagramUrl":"", "websiteState":"no_website", "token":"synthetic-ui-test-only-2"}
 
     def local_only(route):

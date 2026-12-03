@@ -12,6 +12,8 @@ Bağlantılar il plaka kodu ve Türkçe duyarsız normalize ad üzerinden kurulm
 
 Bu referans resmi harita veya tapu sınırı değildir. OSM idari sınırı bulunamayan/değişen bir bölgede arama başka bir ile/ilçeye genişletilmez. Mahalle adları Türkiye API'den canlı alınır; mahalle sınırı ayrı olarak doğrulanır.
 
+Overture Beta için `src/data/discovery-tr-districts.topo.json`, yukarıdaki ilçe geometrisi kaynağının değiştirilmeyen, 973 geometrili kopyasıdır (Git blob SHA `fa1850fd0dc43369ac337ac8349910dfbdce0324`, 20.10.2026 OSM kesiti, © OpenStreetMap contributors, ODbL 1.0). Overture adayları yalnızca kaba kutuda değil, bu sadeleştirilmiş çokgenin içinde bulunmalıdır. Bu sınır yaklaşık ve tarihsel bir referanstır; kadastro veya güncel resmî idari sınır garantisi değildir. Overture mahalle seçiliyken ayrıca özgün adres metninde açık mahalle işareti ister. OpenStreetMap aramasının canlı kesin alan filtresi değişmemiştir.
+
 ## Türkiye API — MIT lisans bildirimi
 
 Copyright (c) 2022-2026 Ubeyde Emir Özdemir
