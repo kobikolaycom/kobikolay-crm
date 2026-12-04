@@ -9,17 +9,17 @@ import { ResponsiveSelect } from "@/components/ui/responsive-select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { fields, integrationPath, securityOptions, tabs, untested, validate, type Fields, type Integration, type TestState } from "@/lib/integrations/fields";
-import { assignmentValue, SYSTEM_SMTP_ASSIGNMENT, SYSTEM_SMTP_ROLE, UNASSIGNED_SMTP } from "@/lib/integrations/smtp-assignment";
+import { assignmentValue, categoryAssignmentValue, parseSmtpAssignment, SYSTEM_SMTP_ASSIGNMENT, SYSTEM_SMTP_ROLE, UNASSIGNED_SMTP } from "@/lib/integrations/smtp-assignment";
 
 type Account = TestState & {
   id: string; name: string; fromEmail: string; updatedAt: string; active: boolean; hasPassword: boolean;
   fromName: string; host: string; port: number; username: string; security: string; replyTo: string | null;
-  systemRole: string | null; category: {id:string;name:string}|null;
+  systemRole: string | null; categories: {id:string;name:string}[];
 };
 type CategoryAssignment = { id:string;name:string;smtpAccountId:string|null };
 type Editor = { id?: string; version: string; values: Fields; secrets: string[]; test: TestState };
 type Target = { tab: Integration } | { editor: Editor } | { href: string };
-const newAccount = (): Editor => ({ version: "", values: {assignment:"",dailyLimit:"150", dkimSelector:"", port: "587", security: "STARTTLS", active: "true" }, secrets: [], test: untested });
+const newAccount = (categoryId = ""): Editor => ({ version: "", values: {assignment:categoryId,dailyLimit:"150", dkimSelector:"", port: "587", security: "STARTTLS", active: "true" }, secrets: [], test: untested });
 function fromAccount(account: Account): Editor {
   const values: Fields = { active: String(account.active) };
   for (const { key } of fields.smtp) values[key] = String(account[key as keyof Account] ?? "");
@@ -63,7 +63,7 @@ export function IntegrationTabs() {
   function openEditor(next: Editor | null) {
     setEditor(next); setBaseline(JSON.stringify(next?.values || {})); setErrors({});
   }
-  const load = useCallback((section: Integration, id?: string, signal?: AbortSignal) => {
+  const load = useCallback((section: Integration, id?: string, signal?: AbortSignal, preferredCategoryId?: string|null) => {
     const ticket = ++sequence.current;
     return fetch("/api/settings/integrations?tab=" + section, { cache: "no-store", signal }).then(async res => {
       const data = await res.json();
@@ -73,7 +73,8 @@ export function IntegrationTabs() {
         setAccounts(data.accounts);
         setCategories(data.categories || []);
         const account = data.accounts.find((a: Account) => a.id === id);
-        openEditor(account ? fromAccount(account) : newAccount());
+        const preferred=(data.categories as CategoryAssignment[]|undefined)?.find(c=>c.id===preferredCategoryId&&!c.smtpAccountId);
+        openEditor(account ? fromAccount(account) : newAccount(preferred?.id));
       } else openEditor({ version: data.version, values: data.values, secrets: data.savedSecrets, test: data.test });
       return true;
     }).catch(() => {
@@ -83,7 +84,8 @@ export function IntegrationTabs() {
   }, []);
   useEffect(() => {
     const controller = new AbortController();
-    void load(tab, undefined, controller.signal);
+    const preferred=tab==="smtp"?new URLSearchParams(window.location?.search||"").get("categoryId"):null;
+    void load(tab, undefined, controller.signal, preferred);
     return () => controller.abort();
   }, [tab, load]);
   useEffect(() => {
@@ -144,6 +146,15 @@ export function IntegrationTabs() {
     if (!editor) return;
     setEditor({ ...editor, values: { ...editor.values, [key]: value }, test: untested });
     setErrors(e => ({ ...e, [key]: "" })); setNotice("");
+  }
+  const selectedCategories = parseSmtpAssignment(editor?.values.assignment||"",true)?.categoryIds||[];
+  function addAssignment(value:string) {
+    if (value===SYSTEM_SMTP_ASSIGNMENT || value===UNASSIGNED_SMTP || !value) {field("assignment",value);return;}
+    field("assignment",categoryAssignmentValue([...selectedCategories,value]));
+  }
+  function removeCategory(id:string) {
+    const remaining=selectedCategories.filter(selected=>selected!==id);
+    field("assignment",remaining.length?categoryAssignmentValue(remaining):(editor?.id?UNASSIGNED_SMTP:""));
   }
   async function submit(action: "save" | "test") {
     if (!editor || pending || lock.current) return false;
@@ -206,7 +217,7 @@ export function IntegrationTabs() {
         {accounts.map(a => <div key={a.id} className="min-w-0 bg-white border rounded-xl p-4 space-y-3">
           <div className="flex flex-wrap gap-2 items-center"><strong className="break-words min-w-0">{a.name}</strong><span className={"text-xs rounded-full px-2 py-1 "+(a.active?"bg-emerald-50 text-emerald-800":"bg-slate-100 text-slate-600")}>{a.active ? "Aktif" : "Pasif"}</span></div>
           <p className="text-sm text-slate-600 break-all">{a.fromEmail}</p>
-          <p className={"text-xs font-medium break-words "+(a.category||a.systemRole?"text-slate-700":"text-amber-800")}>{a.systemRole===SYSTEM_SMTP_ROLE?"Sistem · Yönetici raporu ve bildirimler":a.category?"Kategori: "+a.category.name:"Atama yok · Gönderimde kullanılamaz"}</p>
+          <p className={"text-xs font-medium break-words "+(a.categories.length||a.systemRole?"text-slate-700":"text-amber-800")}>{a.systemRole===SYSTEM_SMTP_ROLE?"Sistem · Yönetici raporu ve bildirimler":a.categories.length?"Kategoriler: "+a.categories.map(c=>c.name).join(", "):"Atama yok · Gönderimde kullanılamaz"}</p>
           <Status state={a} />
           <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={pending} onClick={() => ask({ editor: fromAccount(a) })}>Düzenle / test et</Button>
             <Button variant="outline" className="text-red-700" disabled={pending || dirty} onClick={() => setDeleting(a)}>Sil</Button></div>
@@ -220,15 +231,16 @@ export function IntegrationTabs() {
         <fieldset disabled={pending} className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2">
           {fields[tab].map(f => <div key={f.key} className="min-w-0 space-y-1.5">
             <Label htmlFor={"field-" + f.key}>{f.label}</Label>
-            {f.type === "select" ? <ResponsiveSelect id={"field-" + f.key} label={f.label} disabled={pending} hasError={!!errors[f.key]} describedBy={"help-"+f.key} className="w-full h-10 border rounded-md p-2" value={editor.values[f.key] || ""} onChange={value=>field(f.key,value)}
+            {f.type === "select" ? <ResponsiveSelect id={"field-" + f.key} label={f.label} disabled={pending} hasError={!!errors[f.key]} describedBy={"help-"+f.key} className="w-full h-10 border rounded-md p-2" value={f.key==="assignment"&&selectedCategories.length>1?"":editor.values[f.key] || ""} onChange={value=>f.key==="assignment"?addAssignment(value):field(f.key,value)}
               choices={f.key==="assignment"?[
-                {value:"",label:"Kategori veya sistem hesabı seçin",disabled:true},
+                {value:"",label:selectedCategories.length?"Başka kategori ekle":"Kategori veya sistem hesabı seçin",disabled:true},
                 {value:SYSTEM_SMTP_ASSIGNMENT,label:"Sistem · Yönetici raporu ve bildirimler",disabled:accounts.some(a=>a.id!==editor.id&&a.systemRole===SYSTEM_SMTP_ROLE)},
                 ...categories.map(c=>({value:c.id,label:c.name+(c.smtpAccountId&&c.smtpAccountId!==editor.id?" (atanmış)":""),disabled:!!c.smtpAccountId&&c.smtpAccountId!==editor.id})),
                 ...(editor.id?[{value:UNASSIGNED_SMTP,label:"Atamayı kaldır · Gönderime kapalı"}]:[]),
               ]:Object.entries(securityOptions).map(([value,label])=>({value,label}))}/> : <Input id={"field-" + f.key} type={f.type || "text"} value={editor.values[f.key] || ""} autoComplete={f.type === "password" ? "new-password" : "off"}
               placeholder={editor.secrets.includes(f.key) ? "••••••••" : undefined} onChange={e => field(f.key, e.target.value)}
               aria-invalid={!!errors[f.key]} aria-describedby={"help-" + f.key} />}
+            {f.key==="assignment"&&selectedCategories.length>0&&<div className="flex flex-wrap gap-1.5">{selectedCategories.map(id=><span key={id} className="inline-flex min-w-0 items-center gap-1.5 rounded-lg border bg-slate-50 pl-2 text-xs font-medium"><span className="break-words">{categories.find(c=>c.id===id)?.name||id}</span><button type="button" className="min-h-10 min-w-10 rounded-lg text-slate-600 hover:bg-slate-200" aria-label={(categories.find(c=>c.id===id)?.name||id)+" atamasını kaldır"} disabled={pending} onClick={()=>removeCategory(id)}>×</button></span>)}</div>}
             <p className="text-xs text-muted-foreground" id={"help-" + f.key}>{f.help}</p>
             {errors[f.key] && <p role="alert" className="text-xs text-red-700">{errors[f.key]}</p>}
           </div>)}

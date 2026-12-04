@@ -16,8 +16,8 @@ export interface Field {
 }
 export const fields: Record<Integration, Field[]> = {
   smtp: [
-    { key: "assignment", label: "İşletme kategorisi / kullanım alanı", type: "select", help: "Her kategori için tek gönderici. Sistem hesabı yalnızca yönetici raporu ve bildirimlerde kullanılır." },
-    { key: "dailyLimit", label: "Günlük toplu mail limiti", type: "number", help: "Bu hesaptan bir Türkiye gününde en fazla kaç toplu mail gönderilebilir." },
+    { key: "assignment", label: "İşletme kategorileri / kullanım alanı", type: "select", help: "Bir hesap birden fazla kategoriye atanabilir; her kategorinin tek göndericisi vardır. Sistem hesabı yalnızca yönetici raporu ve bildirimlerde kullanılır." },
+    { key: "dailyLimit", label: "Günlük toplu mail limiti", type: "number", help: "Bu hesabın tüm kategorilerdeki toplam günlük limiti (Türkiye saati)." },
     { key: "dkimSelector", label: "DKIM seçicisi", optional: true, help: "Gönderici sağlayıcınızın imzalama seçicisi. Toplu gönderim için gereklidir." },
     { key: "name", label: "Hesap adı", help: "Mailing sırasında göreceğiniz ad. Örneğin Satış." },
     { key: "fromName", label: "Gönderen adı", help: "Alıcının gelen kutusunda görünecek ad." },
@@ -62,7 +62,7 @@ export function validate(integration: Integration, values: Fields, savedSecrets:
       if (!field.optional && !(field.type === "password" && savedSecrets.includes(field.key))) {
         errors[field.key] = field.label + " zorunludur.";
       }
-    } else if (value.length > (field.type === "password" ? 8192 : 320) || /[\r\n\0]/.test(value)) {
+    } else if (value.length > (field.type === "password" ? 8192 : field.key === "assignment" ? 24000 : 320) || /[\r\n\0]/.test(value)) {
       errors[field.key] = "Geçersiz veya çok uzun değer.";
     } else if (integration === "google_places" && field.key === "apiKey" && !/^[A-Za-z0-9_-]{10,200}$/.test(value)) {
       errors[field.key] = "Geçerli bir Google Places API anahtarı girin.";
