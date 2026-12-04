@@ -22,7 +22,7 @@ export function OperationTable({ rows, emptyText = "Bu kategori için henüz iş
         <td className="p-4 whitespace-nowrap" data-field="business"><Link prefetch={false} className="font-medium hover:underline" href={`/agents/${encodeURIComponent(row.agencyId)}`}>{row.companyName}</Link></td>
         <td className="p-4 max-w-[260px] min-w-[180px] break-words" data-field="content"><p className="line-clamp-2" title={row.content}>{row.content}</p>{row.completionNote && <p className="line-clamp-2 text-xs text-emerald-700">✓ {row.completionNote}</p>}</td>
         <td className="p-4" data-label="Şehir">{row.province || "—"}</td><td className="p-4 whitespace-nowrap" data-label="Kategori">{row.categoryName}</td>
-        <td className="p-4 whitespace-nowrap" data-label="Durum">{statusLabels[row.status] || row.status}</td><td className="p-4" data-label="İşlem yapan">{row.actorName || "—"}</td>
+        <td className="p-4 whitespace-nowrap" data-label="Durum">{statusLabels[row.status] || row.status}</td><td className="p-4" data-label="İşlem yapan">{row.actorName || "—"}{(row.type==="TASK_ASSIGNMENT"||row.type==="SELF_REMINDER")&&<div className="text-xs text-slate-500">Atanan: {row.assignedName||"—"}</div>}</td>
         <td className="p-4" data-label="Temsilci">{row.representativeName || "—"}</td><td className="p-4 text-xs" data-label="Gönderici">{row.sender || "—"}</td><td className="p-4 text-xs" data-label="Alıcı">{row.recipient || "—"}</td>
         <td className="p-4 whitespace-nowrap text-xs" data-field="date">{new Date(row.createdAt).toLocaleString("tr-TR", { timeZone: "Europe/Istanbul" })}</td>
       </tr>)}</tbody>

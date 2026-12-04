@@ -2,7 +2,7 @@ import { Prisma } from "@prisma/client";
 import { type AgencyFocus } from "@/lib/agency-list-params";
 import { istanbulDayKey, shiftDay } from "@/lib/turkey-date";
 import { requireCategoryParameter } from "@/lib/report-params";
-import { visibleActivitySql } from "@/lib/task-scope";
+import { visibleActivitySql, ownedTaskSql } from "@/lib/task-scope";
 
 const { sql } = Prisma;
 
@@ -14,7 +14,7 @@ export function localDayBounds(now = new Date()) {
 
 // Only current memberships in this category contribute. Each member appears
 // exactly once, so several tasks/calls on one firm never inflate firm counters.
-export function categoryFocusCtes(categoryId: string, now = new Date(), ownerId?: string) {
+export function categoryFocusCtes(categoryId: string, now = new Date(), ownerId?: string, personalOwnerId = ownerId) {
   requireCategoryParameter(categoryId);
   const { from, until } = localDayBounds(now);
   return sql`
@@ -28,11 +28,11 @@ export function categoryFocusCtes(categoryId: string, now = new Date(), ownerId?
         (array_agg(v.call_status::text ORDER BY v.created_at DESC,v.id DESC) FILTER (WHERE v.type='CALL_LOG'))[1] AS latest_call,
         count(*) FILTER (WHERE v.type='CALL_LOG' AND v.created_at>=${from} AND v.created_at<${until})::int AS calls_today,
         count(*) FILTER (WHERE v.type='CALL_LOG' AND v.call_status='GOOD' AND v.created_at>=${from} AND v.created_at<${until})::int AS positive_today,
-        count(*) FILTER (WHERE v.type IN ('TASK_ASSIGNMENT','SELF_REMINDER') AND v.status='PENDING')::int AS pending,
-        count(*) FILTER (WHERE v.type IN ('TASK_ASSIGNMENT','SELF_REMINDER') AND v.status='PENDING' AND v.due_date<${from})::int AS overdue,
-        count(*) FILTER (WHERE v.type IN ('TASK_ASSIGNMENT','SELF_REMINDER') AND v.status='PENDING' AND v.due_date>=${from} AND v.due_date<${until})::int AS due_today,
-        count(*) FILTER (WHERE v.type IN ('TASK_ASSIGNMENT','SELF_REMINDER') AND v.status='COMPLETED' AND v.due_date>=${from} AND v.due_date<${until})::int AS completed_today,
-        count(*) FILTER (WHERE v.type IN ('TASK_ASSIGNMENT','SELF_REMINDER') AND v.status='CANCELLED' AND v.due_date>=${from} AND v.due_date<${until})::int AS cancelled_today
+        count(*) FILTER (WHERE v.type IN ('TASK_ASSIGNMENT','SELF_REMINDER') AND v.status='PENDING' ${ownedTaskSql(personalOwnerId)})::int AS pending,
+        count(*) FILTER (WHERE v.type IN ('TASK_ASSIGNMENT','SELF_REMINDER') AND v.status='PENDING' AND v.due_date<${from} ${ownedTaskSql(personalOwnerId)})::int AS overdue,
+        count(*) FILTER (WHERE v.type IN ('TASK_ASSIGNMENT','SELF_REMINDER') AND v.status='PENDING' AND v.due_date>=${from} AND v.due_date<${until} ${ownedTaskSql(personalOwnerId)})::int AS due_today,
+        count(*) FILTER (WHERE v.type IN ('TASK_ASSIGNMENT','SELF_REMINDER') AND v.status='COMPLETED' AND v.due_date>=${from} AND v.due_date<${until} ${ownedTaskSql(personalOwnerId)})::int AS completed_today,
+        count(*) FILTER (WHERE v.type IN ('TASK_ASSIGNMENT','SELF_REMINDER') AND v.status='CANCELLED' AND v.due_date>=${from} AND v.due_date<${until} ${ownedTaskSql(personalOwnerId)})::int AS cancelled_today
       FROM public.activities v JOIN focus_members a ON a.id=v.agency_id WHERE TRUE ${visibleActivitySql(ownerId)} GROUP BY v.agency_id
     ), focus_mail_events AS (
       SELECT m.agency_id,m.status::text AS state,COALESCE(m.sent_at,m.created_at) AS event_at

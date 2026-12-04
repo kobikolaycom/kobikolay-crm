@@ -8,6 +8,7 @@ import { stageLabels,getAgencyDateError } from "@/lib/agency-list-params";
 import { istanbulDateOnly } from "@/lib/turkey-date";
 import { normalizeAgencyPreferences } from "@/lib/agency-workspace-preferences";
 import { ActivityService } from "@/services/ActivityService";
+import { completionNoteSchema, completionNoteRequired } from "@/lib/task-completion";
 import {
   workspaceDetail, createWorkspaceBusiness, updateWorkspaceBusiness, attachWorkspaceBusiness,
   addWorkspaceNote, bulkWorkspaceProcess,
@@ -35,7 +36,7 @@ const input = z.discriminatedUnion("action",[
   process.extend({action:z.literal("call"),content:z.string().trim().min(1).max(8000),callStatus:z.enum(["REACHED","NO_ANSWER","BUSY","WRONG_NUMBER","GOOD","NORMAL","BAD"])}),
   process.extend({action:z.literal("note"),content:z.string().trim().min(1).max(8000)}),
   process.extend({action:z.literal("followup"),content:z.string().trim().min(1).max(8000),date:z.string().min(1),assignedToId:id.optional()}),
-  process.extend({action:z.literal("complete"),taskId:id}),
+  process.extend({action:z.literal("complete"),taskId:id,completionNote:completionNoteSchema}),
   bulk.extend({action:z.literal("bulkPreview")}),
   bulk.extend({action:z.literal("bulkApply")}),
 ]);
@@ -60,7 +61,10 @@ function issueSummary(issues:{id:string;name:string;reasons:string[]}[]) {
 
 export async function POST(request:Request) {
   try {
-    const data = input.parse(await request.json());
+    const raw = await request.json();
+    if(raw?.action==="complete"&&!completionNoteSchema.safeParse(raw.completionNote).success)
+      throw new AgencyAccessError(400,completionNoteRequired);
+    const data = input.parse(raw);
     if (data.action==="preferences") {
       const actor = await requireAgencyActor();
       const preferences=normalizeAgencyPreferences(data.preferences);
@@ -116,7 +120,7 @@ export async function POST(request:Request) {
       // A follow-up assigned to a colleague is a real task, not a self-reminder.
       await ActivityService.createActivity(data.agencyId,data.assignedToId&&data.assignedToId!==actor.id?"TASK_ASSIGNMENT":"SELF_REMINDER",data.content,istanbulDateOnly(data.date),actor.id,data.assignedToId||actor.id);
     } else if (data.action==="complete") {
-      if (!await ActivityService.completeTask(data.taskId,data.agencyId,actor.id,actor.taskOwnerId)) throw new AgencyAccessError(409,"Bekleyen takip bulunamadı.");
+      if (!await ActivityService.completeTask(data.taskId,data.agencyId,actor.id,actor.taskOwnerId,data.completionNote)) throw new AgencyAccessError(409,"Bekleyen takip bulunamadı.");
     }
     return agencyJson({ok:true});
   } catch(error) { return agencyApiError(error); }

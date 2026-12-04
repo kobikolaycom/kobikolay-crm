@@ -2,6 +2,7 @@ import prisma from "@/lib/prisma";
 import { ActivityType, ActivityStatus, CallStatus } from "@prisma/client";
 import { AgencyService } from "@/services/AgencyService";
 import { ownedTasks } from "@/lib/task-scope";
+import { completionNoteSchema, completionNoteRequired } from "@/lib/task-completion";
 import { activityNotificationKind, recordActivityNotification, queueActivityNotification } from "./activity-notifications";
 
 export class ActivityService {
@@ -134,9 +135,10 @@ export class ActivityService {
   }
 
   static async completeTask(taskId:string,agencyId:string,actorId:string,ownerId?:string,completionNote?:string) {
-    if(completionNote!==undefined&&(typeof completionNote!=="string"||completionNote.length>8000))throw new Error("Geçerli bir tamamlama notu girin.");
+    const parsed=completionNoteSchema.safeParse(completionNote);
+    if(!parsed.success)throw new Error(completionNoteRequired);
     const result=await prisma.$transaction(async tx=>{
-      const [activity]=await tx.activity.updateManyAndReturn({where:{id:taskId,agencyId,status:"PENDING",type:{in:["TASK_ASSIGNMENT","SELF_REMINDER"]},...ownedTasks(ownerId)},data:{status:"COMPLETED",completionNote:completionNote?.trim()||null}});
+      const [activity]=await tx.activity.updateManyAndReturn({where:{id:taskId,agencyId,status:"PENDING",type:{in:["TASK_ASSIGNMENT","SELF_REMINDER"]},...ownedTasks(ownerId)},data:{status:"COMPLETED",completionNote:parsed.data}});
       if(!activity)return null;
       const notificationId=await recordActivityNotification(tx,activity,"TASK_COMPLETED",actorId);
       return {activity,notificationId};

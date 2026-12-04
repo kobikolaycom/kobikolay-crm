@@ -59,6 +59,7 @@ export default async function AgencyDetailPage({ params }: PageProps) {
   return (
     <AgencyDetailClient
       agency={agency}
+      viewerId={actor.id}
       cardBusiness={{
         companyName: agency.companyName, documentNo: realDocument(agency.documentNo),
         authorizedPerson: agency.authorizedPerson, sector: agency.sector,

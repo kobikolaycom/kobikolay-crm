@@ -76,7 +76,7 @@ export async function workspaceDetail(actor: AgencyActor, identityId: string, ca
     prisma.campaignLog.findMany({where:{agencyId:memberId},orderBy:[...latest],take:60,include:{campaign:{select:{name:true,senderLabel:true,ownerId:true}}}}),
     prisma.bulkJob.findMany({where:{agencyId:memberId},orderBy:[{run:{createdAt:"desc"}},{id:"desc"}],take:60,
       select:{id:true,state:true,attemptedAt:true,finishedAt:true,detail:true,sender:true,run:{select:{templateName:true,createdAt:true,ownerId:true}}}}),
-    prisma.activity.findFirst({where:{agencyId:memberId,status:"PENDING",type:{in:["SELF_REMINDER","TASK_ASSIGNMENT"]},...ownedTasks(actor.taskOwnerId)},orderBy:[{dueDate:{sort:"asc",nulls:"last"}},{createdAt:"asc"},{id:"asc"}],
+    prisma.activity.findFirst({where:{agencyId:memberId,status:"PENDING",type:{in:["SELF_REMINDER","TASK_ASSIGNMENT"]},...ownedTasks(actor.id)},orderBy:[{dueDate:{sort:"asc",nulls:"last"}},{createdAt:"asc"},{id:"asc"}],
       select:{id:true,content:true,dueDate:true,type:true}}),
   ]);
   const actorIds=[...new Set([...legacyMails.flatMap(m=>m.campaign.ownerId?[m.campaign.ownerId]:[]),...bulk.map(m=>m.run.ownerId)])];

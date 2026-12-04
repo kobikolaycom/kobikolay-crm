@@ -9,7 +9,7 @@ import { callLabels, mailStateLabels, turkeyDate } from "@/lib/agency-labels";
 import { calendarDayLabel, calendarHref } from "@/lib/calendar-params";
 import { reportHref, statusLabels, typeLabels } from "@/lib/report-params";
 import type { OperationRow } from "@/services/category-report";
-import { AGENDA_PREVIEW_SIZE, dashboardStageLabels, dashboardStages, type DashboardStage, type DashboardStaff, type DashboardSummary, type DashboardTask } from "@/services/dashboard-operations";
+import { AGENDA_PREVIEW_SIZE, dashboardStageLabels, dashboardStages, type DashboardStage, type DashboardStaff, type DashboardSummary, type DashboardTask, type DashboardTeamTask } from "@/services/dashboard-operations";
 
 const fmt = (n:number) => n.toLocaleString("tr-TR");
 const percent = (n:number,total:number) => total ? n / total * 100 : 0;
@@ -145,7 +145,7 @@ function TodayAgenda({categoryId,summary,agenda}:{categoryId:string;summary:Dash
   ] as const;
   const calendar = calendarHref(categoryId,{month:summary.day.slice(0,7),day:summary.day,kind:"all",page:1});
   return <section className={panel} data-testid="dashboard-agenda">
-    <SectionHeader icon={CalendarDays} title="Bugünün takvimi" description={calendarDayLabel(summary.day)}>
+    <SectionHeader icon={CalendarDays} title="Bugünkü görevlerim" description={calendarDayLabel(summary.day)}>
       <Link href={calendar} prefetch={false} className={linkStyle}>Takvim <ArrowRight size={14}/></Link>
     </SectionHeader>
     {summary.dueToday+summary.completedToday+summary.cancelledToday===0?<div className="px-5 py-8 text-center"><CalendarDays size={25} className="mx-auto text-slate-400 mb-2"/><p className="text-sm font-semibold text-slate-600">Bugün için planlanmış görev yok</p><p className="text-xs text-slate-500 mt-1">Diğer günleri takvimden görebilirsin.</p></div>:
@@ -160,6 +160,22 @@ function TodayAgenda({categoryId,summary,agenda}:{categoryId:string;summary:Dash
           {group.total>AGENDA_PREVIEW_SIZE&&<Link href={calendar} prefetch={false} className="text-xs font-semibold text-blue-700 inline-flex min-h-11 items-center gap-1">+{fmt(group.total-entries.length)} diğer görev <ArrowRight size={13}/></Link>}
         </div>;
       })}</div>}
+  </section>;
+}
+
+function TeamTasks({categoryId,tasks}:{categoryId:string;tasks:DashboardTeamTask[]}) {
+  return <section className={panel} data-testid="dashboard-team-tasks">
+    <SectionHeader icon={Users} title="Ekip görevleri" description="Diğer personele atanan görevler · yönetici görünümü">
+      <Link href={reportHref("/activities",categoryId,{type:"TASK_ASSIGNMENT"})} prefetch={false} className={linkStyle}>Görev geçmişi <ArrowRight size={14}/></Link>
+    </SectionHeader>
+    {!tasks.length?<p className="p-6 text-center text-sm text-slate-500">Diğer personele atanmış görev yok.</p>:<div className="divide-y divide-slate-100">
+      {tasks.map(task=><Link href={agencyHref(task.agencyId)} prefetch={false} key={task.id} data-testid="dashboard-team-task" className="flex items-start gap-3 px-4 py-3 hover:bg-slate-50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-400">
+        <div className="min-w-0 flex-1"><div className="flex flex-wrap gap-2 items-center"><span className="font-semibold text-sm text-slate-800 break-words">{task.companyName}</span><span className={`rounded-md px-2 py-1 text-xs ${task.status==="PENDING"?"bg-amber-50 text-amber-700":task.status==="COMPLETED"?"bg-emerald-50 text-emerald-700":"bg-slate-100 text-slate-600"}`}>{statusLabels[task.status]}</span></div>
+          <p className="mt-1 text-sm break-words text-slate-700">{task.content}</p>
+          <p className="mt-1 text-xs break-words text-slate-500">Atayan: {task.creatorName||"—"} · Atanan: {task.assignedName||"—"}{task.dueDate?" · Son tarih: "+turkeyDate(task.dueDate):""}</p></div><ArrowUpRight size={15} className="mt-1 shrink-0 text-slate-400"/>
+      </Link>)}
+    </div>}
+    {tasks.length>0&&<div className="border-t px-4 py-2 text-xs text-slate-500 flex flex-wrap justify-between items-center gap-2"><span>{fmt(tasks.length)} / {fmt(tasks[0].total)} görev ve hatırlatıcı</span><Link href={reportHref("/activities",categoryId,{type:"SELF_REMINDER"})} prefetch={false} className={linkStyle}>Hatırlatıcı geçmişi <ArrowRight size={14}/></Link></div>}
   </section>;
 }
 
@@ -181,15 +197,15 @@ function RecentOperations({categoryId,total,rows}:{categoryId:string;total:numbe
           className="group grid grid-cols-[auto_minmax(0,1fr)_auto] gap-3 px-4 py-3 sm:px-5 hover:bg-slate-50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-400">
           <span className={`flex size-10 items-center justify-center rounded-xl ${color}`}><Icon size={18}/></span>
           <div className="min-w-0"><div className="flex flex-wrap gap-x-2 gap-y-1 items-center"><span className="font-semibold text-sm text-slate-800 break-words">{row.companyName}</span><span className="text-[11px] font-semibold text-slate-500">{row.type==="CALL_LOG"?"Arama":typeLabels[row.type]}</span>{outcome&&<span className="rounded-md px-1.5 py-0.5 bg-slate-100 text-[11px] text-slate-600 font-medium">{outcome}</span>}</div>
-            <p className="text-xs sm:text-sm line-clamp-2 leading-relaxed mt-1 text-slate-600 break-words">{row.content}</p><p className="text-[11px] mt-1 text-slate-500 break-words">{row.actorName||"Personel kaydedilmemiş"}</p></div>
+            <p className="text-xs sm:text-sm line-clamp-2 leading-relaxed mt-1 text-slate-600 break-words">{row.content}</p><p className="text-[11px] mt-1 text-slate-500 break-words">{row.actorName||"Personel kaydedilmemiş"}{(row.type==="TASK_ASSIGNMENT"||row.type==="SELF_REMINDER")&&" → "+(row.assignedName||"Atanmamış")}</p></div>
           <div className="text-right text-[11px] text-slate-500 tabular-nums shrink-0"><span className="block font-semibold text-xs text-slate-700">{time}</span><span>{turkeyDate(row.createdAt)}</span><ArrowUpRight size={14} className="ml-auto mt-1.5 text-slate-400 group-hover:text-blue-600"/></div>
         </Link>;
       })}</div>}
   </section>;
 }
 
-export function DashboardOverview({categoryId,summary,staff,agenda,totalOperations,recentOperations}:{
-  categoryId:string;summary:DashboardSummary;staff:DashboardStaff[];agenda:DashboardTask[];totalOperations:number;recentOperations:OperationRow[];
+export function DashboardOverview({categoryId,summary,staff,agenda,teamTasks,totalOperations,recentOperations}:{
+  categoryId:string;summary:DashboardSummary;staff:DashboardStaff[];agenda:DashboardTask[];teamTasks?:DashboardTeamTask[];totalOperations:number;recentOperations:OperationRow[];
 }) {
   return <div className="min-w-0 space-y-4 xl:space-y-5">
     <section className="grid grid-cols-1 min-[375px]:grid-cols-2 xl:grid-cols-4 gap-3" data-testid="dashboard-stats" aria-label="Bugünkü kategori özeti">
@@ -202,14 +218,15 @@ export function DashboardOverview({categoryId,summary,staff,agenda,totalOperatio
       <MetricCard label="Bugünkü e-posta" value={summary.sentToday} metric="sentToday" icon={Send} color="bg-emerald-50 text-emerald-700">
         <p>SMTP tarafından kabul edilen</p><p title="Kategori limitidir; genel ve hesap limitleri ile gönderim durumu ayrıca geçerlidir."><strong className="text-slate-700">{fmt(summary.categoryRemaining)}</strong> / {fmt(summary.categoryLimit)} kategori kotası kaldı</p>
       </MetricCard>
-      <MetricCard label="Bekleyen görev" value={summary.pendingTasks} metric="pendingTasks" icon={ClipboardList} color="bg-amber-50 text-amber-700" href={focusHref(categoryId,"openTasks")}>
-        <p><strong className={summary.overdueTasks?"text-rose-700":"text-slate-700"}>{fmt(summary.overdueTasks)}</strong> gecikmiş · <strong className="text-amber-700">{fmt(summary.dueToday)}</strong> bugün</p><p>{fmt(summary.priority.openTasks)} firmada açık görev</p>
+      <MetricCard label="Bekleyen görevlerim" value={summary.pendingTasks} metric="pendingTasks" icon={ClipboardList} color="bg-amber-50 text-amber-700" href={focusHref(categoryId,"openTasks")}>
+        <p><strong className={summary.overdueTasks?"text-rose-700":"text-slate-700"}>{fmt(summary.overdueTasks)}</strong> gecikmiş · <strong className="text-amber-700">{fmt(summary.dueToday)}</strong> bugün</p><p>{fmt(summary.priority.openTasks)} firmada bana atanmış görev</p>
       </MetricCard>
     </section>
     <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
       <PriorityPanel categoryId={categoryId} summary={summary}/><ProgressPanel categoryId={categoryId} summary={summary}/>
     </div>
     <div className="grid min-w-0 items-start gap-4 lg:grid-cols-2"><StaffPanel staff={staff}/><TodayAgenda categoryId={categoryId} summary={summary} agenda={agenda}/></div>
+    {teamTasks&&<TeamTasks categoryId={categoryId} tasks={teamTasks}/>}
     <RecentOperations categoryId={categoryId} total={totalOperations} rows={recentOperations}/>
   </div>;
 }

@@ -53,12 +53,15 @@ export async function createActivityAction(data: {
   return result;
 }
 
-export async function completeTaskAction(taskId: string, agencyId: string, completionNote?: string) {
+export async function completeTaskAction(taskId: string, agencyId: string, completionNote: string) {
   const actor=await requireAgencyActor("canEdit");
   await requireAgencyMembership(actor,agencyId);
   await requireCrmWrites();
   if (!await ActivityService.completeTask(taskId,agencyId,actor.id,actor.taskOwnerId,completionNote)) throw new Error("Görev bulunamadı.");
   revalidatePath(`/agents/${agencyId}`);
+  revalidatePath("/dashboard");
+  revalidatePath("/agents");
+  revalidatePath("/activities");
 }
 
 export async function addNoteAction(agencyId: string, content: string) {

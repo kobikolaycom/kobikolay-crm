@@ -23,6 +23,7 @@ const notifications=load("services/activity-notifications.ts",{
 });
 const {ActivityService}=load("services/ActivityService.ts",{
   "@/lib/prisma":{default:db},"@/services/AgencyService":{AgencyService},"@/lib/task-scope":tasks,
+  "@/lib/task-completion":require("../src/lib/task-completion"),
   "./activity-notifications":notifications,
   "@/services/MetaConversionsService":{MetaConversionsService:{sendContactedEvent:async()=>{},sendQualifiedEvent:async()=>{}}},
 });
@@ -48,8 +49,14 @@ async function verify(){
   const assignment=await db.activityNotification.findFirstOrThrow({where:{activityId:task.id,kind:"TASK_ASSIGNED"}});
   assert.equal(assignment.recipient,"bob@example.invalid");
   assert.deepEqual(queued.at(-1).payload,{id:assignment.id});
-  assert.equal(await ActivityService.completeTask(task.id,"firm-a",alice,alice),false,"Only the assignee can complete the task as an ordinary staff member");
-  assert.equal(await ActivityService.completeTask(task.id,"firm-a",bob,bob,"Kontrol tamamlandı"),true);
+  for(const blank of [undefined,"","   \n \t","a".repeat(8001)]) {
+    await assert.rejects(()=>ActivityService.completeTask(task.id,"firm-a",bob,bob,blank),/açıklama yazın/);
+    assert.equal((await db.activity.findUniqueOrThrow({where:{id:task.id}})).status,"PENDING");
+    assert.equal(await db.activityNotification.count({where:{activityId:task.id}}),1);
+  }
+  assert.equal(await ActivityService.completeTask(task.id,"firm-a",alice,alice,"Açıklama"),false,"Only the assignee can complete the task as an ordinary staff member");
+  assert.equal(await ActivityService.completeTask(task.id,"firm-a",bob,bob,"  Kontrol tamamlandı  "),true);
+  assert.equal((await db.activity.findUniqueOrThrow({where:{id:task.id}})).completionNote,"Kontrol tamamlandı");
   assert.equal(await ActivityService.completeTask(task.id,"firm-a",bob,bob,"duplicate"),false);
   const completed=await db.activityNotification.findFirstOrThrow({where:{activityId:task.id,kind:"TASK_COMPLETED"}});
   assert.equal(completed.recipient,"alice@example.invalid");
@@ -57,11 +64,15 @@ async function verify(){
   await Promise.all([notifications.processActivityNotification(assignment.id,time,fakeSend),notifications.processActivityNotification(assignment.id,time,fakeSend)]);
   await notifications.processActivityNotification(completed.id,time,fakeSend);
   assert.equal(delivered.length,2);
+  assert.equal(delivered[0].to,"bob@example.invalid");
+  assert.equal(delivered[1].to,"alice@example.invalid");
+  assert.equal((await db.activityNotification.findUniqueOrThrow({where:{id:assignment.id}})).state,"SENT");
+  assert.equal((await db.activityNotification.findUniqueOrThrow({where:{id:completed.id}})).state,"SENT");
   assert.ok(delivered[0].text.includes("Örnek görev, <bilgi>"));
   assert.ok(delivered[0].html.includes("&lt;bilgi&gt;"));
   assert.ok(delivered[1].text.includes("Kontrol tamamlandı"));
   const self=await ActivityService.createActivity("firm-a","SELF_REMINDER","Kendi takibi",undefined,alice,alice);
-  assert.equal(await ActivityService.completeTask(self.id,"firm-a",alice,alice),true);
+  assert.equal(await ActivityService.completeTask(self.id,"firm-a",alice,alice,"Kendi takip sonucum"),true);
   assert.equal(await db.activityNotification.count({where:{activityId:self.id}}),0);
   const other=await ActivityService.createActivity("firm-a","SELF_REMINDER","Önceki başka kişiye atanmış takip",undefined,alice,bob);
   const results=["NO_ANSWER","BUSY","WRONG_NUMBER","GOOD","NORMAL","BAD","REACHED"];

@@ -5,6 +5,7 @@ import { useState, useEffect, useTransition, useRef, useCallback } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { TaskCompletionForm } from "@/components/agencies/TaskCompletionForm";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { ResponsiveSelect } from "@/components/ui/responsive-select";
@@ -133,6 +134,7 @@ interface Conversation {
 
 interface AgencyDetailClientProps {
   agency: AgencyWithRelations;
+  viewerId: string;
   cardBusiness: BusinessCardData;
   notes: Conversation[];
   conversations: Conversation[];
@@ -146,7 +148,7 @@ interface AgencyDetailClientProps {
 // ══════════════════════════════════════════════════════════
 // ─── MAIN COMPONENT ───
 // ══════════════════════════════════════════════════════════
-export function AgencyDetailClient({ agency, cardBusiness, notes, conversations: initialConversations, activeIntegrations = { whatsapp: true, instagram: true, messenger: true } }: AgencyDetailClientProps) {
+export function AgencyDetailClient({ agency, viewerId, cardBusiness, notes, conversations: initialConversations, activeIntegrations = { whatsapp: true, instagram: true, messenger: true } }: AgencyDetailClientProps) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const actionLock = useRef(false);
@@ -345,11 +347,11 @@ export function AgencyDetailClient({ agency, cardBusiness, notes, conversations:
     });
   };
 
-  const handleCompleteTask = () => {
+  const handleCompleteTask = (note: string) => {
     if (!completingTask) return;
     runAction(async () => {
       try {
-        await completeTaskAction(completingTask.id, agency.id, completionNote.trim() || undefined);
+        await completeTaskAction(completingTask.id, agency.id, note);
         toast.success("Görev tamamlandı");
         setShowCompleteDialog(false);
         setCompletingTask(null);
@@ -452,7 +454,9 @@ export function AgencyDetailClient({ agency, cardBusiness, notes, conversations:
   };
 
   // Pending tasks
-  const pendingTasks = (agency.activities || []).filter(a => a.status === "PENDING");
+  const pendingTasks = (agency.activities || []).filter(a => a.status === "PENDING"&&(a.type==="TASK_ASSIGNMENT"||a.type==="SELF_REMINDER"));
+  const ownTasks=pendingTasks.filter(a=>a.assignedToId===viewerId);
+  const teamTasks=pendingTasks.filter(a=>a.assignedToId!==viewerId);
   const completedActivities = (agency.activities || []).filter(a => a.status !== "PENDING");
 
   // Open conversation count for badge (excluding manual notes)
@@ -587,13 +591,13 @@ export function AgencyDetailClient({ agency, cardBusiness, notes, conversations:
           </div>
 
           {/* ─── Pending Tasks Widget ─── */}
-          {pendingTasks.length > 0 && (
-            <div className="bg-gradient-to-br from-amber-50 to-orange-50 rounded-2xl border border-amber-200 p-5">
+          {[{title:"Bekleyen görevlerim",tasks:ownTasks},{title:"Diğer personele atanan görevler",tasks:teamTasks}].filter(group=>group.tasks.length>0).map(group=>(
+            <div key={group.title} className="bg-gradient-to-br from-amber-50 to-orange-50 rounded-2xl border border-amber-200 p-5">
               <h3 className="font-bold text-[11px] text-amber-600 uppercase tracking-widest mb-3 flex items-center gap-2">
-                <Clock size={12} /> Bekleyen Görevler ({pendingTasks.length})
+                <Clock size={12} /> {group.title} ({group.tasks.length})
               </h3>
               <div className="space-y-2">
-                {pendingTasks.map(task => (
+                {group.tasks.map(task => (
                   <div key={task.id} className="bg-white rounded-xl border border-amber-200 p-3 flex items-start justify-between gap-3 shadow-sm">
                     <div className="flex-1">
                       <div className="flex items-center gap-2 mb-1">
@@ -623,7 +627,7 @@ export function AgencyDetailClient({ agency, cardBusiness, notes, conversations:
                 ))}
               </div>
             </div>
-          )}
+          ))}
         </div>
 
         {/* ════════════════════════════════════════════ */}
@@ -1409,18 +1413,8 @@ export function AgencyDetailClient({ agency, cardBusiness, notes, conversations:
               )}
             </div>
           )}
-          <Textarea
-            value={completionNote}
-            onChange={(e) => setCompletionNote(e.target.value)}
-            placeholder="Yapılan iş hakkında not yazın... (opsiyonel)"
-            className="min-h-[100px] rounded-xl"
-          />
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setShowCompleteDialog(false)} className="rounded-xl">İptal</Button>
-            <Button onClick={handleCompleteTask} disabled={isPending} className="gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700">
-              {isPending ? <RefreshCw className="animate-spin" size={16} /> : <CheckCircle2 size={16} />} Tamamla
-            </Button>
-          </DialogFooter>
+          <TaskCompletionForm note={completionNote} onChange={setCompletionNote} onComplete={handleCompleteTask}
+            onCancel={()=>setShowCompleteDialog(false)} busy={isPending}/>
         </DialogContent>
       </Dialog>
 

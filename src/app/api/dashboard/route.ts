@@ -9,6 +9,6 @@ export async function GET(request: Request) {
     const query = new URL(request.url).searchParams;
     const { access, category } = await requireReportCategory(apiCategoryParameter(query));
     if (query.get("section") === "mailing") return reportJson(await categoryMailingStatus(category.id));
-    return reportJson({ category, ...(await getDashboardReport(category.id, undefined, access.taskOwnerId)) });
+    return reportJson({ category, ...(await getDashboardReport(category.id, undefined, access.taskOwnerId, access.userId)) });
   } catch (error) { return reportApiError(error); }
 }

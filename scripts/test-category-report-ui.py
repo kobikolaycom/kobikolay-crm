@@ -30,7 +30,7 @@ def expected(category):
     counts = json.loads(sql(f"""SELECT json_build_object(
         'totalAgencies',(SELECT count(*) FROM agencies WHERE category_id='{category}' AND status <> 'DELETED'),
         'activeConversations',(SELECT count(*) FROM conversations WHERE agency_id IN (SELECT id FROM agencies WHERE category_id='{category}' AND status <> 'DELETED') AND status='OPEN' AND channel_type <> 'MANUAL_NOTE' AND id IN (SELECT conversation_id FROM conversation_messages)),
-        'pendingTasks',(SELECT count(*) FROM activities WHERE agency_id IN (SELECT id FROM agencies WHERE category_id='{category}' AND status <> 'DELETED') AND status='PENDING' AND type IN ('TASK_ASSIGNMENT','SELF_REMINDER')),
+        'pendingTasks',(SELECT count(*) FROM activities WHERE agency_id IN (SELECT id FROM agencies WHERE category_id='{category}' AND status <> 'DELETED') AND status='PENDING' AND assigned_to_id='admin' AND type IN ('TASK_ASSIGNMENT','SELF_REMINDER')),
         'sentPromotions',(SELECT count(*) FROM mail_logs WHERE agency_id IN (SELECT id FROM agencies WHERE category_id='{category}' AND status <> 'DELETED') AND status='SENT') + (SELECT count(*) FROM campaign_logs WHERE agency_id IN (SELECT id FROM agencies WHERE category_id='{category}' AND status <> 'DELETED') AND status='SENT'),
         'totalCalls',(SELECT count(*) FROM activities WHERE agency_id IN (SELECT id FROM agencies WHERE category_id='{category}' AND status <> 'DELETED') AND type='CALL_LOG'))"""))
     if os.environ.get("NEXT_PUBLIC_CRM_MESSAGING_ENABLED") != "true":

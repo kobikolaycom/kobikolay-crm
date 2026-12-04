@@ -10,6 +10,7 @@ export type AgencyListFilters = Partial<AgencyListParams> & {
   // An omitted role restriction still requires a selected category.
   allowedCategoryIds?: string[];
   taskOwnerId?: string;
+  personalTaskOwnerId?: string;
 };
 type ListParams = AgencyListFilters & { skip?: number };
 const { sql, empty } = Prisma;
@@ -48,7 +49,7 @@ function categoryScope(filters: AgencyListFilters) {
 function projections(filters: AgencyListFilters) {
   if (filters.focus && !isAgencyFocus(filters.focus)) throw new Error("Geçersiz öncelik filtresi.");
   return sql`
-    WITH ${filters.focus ? sql`${categoryFocusCtes(filters.categoryId, undefined, filters.taskOwnerId)},` : empty} scoped AS MATERIALIZED (${categoryScope(filters)}),
+    WITH ${filters.focus ? sql`${categoryFocusCtes(filters.categoryId, undefined, filters.taskOwnerId, filters.personalTaskOwnerId)},` : empty} scoped AS MATERIALIZED (${categoryScope(filters)}),
     membership_choices AS (
       SELECT a.identity_id, jsonb_agg(jsonb_build_object('id',a.membership_id,'categoryId',cat.id,
         'name',cat.name,'formType',cat.form_type) ORDER BY cat.sort_order,cat.name) AS memberships
@@ -92,7 +93,7 @@ function projections(filters: AgencyListFilters) {
     ), next_task AS (
       SELECT DISTINCT ON (v.agency_id) v.agency_id,v.id,v.due_date,v.content,v.created_at
       FROM activities v JOIN scoped a ON a.membership_id=v.agency_id
-      WHERE v.status='PENDING' AND v.type IN ('TASK_ASSIGNMENT','SELF_REMINDER') ${ownedTaskSql(filters.taskOwnerId)}
+      WHERE v.status='PENDING' AND v.type IN ('TASK_ASSIGNMENT','SELF_REMINDER') ${ownedTaskSql(filters.personalTaskOwnerId ?? filters.taskOwnerId)}
       ORDER BY v.agency_id,v.due_date ASC NULLS LAST,v.created_at,v.id
     ), joined AS (
       SELECT a.*,
@@ -279,11 +280,11 @@ export type AgencyFilterOptions = {
   campaigns: { id: string; name: string }[]; representatives: { id: string; name: string | null }[];
   mailInteractions: string[]; callStatuses: string[]; mailStatuses: string[];
 };
-export async function categoryFilterOptions(categoryId: string, btkZone?: string, province?: string, allowedCategoryIds?: string[], taskOwnerId?: string) {
+export async function categoryFilterOptions(categoryId: string, btkZone?: string, province?: string, allowedCategoryIds?: string[], taskOwnerId?: string, personalTaskOwnerId?: string) {
   const zoneCondition = selected(btkZone) ? sql`AND ${fold(sql`trim(btk_zone)`)} = ${fold(sql`${btkZone!.trim()}::text`)}` : empty;
   const provinceCondition = sql`AND ${fold(sql`trim(province)`)} = ${fold(sql`${province?.trim() || null}::text`)}`;
   const [options] = await prisma.$queryRaw<AgencyFilterOptions[]>(sql`
-    ${projections({ categoryId,allowedCategoryIds,taskOwnerId })}
+    ${projections({ categoryId,allowedCategoryIds,taskOwnerId,personalTaskOwnerId })}
     SELECT ARRAY(SELECT min(trim(btk_zone)) FROM businesses WHERE NULLIF(trim(btk_zone),'') IS NOT NULL GROUP BY ${fold(sql`trim(btk_zone)`)} ORDER BY 1) AS "btkZones",
       ARRAY(SELECT min(trim(province)) FROM businesses WHERE NULLIF(trim(province),'') IS NOT NULL ${zoneCondition} GROUP BY ${fold(sql`trim(province)`)} ORDER BY 1) AS provinces,
       ARRAY(SELECT min(trim(district)) FROM businesses WHERE NULLIF(trim(district),'') IS NOT NULL ${zoneCondition} ${provinceCondition} GROUP BY ${fold(sql`trim(district)`)} ORDER BY 1) AS districts,
