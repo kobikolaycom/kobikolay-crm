@@ -147,6 +147,7 @@ model BusinessCategory {
   smtpAccountId String? @map("smtp_account_id")
   smtpAccount SmtpAccount? @relation(fields: [smtpAccountId], references: [id], onDelete: SetNull)
   notificationEmail String? @map("notification_email")
+  mailBrand String? @map("mail_brand")
 
   @@index([smtpAccountId], map: "business_categories_smtp_account_id_idx")
   @@map("business_categories")

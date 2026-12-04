@@ -29,6 +29,7 @@ let received = 0,
   spam = false,
   recipientAttempts = 0;
 const wireMessageIds = [];
+const wireMessages = [];
 const smtp = new SMTPServer({
   disabledCommands: ["STARTTLS"],
   onAuth: (a, s, cb) => cb(null, { user: "local" }),
@@ -44,7 +45,9 @@ const smtp = new SMTPServer({
     const chunks = [];
     stream.on("data", chunk => chunks.push(chunk));
     stream.on("end", () => {
-      const headers = Buffer.concat(chunks).toString("utf8").split("\r\n\r\n", 1)[0];
+      const wire = Buffer.concat(chunks).toString("utf8");
+      wireMessages.push(wire);
+      const headers = wire.split("\r\n\r\n", 1)[0];
       wireMessageIds.push(/^Message-ID:\s*(<[^<>\s]+>)/im.exec(headers)?.[1]);
       received++;
       cb();
@@ -83,7 +86,7 @@ async function main() {
     },
   });
   const category = await prisma.businessCategory.create({
-    data: { name: "Test", slug: "test", formType: "SHORT" },
+    data: { name: "Acente Muhasebe TR", slug: "test", formType: "SHORT" },
   });
   const template = await prisma.emailTemplate.create({
     data: {
@@ -232,6 +235,8 @@ async function main() {
   await seed(149, "SENT", new Date(+now - 61000));
   await tick();
   assert.equal(received, 1);
+  assert.match(wireMessages[0].replace(/=\r\n/g,""),/acentemuhasebe\.com/);
+  assert.doesNotMatch(wireMessages[0],/KobiKolay B2B|Dijital Altyapı Çözümleri/);
   await next();
   await tick();
   assert.equal(received, 1);

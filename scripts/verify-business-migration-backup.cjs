@@ -65,10 +65,12 @@ async function inspectSchema(db) {
         WHEN EXISTS (SELECT 1 FROM pg_index i WHERE i.indexrelid=to_regclass('public.activity_notifications_event_key') AND i.indrelid=to_regclass('public.activity_notifications') AND i.indisunique AND i.indisvalid)
           AND EXISTS (SELECT 1 FROM pg_index i WHERE i.indexrelid=to_regclass('public.activity_notifications_pending_idx') AND i.indrelid=to_regclass('public.activity_notifications') AND i.indisvalid)
           AND EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conrelid=to_regclass('public.activity_notifications') AND k.confrelid=to_regclass('public.activities') AND k.contype='f' AND k.confdeltype='c' AND k.convalidated)
-          THEN 'ready' ELSE 'missing' END AS notification_table`;
+          THEN 'ready' ELSE 'missing' END AS notification_table,
+      COALESCE((SELECT CASE WHEN a.atttypid='text'::regtype AND NOT a.attnotnull THEN 'ready' ELSE 'unexpected' END
+        FROM pg_attribute a WHERE a.attrelid=to_regclass('public.business_categories') AND a.attname='mail_brand' AND a.attnum>0 AND NOT a.attisdropped),'missing') AS mail_brand`;
   const states = [row?.identity_index, row?.instagram_column, row?.category_sender, row?.system_sender,
     row?.category_sender_index, row?.system_sender_unique, row?.sender_fk, row?.system_role_check,
-    row?.start_minute, row?.end_minute, row?.mailing_window, row?.staff_all_categories, row?.staff_category_ids, row?.notification_email,row?.notification_table];
+    row?.start_minute, row?.end_minute, row?.mailing_window, row?.staff_all_categories, row?.staff_category_ids, row?.notification_email,row?.notification_table,row?.mail_brand];
   if (states.some(state => state !== "ready" && state !== "missing")) {
     throw new Error("Unexpected CRM migration schema");
   }

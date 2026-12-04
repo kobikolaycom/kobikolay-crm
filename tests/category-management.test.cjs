@@ -30,6 +30,7 @@ function fixture(permissions, allCategories = false, active = true, name = "Sın
   const actions = load("app/(authenticated)/categories/actions.ts", {
     "@/lib/agency-access": access, "@/lib/prisma": { default: db }, "@/lib/business-forms": { isBusinessFormType: () => true },
     "@/lib/activity-notification":load("lib/activity-notification.ts",{"./agency-labels":load("lib/agency-labels.ts",{}),"./utils":load("lib/utils.ts",{})}),
+    "@/lib/category-mail-brand":load("lib/category-mail-brand.ts",{}),
     "@/lib/crm-reset-maintenance": { requireCrmWrites: async () => {} }, "next/cache": { revalidatePath() {} },
     "@/services/BusinessCategoryService": { BusinessCategoryService: {
       create: async (values,sender) => { writes.push(["create", values, sender]); return {id:"new-category"}; }, update: async (id,values,sender) => writes.push(sender?["edit",id,sender]:Object.hasOwn(values,"notificationEmail")?["edit",id,values.notificationEmail]:["edit",id]),
@@ -49,6 +50,16 @@ test("inactive users and view-only roles cannot modify any category", async () =
     await assert.rejects(actions.migrateAgenciesAction("A"), denied);
     assert.deepEqual(writes, []);
   }
+});
+
+test("only integration managers may configure a valid category brand domain",async()=>{
+  const ordinary=fixture(["agents:edit"],true);
+  await assert.rejects(ordinary.actions.updateCategoryAction("A","Firma",undefined,undefined,undefined,"marka.com"),{status:403});
+  const admin=fixture(["*"],true,true,"Super Admin");
+  await assert.rejects(admin.actions.createCategoryAction("Firma","SHORT",undefined,undefined,undefined,"https://marka.com/yol"),/Geçerli bir alan adı/);
+  assert.deepEqual(admin.writes,[]);
+  await admin.actions.createCategoryAction("Firma","SHORT",undefined,undefined,undefined," MARKA.COM ");
+  assert.equal(admin.writes[0][1].mailBrand,"marka.com");
 });
 
 test("category editors can edit only their assigned categories, with no global migration or creation", async () => {
