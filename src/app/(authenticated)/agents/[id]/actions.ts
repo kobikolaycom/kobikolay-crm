@@ -251,7 +251,7 @@ export async function getAgencyConversationsAction(agencyId: string) {
 // ─── Kategori Tanıtım Gönderim Aksiyonları ───
 
 export async function updateAgencyCategoryAction(id: string, categoryId: string | null) {
-  const actor=await requireAgencyActor("canEdit");
+  const actor=await requireAgencyActor("canChangeCategory");
   const membership=await requireAgencyMembership(actor,id);
   await requireCrmWrites();
   if (!categoryId || categoryId==="none") throw new Error("Kategoriden çıkarmak için listedeki ilgili işlemi kullanın.");

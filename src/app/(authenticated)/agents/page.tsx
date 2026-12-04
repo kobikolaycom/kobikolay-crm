@@ -37,9 +37,9 @@ export default async function AgentsPage({ searchParams }:{searchParams:Promise<
     categoryFilterOptions(categoryId,filters.btkZone,filters.province,actor.allowedCategoryIds,actor.taskOwnerId,actor.id),
     actor.canEdit ? categoryAssignees(categoryId) : [],
   ]);
-  const {canEdit,canImport,canExport,canDelete,canMail}=actor;
+  const {canEdit,canImport,canExport,canDelete,canChangeCategory,canMail}=actor;
   return <AgentsTableClient key={categoryId} importLimit={importByteLimit(process.env)} list={list} categories={categories} filters={filters}
     options={options} users={users.map(user=>({id:user.id,name:user.name||user.email}))}
-    permissions={{canEdit,canImport,canExport,canDelete,canMail}}
+    permissions={{canEdit,canImport,canExport,canDelete,canChangeCategory,canMail}}
     initialPreferences={normalizeAgencyPreferences(actor.preferences)}/>;
 }

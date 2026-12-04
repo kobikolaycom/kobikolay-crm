@@ -97,6 +97,11 @@ export async function createWorkspaceBusiness(actor: AgencyActor,categoryId:stri
       const matched = candidates.find(row=>row.id===business!.id)!;
       if (actor.allowedCategoryIds && !matched.memberships.some(row=>allowed(actor,row.categoryId) && row.status!=="DELETED"))
         throw new BusinessInputError("Eşleşen ortak kayıt yönetici incelemesi gerektiriyor.");
+      const hasCategory = matched.memberships.some(row => row.categoryId && row.status !== "DELETED");
+      const alreadyInCategory = matched.memberships.some(row => row.categoryId === categoryId && row.status !== "DELETED");
+      if (hasCategory && !alreadyInCategory && !actor.canChangeCategory) {
+        throw new AgencyAccessError(403,"Firmanın kategorisini yalnızca Super Admin değiştirebilir.");
+      }
       if (!business.documentNo && candidate.documentNo) {
         business = {...business,documentNo:candidate.documentNo};
         await writeSharedBusiness(tx,business);
@@ -124,6 +129,9 @@ export async function updateWorkspaceBusiness(actor: AgencyActor,identityId:stri
 }
 
 export async function attachWorkspaceBusiness(actor: AgencyActor,identityId:string,categoryId:string) {
+  if (!actor.canEdit || !actor.canChangeCategory) {
+    throw new AgencyAccessError(403,"Firmanın kategorisini yalnızca Super Admin değiştirebilir.");
+  }
   await agencyCategory(actor,categoryId);
   return prisma.$transaction(async tx=>{
     await lockBusinessIdentities(tx);

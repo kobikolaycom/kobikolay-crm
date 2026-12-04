@@ -170,7 +170,8 @@ export function AgencyDetailPanel({row,initialCategoryId,categories,users,permis
             <section className="rounded-lg border bg-white p-4 space-y-3">
               <h3 className="text-sm font-semibold">Kategori ilişkileri</h3>
               <div className="flex flex-wrap gap-1.5">{detail.memberships.length?detail.memberships.map(member=><span key={member.id} className={"rounded px-2 py-1 text-xs "+(member.categoryId===categoryId?"bg-blue-100 text-blue-800":"bg-slate-100 text-slate-700")}>{member.name}</span>):<span className="text-sm text-slate-500">Kategori ilişkisi yok.</span>}</div>
-              {permissions.canEdit&&attachCategories.length>0&&!editing&&<div className="flex flex-wrap gap-2 items-center">
+              {!permissions.canChangeCategory&&<p className="text-xs text-slate-500">Firmanın kategorisini yalnızca Super Admin değiştirebilir.</p>}
+              {permissions.canEdit&&permissions.canChangeCategory&&attachCategories.length>0&&!editing&&<div className="flex flex-wrap gap-2 items-center">
                 <div className="flex-1 min-w-0"><ResponsiveSelect label="Eklenecek kategori" className={selectClass} disabled={busy||dirty} value={attachTo} onChange={setAttachTo} choices={[{value:"",label:"Başka kategoriye ekle…"},...attachCategories.map(c=>({value:c.id,label:c.name}))]}/></div>
                 <Button variant="outline" size="sm" disabled={!attachTo||busy||dirty} onClick={()=>void mutate({action:"attach",categoryId:attachTo,businessId:identityId},"Kategori ilişkisi eklendi.",data=>{if(data.businessId)setIdentityId(data.businessId);setAttachTo("");})}><Plus className="size-4 mr-1"/>Ekle</Button>
               </div>}
