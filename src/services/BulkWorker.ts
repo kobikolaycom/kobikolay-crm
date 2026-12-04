@@ -304,7 +304,7 @@ export async function workOne(
       ]);
       let detail = "";
       let state = "SENT";
-      if (!owner?.isActive || !mayDispatchToCategory(owner.role, job.categoryId))
+      if (!owner?.isActive || !mayDispatchToCategory(owner.role, job.categoryId, owner))
         detail = "Başlatma yetkisi kaldırıldı.";
       else if (
         !business ||

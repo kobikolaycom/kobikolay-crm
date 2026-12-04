@@ -11,12 +11,12 @@ export const dynamic = "force-dynamic";
 
 export default async function CalendarPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const query = await searchParams;
-  const { categories, selected, notice } = await reportPageSelection(query.kategori, "calendar", query.kategoriDurum === "erisim");
+  const { access, categories, selected, notice } = await reportPageSelection(query.kategori, "calendar", query.kategoriDurum === "erisim");
   const params = parseCalendarParams(query);
   const grid = calendarGrid(params.month);
-  const data = selected ? await Promise.all([
-    getCalendarMonth(selected.id, grid.start, grid.until, params.kind),
-    getCalendarDay(selected.id, params.day, params.kind, params.page),
+  const data = selected && access ? await Promise.all([
+    getCalendarMonth(selected.id, grid.start, grid.until, params.kind, undefined, access.taskOwnerId),
+    getCalendarDay(selected.id, params.day, params.kind, params.page, undefined, access.taskOwnerId),
   ]) : null;
   return <div className="min-w-0 space-y-5 p-3 md:p-6 xl:p-8">
     <PageHeader title="Takvim" description="Mevcut görevlerinizi, hatırlatıcıları ve işletme işlemlerini gün gün takip edin." />

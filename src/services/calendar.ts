@@ -3,6 +3,7 @@ import prisma from "@/lib/prisma";
 import { requireCategoryParameter, type OperationKind, type OperationType } from "@/lib/report-params";
 import { CALENDAR_DAY_SIZE, CALENDAR_PREVIEW_SIZE } from "@/lib/calendar-params";
 import { isDayKey, shiftDay } from "@/lib/turkey-date";
+import { ownedTaskSql } from "@/lib/task-scope";
 
 type ReadDb = Pick<Prisma.TransactionClient, "$queryRaw">;
 const { sql, empty } = Prisma;
@@ -16,7 +17,7 @@ export type CalendarCount = { day: string; total: number };
 
 // Use the CRM's current membership and Turkish day boundaries. A dated task is
 // displayed on its due day, while a call, note or mail is displayed on its recorded day.
-function eventKeys(categoryId: string, from: string, until: string, kind: OperationKind) {
+function eventKeys(categoryId: string, from: string, until: string, kind: OperationKind, ownerId?: string) {
   requireCategoryParameter(categoryId);
   if (!isDayKey(from) || !isDayKey(until) || from >= until || until > shiftDay(from, 42)) throw new Error("Geçersiz takvim aralığı.");
   const range = (column: Prisma.Sql) => sql`${column} >= (${from}::date::timestamp AT TIME ZONE 'Europe/Istanbul') AT TIME ZONE 'UTC'
@@ -29,6 +30,7 @@ function eventKeys(categoryId: string, from: string, until: string, kind: Operat
   if (kind === "all" || kind === "TASK_ASSIGNMENT" || kind === "SELF_REMINDER") {
     branches.push(sql`SELECT v.id, 'activity'::text, v.type::text, v.agency_id, COALESCE(v.due_date,v.created_at), v.due_date IS NOT NULL, v.due_date IS NULL
       FROM public.activities v JOIN scoped b ON b.id=v.agency_id WHERE v.type IN ('TASK_ASSIGNMENT','SELF_REMINDER')
+      ${ownedTaskSql(ownerId)}
       ${kind !== "all" ? sql`AND v.type=${kind}::"ActivityType"` : empty}
       AND ((v.due_date IS NOT NULL AND ${range(sql`v.due_date`)}) OR (v.due_date IS NULL AND ${range(sql`v.created_at`)}))`);
   }
@@ -67,9 +69,9 @@ const hydrate = sql`SELECT k.id, k.source, k.kind, b.id AS "agencyId", b.company
   LEFT JOIN public.campaigns ca ON ca.id=cl.campaign_id
   LEFT JOIN public.users u ON u.id=COALESCE(CASE WHEN v.type='CALL_LOG' THEN v.creator_id ELSE v.assigned_to_id END,n.created_by_user_id,m.sent_by_id,ca.owner_id)`;
 
-export async function getCalendarMonth(categoryId: string, from: string, until: string, kind: OperationKind, db: ReadDb = prisma) {
+export async function getCalendarMonth(categoryId: string, from: string, until: string, kind: OperationKind, db: ReadDb = prisma, ownerId?: string) {
   const [result] = await db.$queryRaw<{ counts: CalendarCount[]; entries: CalendarEntry[] }[]>(sql`
-    ${eventKeys(categoryId, from, until, kind)},
+    ${eventKeys(categoryId, from, until, kind, ownerId)},
     totals AS (SELECT day,count(*)::int AS total FROM candidates GROUP BY day),
     ranked AS (SELECT *,row_number() OVER(PARTITION BY day ORDER BY all_day DESC,event_at,source,id) AS rn FROM candidates),
     selected AS (SELECT * FROM ranked WHERE rn<=${CALENDAR_PREVIEW_SIZE}::int),
@@ -79,11 +81,11 @@ export async function getCalendarMonth(categoryId: string, from: string, until: 
   return result;
 }
 
-export async function getCalendarDay(categoryId: string, day: string, kind: OperationKind, requestedPage: number, db: ReadDb = prisma) {
+export async function getCalendarDay(categoryId: string, day: string, kind: OperationKind, requestedPage: number, db: ReadDb = prisma, ownerId?: string) {
   const limit = CALENDAR_DAY_SIZE;
   const requested = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? Math.min(requestedPage,1_000_000_000) : 1;
   const [result] = await db.$queryRaw<{ total: number; page: number; entries: CalendarEntry[] }[]>(sql`
-    ${eventKeys(categoryId, day, shiftDay(day,1), kind)},
+    ${eventKeys(categoryId, day, shiftDay(day,1), kind, ownerId)},
     totals AS (SELECT count(*)::int AS total FROM candidates),
     paging AS (SELECT total, CASE WHEN ${requested}::bigint<=GREATEST(1,ceil(total::numeric/${limit}::int)) THEN ${requested}::int ELSE 1 END AS page FROM totals),
     selected AS (SELECT * FROM candidates ORDER BY all_day DESC,event_at,source,id LIMIT ${limit}::int OFFSET ((SELECT page FROM paging)::bigint-1)*${limit}::int),

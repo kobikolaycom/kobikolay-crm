@@ -212,8 +212,8 @@ export function AgencyDetailClient({ agency, cardBusiness, notes, conversations:
   const [showPitchDialog, setShowPitchDialog] = useState(false);
 
   useEffect(() => {
-    getActiveUsersForAssignAction().then(setUsers).catch(() => {});
-  }, []);
+    getActiveUsersForAssignAction(agency.id).then(setUsers).catch(() => {});
+  }, [agency.id]);
 
   // Auto-scroll to bottom when messages change
   useEffect(() => {

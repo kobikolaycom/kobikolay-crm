@@ -18,11 +18,11 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   const { access, categories, selected, notice } = await reportPageSelection(params.kategori, "dashboard", params.kategoriDurum === "erisim");
   const title = <PageHeader title="Dashboard" description="Günün özeti, öncelikli işler ve seçili kategorinin ilerlemesi." />;
   const picker = <CategorySelector categories={categories} selectedId={selected?.id} path="/dashboard" notice={notice} />;
-  if (!selected) return <div className="min-w-0 space-y-5 p-4 md:p-6 xl:p-8">{title}{picker}<div role="status" className="rounded-2xl border bg-white p-8 xl:p-12 text-center text-muted-foreground">Devam etmek için bir kategori seçin</div></div>;
+  if (!selected || !access) return <div className="min-w-0 space-y-5 p-4 md:p-6 xl:p-8">{title}{picker}<div role="status" className="rounded-2xl border bg-white p-8 xl:p-12 text-center text-muted-foreground">Devam etmek için bir kategori seçin</div></div>;
   const now=new Date();
   const [{summary,staff,agenda},recent,mailing] = await Promise.all([
-    getDashboardOperations(selected.id,undefined,now),
-    getOperationPage(selected.id,{...emptyReportFilters,page:1},undefined,10,now),
+    getDashboardOperations(selected.id,undefined,now,access.taskOwnerId),
+    getOperationPage(selected.id,{...emptyReportFilters,page:1},undefined,10,now,access.taskOwnerId),
     categoryMailingStatus(selected.id,now),
   ]);
   return <div className="min-w-0 space-y-4 xl:space-y-5 p-3 md:p-6 xl:p-8" data-testid="dashboard-category" data-category-id={selected.id}>

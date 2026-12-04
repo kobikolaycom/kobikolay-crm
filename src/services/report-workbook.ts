@@ -13,19 +13,19 @@ function rowValues(row: OperationRow) {
     cell(row.callStatus ? callStatusLabels[row.callStatus] || row.callStatus : ""), cell(row.actorName), cell(row.representativeName), cell(row.sender), cell(row.recipient), cell(row.completionNote), date(row.createdAt)];
 }
 
-export async function createReportWorkbook(db: Prisma.TransactionClient, category: { id: string; name: string }, kind: ReportKind, filters: ReportFilters, expectedRows: number, now = new Date()) {
+export async function createReportWorkbook(db: Prisma.TransactionClient, category: { id: string; name: string }, kind: ReportKind, filters: ReportFilters, expectedRows: number, now = new Date(), ownerId?: string) {
   const applied = kind === "dashboard" ? emptyReportFilters : filters;
   const batchSize = 1000;
-  const first = await getOperationPage(category.id, { ...applied, page: 1 }, db, batchSize, now);
+  const first = await getOperationPage(category.id, { ...applied, page: 1 }, db, batchSize, now, ownerId);
   if (first.total !== expectedRows) throw new ReportInputError("Rapor kayıt sayısı değişti. Ekranı yenileyip Excel'i tekrar hazırlayın.");
   const workbook = XLSX.utils.book_new();
-  const stats = kind === "dashboard" ? await getDashboardStats(category.id, db) : null;
+  const stats = kind === "dashboard" ? await getDashboardStats(category.id, db, ownerId) : null;
   const representative = applied.representativeId === "all" ? "Tümü" : applied.representativeId === "unassigned" ? "Atanmamış" :
     (await getRepresentativeOptions(category.id, db)).find(rep => rep.id === applied.representativeId)?.name || "Bu kategoride temsilci yok";
   const summaryRows: (string | number)[][] = [["Kategori", category.name], ["Kayıt tarihi filtresi", periodLabels[applied.period]], ["İşlem türü", typeLabels[applied.type]], ["Temsilci", representative], ["İşlem sayısı", first.total]];
   if (stats) summaryRows.push(["Toplam İşletme", stats.totalAgencies], ...(stats.activeConversations === undefined ? [] : [["Aktif Sohbetler", stats.activeConversations]]), ["Bekleyen Görev", stats.pendingTasks], ["Gönderilen Tanıtım", stats.sentPromotions], ["Yapılan Arama", stats.totalCalls]);
   if (kind === "dashboard") {
-    const operational = await getDashboardSummary(category.id, db, now);
+    const operational = await getDashboardSummary(category.id, db, now, ownerId);
     summaryRows.push(["Gün (Türkiye)",operational.day],["Bugün yeni kayıt",operational.newToday],
       ["Bugünkü aramalar",operational.callsToday],["Bugünkü olumlu görüşme",operational.positiveToday],
       ["Bugünkü e-posta (SMTP kabulü)",operational.sentToday],["Gecikmiş görev",operational.overdueTasks],
@@ -58,7 +58,7 @@ export async function createReportWorkbook(db: Prisma.TransactionClient, categor
   }
   append(first.rows);
   for (let page = 2; page <= first.totalPages; page++) {
-    const part = await getOperationPage(category.id, { ...applied, page }, db, batchSize, now);
+    const part = await getOperationPage(category.id, { ...applied, page }, db, batchSize, now, ownerId);
     if (part.total !== first.total || part.page !== page) throw new Error("Rapor sayfalama doğrulaması başarısız.");
     append(part.rows);
   }
@@ -66,7 +66,7 @@ export async function createReportWorkbook(db: Prisma.TransactionClient, categor
   finishSheet();
   XLSX.utils.book_append_sheet(workbook, summary, "Özet");
   if (kind === "dashboard") {
-    const staff = await getDashboardStaff(category.id,db,now);
+    const staff = await getDashboardStaff(category.id,db,now,ownerId);
     const team = XLSX.utils.aoa_to_sheet([["Personel","Bugünkü arama","Bugünkü mail","Bugünkü olumlu","Açık görev"],...staff.map(p=>[cell(p.name),p.calls,p.sent,p.positive,p.pending])]);
     team["!cols"]=[{wch:32},{wch:20},{wch:20},{wch:20},{wch:18}];
     XLSX.utils.book_append_sheet(workbook,team,"Bugünkü Ekip");

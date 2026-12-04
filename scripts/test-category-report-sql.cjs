@@ -23,6 +23,7 @@ function load(filename, dependencies = {}) {
 const params = load("src/lib/report-params.ts", {"./agency-labels":load("src/lib/agency-labels.ts")});
 const reports = load("src/services/category-report.ts", {
   "@/lib/messaging": load("src/lib/messaging.ts"),
+  "@/lib/task-scope": load("src/lib/task-scope.ts"),
   "@/lib/prisma": { default: db },
   "@/lib/report-params": params,
 });

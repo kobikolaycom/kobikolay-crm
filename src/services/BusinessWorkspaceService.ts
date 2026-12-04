@@ -1,5 +1,6 @@
 import type { Prisma, SalesStage } from "@prisma/client";
 import prisma from "@/lib/prisma";
+import { visibleActivities, ownedTasks } from "@/lib/task-scope";
 import { AgencyAccessError, agencyCategory, requireAgencyMembership, type AgencyActor } from "@/lib/agency-access";
 import type { BusinessFormValues } from "@/lib/business-forms";
 import { discoverySourcesForBusinesses } from "@/services/discovery/records";
@@ -62,7 +63,7 @@ export async function workspaceDetail(actor: AgencyActor, identityId: string, ca
   const [agency, activities, notes, mails, legacyMails, bulk, pending] = await Promise.all([
     prisma.agency.findUniqueOrThrow({where:{id:memberId},select:{id:true,categoryId:true,representativeId:true,salesStage:true,status:true,isUnsubscribed:true,
       representative:{select:{name:true,email:true}}}}),
-    prisma.activity.findMany({where:{agencyId:memberId},orderBy:[...latest],take:80,include:{
+    prisma.activity.findMany({where:{agencyId:memberId,...visibleActivities(actor.taskOwnerId)},orderBy:[...latest],take:80,include:{
       creator:{select:{name:true,email:true}},assignedTo:{select:{name:true,email:true}},
     }}),
     prisma.conversation.findMany({where:{agencyId:memberId,channelType:"MANUAL_NOTE"},orderBy:[...latest],take:60,include:{
@@ -75,7 +76,7 @@ export async function workspaceDetail(actor: AgencyActor, identityId: string, ca
     prisma.campaignLog.findMany({where:{agencyId:memberId},orderBy:[...latest],take:60,include:{campaign:{select:{name:true,senderLabel:true,ownerId:true}}}}),
     prisma.bulkJob.findMany({where:{agencyId:memberId},orderBy:[{run:{createdAt:"desc"}},{id:"desc"}],take:60,
       select:{id:true,state:true,attemptedAt:true,finishedAt:true,detail:true,sender:true,run:{select:{templateName:true,createdAt:true,ownerId:true}}}}),
-    prisma.activity.findFirst({where:{agencyId:memberId,status:"PENDING",type:{in:["SELF_REMINDER","TASK_ASSIGNMENT"]}},orderBy:[{dueDate:{sort:"asc",nulls:"last"}},{createdAt:"asc"},{id:"asc"}],
+    prisma.activity.findFirst({where:{agencyId:memberId,status:"PENDING",type:{in:["SELF_REMINDER","TASK_ASSIGNMENT"]},...ownedTasks(actor.taskOwnerId)},orderBy:[{dueDate:{sort:"asc",nulls:"last"}},{createdAt:"asc"},{id:"asc"}],
       select:{id:true,content:true,dueDate:true,type:true}}),
   ]);
   const actorIds=[...new Set([...legacyMails.flatMap(m=>m.campaign.ownerId?[m.campaign.ownerId]:[]),...bulk.map(m=>m.run.ownerId)])];

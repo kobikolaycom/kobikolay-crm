@@ -4,6 +4,7 @@ import { categoryLimit } from "@/lib/bulk/policy";
 import { type AgencyFocus, stageLabels, type SalesStage } from "@/lib/agency-list-params";
 import { requireCategoryParameter } from "@/lib/report-params";
 import { categoryFocusCtes, localDayBounds } from "./agency-focus";
+import { ownedTaskSql } from "@/lib/task-scope";
 
 const { sql } = Prisma;
 type ReadDb = Pick<Prisma.TransactionClient, "$queryRaw">;
@@ -25,10 +26,10 @@ export const dashboardStageLabels: Record<DashboardStage,string> = {...stageLabe
 export const AGENDA_PREVIEW_SIZE = 3;
 
 // One member row per category and aggregate in Postgres; never fetch all firms.
-export async function getDashboardSummary(categoryId: string, db: ReadDb = prisma, now = new Date()): Promise<DashboardSummary> {
+export async function getDashboardSummary(categoryId: string, db: ReadDb = prisma, now = new Date(), ownerId?: string): Promise<DashboardSummary> {
   const { today, from, until } = localDayBounds(now);
   const [row] = await db.$queryRaw<DashboardTotals[]>(sql`
-    WITH ${categoryFocusCtes(categoryId, now)}, totals AS (
+    WITH ${categoryFocusCtes(categoryId, now, ownerId)}, totals AS (
       SELECT count(*)::int AS "totalAgencies",
         count(*) FILTER (WHERE worked)::int AS worked,
         count(*) FILTER (WHERE NOT worked)::int AS untouched,
@@ -66,7 +67,7 @@ function scope(categoryId: string) {
   )`;
 }
 
-export async function getDashboardStaff(categoryId: string, db: ReadDb = prisma, now = new Date()) {
+export async function getDashboardStaff(categoryId: string, db: ReadDb = prisma, now = new Date(), ownerId?: string) {
   const {from,until}=localDayBounds(now);
   return db.$queryRaw<DashboardStaff[]>(sql`
     WITH ${scope(categoryId)}, calls AS (
@@ -82,12 +83,13 @@ export async function getDashboardStaff(categoryId: string, db: ReadDb = prisma,
     ), mail_totals AS (SELECT person,count(*)::int AS sent FROM sends GROUP BY person),
     pending AS (
       SELECT v.assigned_to_id AS person,count(*)::int AS pending FROM public.activities v JOIN scoped a ON a.id=v.agency_id
-      WHERE v.type IN ('TASK_ASSIGNMENT','SELF_REMINDER') AND v.status='PENDING' GROUP BY v.assigned_to_id
+      WHERE v.type IN ('TASK_ASSIGNMENT','SELF_REMINDER') AND v.status='PENDING' ${ownedTaskSql(ownerId)} GROUP BY v.assigned_to_id
     ), people AS (
       -- No ranking: even an authorized active person with zero operations is included.
       -- Historical authors and assignees of this category are included, not unrelated users.
       SELECT u.id AS person FROM public.users u JOIN public.roles r ON r.id=u.role_id
       WHERE u.is_active AND (r.name='Super Admin' OR r.report_all_categories OR ${categoryId}=ANY(r.report_category_ids))
+        AND (r.name='Super Admin' OR u.category_all_categories OR ${categoryId}=ANY(u.category_ids))
         AND (r.name='Super Admin' OR '*'=ANY(r.permissions) OR 'agents:view'=ANY(r.permissions) OR 'agents:edit'=ANY(r.permissions))
       UNION SELECT person FROM calls UNION SELECT person FROM mail_totals UNION SELECT person FROM pending
     )
@@ -97,10 +99,11 @@ export async function getDashboardStaff(categoryId: string, db: ReadDb = prisma,
     LEFT JOIN calls c ON c.person IS NOT DISTINCT FROM p.person
     LEFT JOIN mail_totals m ON m.person IS NOT DISTINCT FROM p.person
     LEFT JOIN pending t ON t.person IS NOT DISTINCT FROM p.person
+    ${ownerId === undefined ? Prisma.empty : sql`WHERE p.person=${ownerId}`}
     ORDER BY name,p.person NULLS LAST`);
 }
 
-export async function getDashboardAgenda(categoryId: string, db: ReadDb = prisma, now = new Date()) {
+export async function getDashboardAgenda(categoryId: string, db: ReadDb = prisma, now = new Date(), ownerId?: string) {
   const {from,until}=localDayBounds(now);
   return db.$queryRaw<DashboardTask[]>(sql`
     WITH ${scope(categoryId)}, ranked AS (
@@ -109,15 +112,15 @@ export async function getDashboardAgenda(categoryId: string, db: ReadDb = prisma
         to_char(v.due_date,'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "dueDate",
         row_number() OVER (PARTITION BY v.status ORDER BY v.due_date,v.created_at,v.id) AS rn
       FROM public.activities v JOIN scoped a ON a.id=v.agency_id LEFT JOIN public.users u ON u.id=v.assigned_to_id
-      WHERE v.type IN ('TASK_ASSIGNMENT','SELF_REMINDER') AND v.due_date>=${from} AND v.due_date<${until}
+      WHERE v.type IN ('TASK_ASSIGNMENT','SELF_REMINDER') AND v.due_date>=${from} AND v.due_date<${until} ${ownedTaskSql(ownerId)}
     ) SELECT id,"agencyId","companyName",type,status,content,"assignedName","dueDate"
       FROM ranked WHERE rn<=${AGENDA_PREVIEW_SIZE}::int
       ORDER BY CASE status WHEN 'PENDING' THEN 0 WHEN 'COMPLETED' THEN 1 ELSE 2 END, rn`);
 }
 
-export async function getDashboardOperations(categoryId: string, db: ReadDb = prisma, now = new Date()) {
+export async function getDashboardOperations(categoryId: string, db: ReadDb = prisma, now = new Date(), ownerId?: string) {
   const [summary,staff,agenda]=await Promise.all([
-    getDashboardSummary(categoryId,db,now),getDashboardStaff(categoryId,db,now),getDashboardAgenda(categoryId,db,now),
+    getDashboardSummary(categoryId,db,now,ownerId),getDashboardStaff(categoryId,db,now,ownerId),getDashboardAgenda(categoryId,db,now,ownerId),
   ]);
   return {summary,staff,agenda};
 }

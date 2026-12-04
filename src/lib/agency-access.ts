@@ -1,6 +1,6 @@
 import { auth } from "@/auth";
 import prisma from "@/lib/prisma";
-import { agencyRolePermissions } from "@/lib/agency-role";
+import { agencyRolePermissions, activityOwnerScope } from "@/lib/agency-role";
 import { businessCategoryOrder } from "@/services/BusinessCategoryService";
 
 export class AgencyAccessError extends Error {
@@ -11,12 +11,13 @@ export async function agencyActor(userId?: string) {
   if (!id) return null;
   const user = await prisma.user.findFirst({
     where: { id,isActive:true },
-    select: { id:true, name:true, agencyListPreferences:true, role:{select:{ name:true,permissions:true,reportAllCategories:true,reportCategoryIds:true }} },
+    select: { id:true, name:true, agencyListPreferences:true, categoryAllCategories:true, categoryIds:true, role:{select:{ name:true,permissions:true,reportAllCategories:true,reportCategoryIds:true }} },
   });
   if (!user) return null;
   return {
     id:user.id, name:user.name, preferences:user.agencyListPreferences,
-    ...agencyRolePermissions(user.role),
+    taskOwnerId: activityOwnerScope(user.role,user.id,user),
+    ...agencyRolePermissions(user.role,user),
   };
 }
 export type AgencyActor = NonNullable<Awaited<ReturnType<typeof agencyActor>>>;

@@ -28,6 +28,8 @@ model User {
   email                   String         @unique
   password                String         @map("password_hash")
   roleId                  String         @map("role_id")
+  categoryAllCategories   Boolean        @default(true) @map("category_all_categories")
+  categoryIds             String[]       @default([]) @map("category_ids")
   isActive                Boolean        @default(true) @map("is_active")
   receivesReports         Boolean        @default(false) @map("receives_reports")
   createdAt               DateTime       @default(now()) @map("created_at")

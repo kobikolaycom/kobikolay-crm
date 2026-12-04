@@ -23,7 +23,7 @@ async function exportList(categoryId:string,params:URLSearchParams,selection?:un
   if (error) throw new AgencyAccessError(400,error);
   const {rows,sources}=await prisma.$transaction(async tx=>{
     const selected=selection!==undefined ? await resolveSelection(actor,categoryId,selection,tx) : null;
-    const rows=await exportCategoryAgencies({...filters,allowedCategoryIds:actor.allowedCategoryIds},tx,selected?.ids);
+    const rows=await exportCategoryAgencies({...filters,allowedCategoryIds:actor.allowedCategoryIds,taskOwnerId:actor.taskOwnerId},tx,selected?.ids);
     return {rows,sources:await discoverySourcesForBusinesses(tx,rows.map(row=>row.businessId))};
   },{isolationLevel:"RepeatableRead",timeout:180000});
   const workbook=XLSX.read(exportBusinessWorkbook(category.formType,rows.map(row=>businessExportValues(category.formType,row))),{type:"buffer"});
