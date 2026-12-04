@@ -26,19 +26,21 @@ export function renderBulkEmail(
   fromName: string,
   fromEmail: string,
   unsubscribeUrl: string,
+  brand: { title:string;href:string|null } = {title:fromName,href:null},
 ) {
   const introHtml = /<[a-z/][\s\S]*>/i.test(content) ? content : content.replace(/\n/g, "<br>");
+  const brandTitle=escapeHtml(brand.title);
+  // Only HTTPS links derived from the validated brand domain are accepted.
+  const brandHeader=brand.href && /^https:\/\/[a-z0-9.-]+$/i.test(brand.href)
+    ? `<a href="${escapeHtml(brand.href)}" style="color: #ffffff; text-decoration: none;">${brandTitle}</a>` : brandTitle;
   return `
       <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 640px; margin: 0 auto; background: #ffffff; border: 1px solid #e8ecf1; border-radius: 16px; overflow: hidden;">
 
         <!-- Header -->
-        <div style="background: linear-gradient(135deg, #4f46e5, #7c3aed); padding: 28px 32px; text-align: center;">
-          <h1 style="margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -0.5px;">
-            <a href="https://acenteyazilim.com" style="color: #ffffff; text-decoration: none;">KobiKolay B2B</a>
+        <div style="background-color: #4338ca; padding: 24px 28px; text-align: center;">
+          <h1 style="margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -0.5px; color: #ffffff; overflow-wrap: anywhere;">
+            ${brandHeader}
           </h1>
-          <p style="margin: 6px 0 0 0; color: rgba(255,255,255,0.8); font-size: 13px;">
-            Dijital Altyapı Çözümleri
-          </p>
         </div>
 
         <!-- Body -->
@@ -58,7 +60,7 @@ export function renderBulkEmail(
           </p>
           <hr style="border: none; border-top: 1px solid #e8ecf1; margin: 16px 0;">
           <p style="margin: 0; font-size: 11px; color: #94a3b8; line-height: 1.5;">
-            Bu e-posta KobiKolay B2B CRM sistemi üzerinden gönderilmiştir.<br>
+            Bu e-posta KobiKolay CRM sistemi üzerinden gönderilmiştir.<br>
             E-posta listesinden çıkmak için <a href="${escapeHtml(unsubscribeUrl)}" style="color: #4f46e5; text-decoration: underline;">buraya tıklayabilirsiniz</a>.
           </p>
         </div>

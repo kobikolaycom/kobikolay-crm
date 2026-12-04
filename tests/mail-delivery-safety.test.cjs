@@ -2,6 +2,35 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const load = require("./helpers/load-module.cjs");
 
+test("mail header is category brand-specific, independent of a shared SMTP sender",()=>{
+  const {categoryMailBrand,normalizeMailBrand}=load("lib/category-mail-brand.ts",{});
+  const {renderBulkEmail}=load("lib/bulk/email.ts",{"@/lib/utils":load("lib/utils.ts",{})});
+  const cases=[
+    ["Acente Muhasebe TR",null,"acentemuhasebe.com"],
+    ["Acente Yazılım TR",null,"acenteyazilim.com"],
+    ["Kobi Seyahat B2B TR",null,"kobiseyahat.com"],
+    ["Kobi Seyahat Corp TR",null,"kobiseyahat.com"],
+    ["Kobi Kolay Yazılım TR",null,"kobikolay.com"],
+    ["Özel kategori","marka.example","marka.example"],
+  ];
+  for(const [name,mailBrand,domain] of cases){
+    const brand=categoryMailBrand({name,mailBrand});
+    assert.deepEqual(brand,{title:domain,href:"https://"+domain});
+    const html=renderBulkEmail("Merhaba","Ortak SMTP","sender@example.invalid","https://example.invalid/unsubscribe",brand);
+    const heading=html.split("<!-- Body -->")[0];
+    assert.ok(heading.includes(`href="https://${domain}"`));
+    assert.ok(heading.includes(`>${domain}</a>`));
+    assert.doesNotMatch(heading,/KobiKolay B2B|Dijital Altyapı Çözümleri|Ortak SMTP/);
+    assert.ok(html.includes("KOBİ KOLAY YAZILIM LİMİTED ŞİRKETİ"));
+    assert.ok(html.includes("https://example.invalid/unsubscribe"));
+  }
+  const unknown=categoryMailBrand({name:"Özel & <Kategori>"});
+  assert.equal(unknown.href,null);
+  const html=renderBulkEmail("Merhaba","Ortak SMTP","sender@example.invalid","https://example.invalid/unsubscribe",unknown);
+  assert.ok(html.includes("Özel &amp; &lt;Kategori&gt;"));
+  for(const invalid of ["javascript:alert(1)","https://marka.com/yol","marka.com@other.com","marka.com\nother.com","127.0.0.1"])assert.equal(normalizeMailBrand(invalid),null);
+});
+
 test("mail opt-out links and plain-text alternative retain the recipient's opt-out path", () => {
   const {unsubscribeLinks,renderBulkText} = load("lib/bulk/email.ts", {"@/lib/utils":{"escapeHtml":s=>s}});
   const links = unsubscribeLinks("https://example.invalid","fixture-token","fixture-job");

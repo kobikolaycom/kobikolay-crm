@@ -15,6 +15,7 @@ import { EmailTemplateService, mailingTemplateTypes } from "./EmailTemplateServi
 import { MailService, MailDeliveryError } from "./MailService";
 import { getBaseUrl } from "@/lib/utils";
 import { renderBulkEmail, renderBulkText, unsubscribeLinks } from "@/lib/bulk/email";
+import { categoryMailBrand } from "@/lib/category-mail-brand";
 import { bulkMessageId, parseBulkMessageId } from "@/lib/bulk/message-id";
 import { mayDispatchToCategory } from "@/lib/agency-role";
 import { singleSenderMatches } from "@/lib/integrations/smtp-assignment";
@@ -291,7 +292,7 @@ export async function workOne(
             isUnsubscribed: false,
             status: { not: "DELETED" },
           },
-          include: { contacts: { select: { email: true } } },
+          include: { contacts: { select: { email: true } }, category:{select:{name:true,mailBrand:true}} },
         }),
         tx.bulkSuppression.findUnique({ where: { email: job.email } }),
         tx.user.findUnique({
@@ -367,7 +368,7 @@ export async function workOne(
   );
   const body = EmailTemplateService.parseTemplate(job.run.content, business);
   const links = unsubscribeLinks(getBaseUrl(), business.unsubscribeToken!, job.id);
-  const html = renderBulkEmail(body, account.fromName, account.fromEmail, links.visible);
+  const html = renderBulkEmail(body, account.fromName, account.fromEmail, links.visible,categoryMailBrand(business.category??{name:job.run.categoryName}));
   const log = await prisma.mailLog.create({
     data: {
       agencyId: job.agencyId,
