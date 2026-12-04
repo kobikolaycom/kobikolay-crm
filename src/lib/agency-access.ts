@@ -32,7 +32,7 @@ export function categoryManagementPermissions(actor: AgencyActor) {
   };
 }
 
-export async function requireAgencyActor(permission: "canView"|"canEdit"|"canExport"|"canImport"|"canDelete"|"canMail" = "canView") {
+export async function requireAgencyActor(permission: "canView"|"canEdit"|"canExport"|"canImport"|"canDelete"|"canMail"|"canChangeCategory" = "canView") {
   const actor = await agencyActor();
   if (!actor) throw new AgencyAccessError(401,"Oturum açmanız gerekiyor.");
   if (!actor.canView || !actor[permission]) throw new AgencyAccessError(403,"Bu işlem için yetkiniz yok.");

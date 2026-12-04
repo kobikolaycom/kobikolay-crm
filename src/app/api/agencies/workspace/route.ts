@@ -100,7 +100,7 @@ export async function POST(request:Request) {
       },{timeout:120000});
       return agencyJson(result);
     }
-    const actor=await requireAgencyActor("canEdit");
+    const actor=await requireAgencyActor(data.action==="attach"?"canChangeCategory":"canEdit");
     if (data.action==="create") return agencyJson(await createWorkspaceBusiness(actor,data.categoryId,data.values));
     if (data.action==="update") return agencyJson(await updateWorkspaceBusiness(actor,data.businessId,data.categoryId,data.agencyId,data.values,data.version));
     if (data.action==="attach") return agencyJson(await attachWorkspaceBusiness(actor,data.businessId,data.categoryId));

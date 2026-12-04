@@ -33,6 +33,7 @@ export function agencyRolePermissions(role: AgencyRole, personal?: PersonalCateg
     canExport: can("agents:export"),
     canImport: allModules,
     canDelete: superAdmin,
+    canChangeCategory: superAdmin,
     canMail: can("campaigns:manage"),
     canViewOffers: can("offers:create") || can("offers:manage"),
     canManageBulkSettings: allModules && allCategories,
