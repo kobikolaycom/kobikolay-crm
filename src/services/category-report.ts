@@ -11,7 +11,7 @@ export type OperationRow = {
   id: string; source: "activity" | "note" | "mail" | "campaign"; type: OperationType;
   createdAt: string; agencyId: string; companyName: string; categoryId: string; categoryName: string;
   province: string | null; representativeId: string | null; representativeName: string | null;
-  actorName: string | null; content: string; status: string; callStatus: string | null;
+  actorName: string | null; assignedName: string | null; content: string; status: string; callStatus: string | null;
   completionNote: string | null; sender: string | null; recipient: string | null;
 };
 
@@ -67,7 +67,7 @@ const dateString = (alias: Prisma.Sql) => sql`to_char(${alias}, 'YYYY-MM-DD"T"HH
 const hydrate = sql`SELECT k.id, k.source, k.kind AS type, ${dateString(sql`k.created_at`)} AS "createdAt",
     b.id AS "agencyId", b.company_name AS "companyName", b.category_id AS "categoryId", b.category_name AS "categoryName",
     primary_contact.province, b.representative_id AS "representativeId", rep.name AS "representativeName",
-    actor.name AS "actorName",
+    actor.name AS "actorName", assignee.name AS "assignedName",
     COALESCE(v.content, note.content, m.subject, ca.subject, 'Not eklendi') AS content,
     COALESCE(v.status::text, m.status::text, cl.status::text, 'COMPLETED') AS status,
     v.call_status::text AS "callStatus", v.completion_note AS "completionNote",
@@ -82,6 +82,7 @@ const hydrate = sql`SELECT k.id, k.source, k.kind AS type, ${dateString(sql`k.cr
   LEFT JOIN public.campaign_logs cl ON k.source = 'campaign' AND cl.id = k.id
   LEFT JOIN public.campaigns ca ON ca.id = cl.campaign_id
   LEFT JOIN public.users actor ON actor.id = COALESCE(v.creator_id, n.created_by_user_id, m.sent_by_id, ca.owner_id)
+  LEFT JOIN public.users assignee ON assignee.id = v.assigned_to_id
   LEFT JOIN public.users rep ON rep.id = b.representative_id
   LEFT JOIN LATERAL (SELECT province FROM public.contacts WHERE agency_id = b.id ORDER BY created_at, id LIMIT 1) primary_contact ON TRUE`;
 
@@ -140,12 +141,12 @@ async function pendingTasks(categoryId: string, db: ReadDb, ownerId?: string) {
     ORDER BY v.due_date ASC NULLS LAST, v.created_at DESC, v.id DESC LIMIT 30`);
 }
 
-export async function getDashboardReport(categoryId: string, db: ReadDb = prisma, ownerId?: string) {
+export async function getDashboardReport(categoryId: string, db: ReadDb = prisma, ownerId?: string, personalOwnerId = ownerId) {
   // Each query is independently category-bound. Bounded lists never affect the exact counters.
   const [stats, recentOperations, conversations, tasks] = await Promise.all([
-    getDashboardStats(categoryId, db, ownerId),
+    getDashboardStats(categoryId, db, personalOwnerId),
     getOperationPage(categoryId, { ...emptyReportFilters, page: 1 }, db, 10, undefined, ownerId),
-    messagingEnabled ? recentConversations(categoryId, db) : undefined, pendingTasks(categoryId, db, ownerId),
+    messagingEnabled ? recentConversations(categoryId, db) : undefined, pendingTasks(categoryId, db, personalOwnerId),
   ]);
   return { stats, recentOperations: recentOperations.rows, totalOperations: recentOperations.total, conversations, tasks };
 }

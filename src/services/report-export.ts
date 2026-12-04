@@ -49,7 +49,7 @@ export async function generateReportExport(id: string, ownerId: string, category
     const kind: ReportKind = job.kind === "DASHBOARD" ? "dashboard" : "activities";
     const parsed = parseHistoryParams(job.filters as Record<string, unknown>, true);
     const filters: ReportFilters = kind === "dashboard" ? emptyReportFilters : { period: parsed.period, type: parsed.type, representativeId: parsed.representativeId };
-    const result = await prisma.$transaction(tx => createReportWorkbook(tx, category, kind, filters, job.expectedRows, job.createdAt, access.taskOwnerId),
+    const result = await prisma.$transaction(tx => createReportWorkbook(tx, category, kind, filters, job.expectedRows, job.createdAt, access.taskOwnerId,access.userId),
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 180_000 });
     // If permissions were changed while generating the document, never publish it.
     const current = await authorizeReportCategory(await reportAccessForUser(ownerId), categoryId, true);

@@ -75,7 +75,40 @@ async function run() {
     if(owner===alice)assert.ok(!contents.includes("Fixture other task"));
     if(owner===bob)assert.ok(!contents.includes("Fixture own task"));
   }
+  // Unrestricted administrator's personal dashboard stays personal, while the
+  // category totals and manager history keep their existing scope.
+  const personal=await getDashboardOperations(A,db,now,undefined,alice);
+  assert.equal(personal.summary.pendingTasks,1);
+  assert.equal(personal.summary.priority.openTasks,1);
+  assert.equal(personal.summary.dueToday,1);
+  assert.deepEqual(personal.agenda.map(x=>x.id),["alice-task"]);
+  assert.deepEqual(personal.teamTasks.map(x=>x.id).sort(),["bob-completed","bob-reminder","bob-task"]);
+  assert.ok(personal.teamTasks.every(x=>x.assignedName==="Bob"&&x.creatorName==="Bob"));
+  assert.equal((await getDashboardOperations(A,db,now,alice,alice)).teamTasks,undefined);
+  assert.equal(personal.summary.totalAgencies,2);
+  assert.equal(personal.summary.worked,2);
+  const personalRows=await exportCategoryAgencies({categoryId:A,personalTaskOwnerId:alice,focus:"openTasks"},db);
+  assert.deepEqual(personalRows.map(x=>x.taskId),["alice-task"]);
+  const personalList=await exportCategoryAgencies({categoryId:A,personalTaskOwnerId:alice},db);
+  assert.equal(personalList.find(x=>x.agencyId==="firm-a2").taskId,null);
+  const personalReport=await getDashboardReport(A,db,undefined,alice);
+  assert.equal(personalReport.stats.pendingTasks,1);
+  assert.deepEqual(personalReport.tasks.map(x=>x.id),["alice-task"]);
+  assert.equal(personalReport.totalOperations,5);
+  const taskRow=personalReport.recentOperations.find(x=>x.id==="alice-task");
+  assert.equal(taskRow.actorName,"Bob");
+  assert.equal(taskRow.assignedName,"Alice");
+  const personalBook=await createReportWorkbook(db,{id:A,name:"Test A"},"dashboard",emptyReportFilters,5,now,undefined,alice);
+  const personalWb=XLSX.read(personalBook.bytes,{type:"array"});
+  const summary=XLSX.utils.sheet_to_json(personalWb.Sheets["Özet"],{header:1});
+  assert.equal(summary.find(row=>row[0]==="Bekleyen Görev")[1],1);
   assert.deepEqual(await exportCategoryAgencies({categoryId:B,allowedCategoryIds:[A],taskOwnerId:alice},db),[]);
+  if(process.env.STAFF_SCOPE_UI_FIXTURE==="1"){
+    const password=await require("bcryptjs").hash("local-test-password",10);
+    const admin=await db.role.create({data:{name:"Super Admin",permissions:["*"],reportAllCategories:true}});
+    await db.user.update({where:{id:alice},data:{password,roleId:admin.id}});
+    await db.user.update({where:{id:bob},data:{password}});
+  }
   console.log("PASS 2 personnel + administrator: individual categories, own tasks/reminders, shared calls, calendar day/month, dashboard counters, history, list priorities, company card and Excel.");
 }
 run().catch(error=>{console.error(error);process.exitCode=1;}).finally(()=>db.$disconnect());

@@ -13,19 +13,19 @@ function rowValues(row: OperationRow) {
     cell(row.callStatus ? callStatusLabels[row.callStatus] || row.callStatus : ""), cell(row.actorName), cell(row.representativeName), cell(row.sender), cell(row.recipient), cell(row.completionNote), date(row.createdAt)];
 }
 
-export async function createReportWorkbook(db: Prisma.TransactionClient, category: { id: string; name: string }, kind: ReportKind, filters: ReportFilters, expectedRows: number, now = new Date(), ownerId?: string) {
+export async function createReportWorkbook(db: Prisma.TransactionClient, category: { id: string; name: string }, kind: ReportKind, filters: ReportFilters, expectedRows: number, now = new Date(), ownerId?: string, personalOwnerId = ownerId) {
   const applied = kind === "dashboard" ? emptyReportFilters : filters;
   const batchSize = 1000;
   const first = await getOperationPage(category.id, { ...applied, page: 1 }, db, batchSize, now, ownerId);
   if (first.total !== expectedRows) throw new ReportInputError("Rapor kayıt sayısı değişti. Ekranı yenileyip Excel'i tekrar hazırlayın.");
   const workbook = XLSX.utils.book_new();
-  const stats = kind === "dashboard" ? await getDashboardStats(category.id, db, ownerId) : null;
+  const stats = kind === "dashboard" ? await getDashboardStats(category.id, db, personalOwnerId) : null;
   const representative = applied.representativeId === "all" ? "Tümü" : applied.representativeId === "unassigned" ? "Atanmamış" :
     (await getRepresentativeOptions(category.id, db)).find(rep => rep.id === applied.representativeId)?.name || "Bu kategoride temsilci yok";
   const summaryRows: (string | number)[][] = [["Kategori", category.name], ["Kayıt tarihi filtresi", periodLabels[applied.period]], ["İşlem türü", typeLabels[applied.type]], ["Temsilci", representative], ["İşlem sayısı", first.total]];
   if (stats) summaryRows.push(["Toplam İşletme", stats.totalAgencies], ...(stats.activeConversations === undefined ? [] : [["Aktif Sohbetler", stats.activeConversations]]), ["Bekleyen Görev", stats.pendingTasks], ["Gönderilen Tanıtım", stats.sentPromotions], ["Yapılan Arama", stats.totalCalls]);
   if (kind === "dashboard") {
-    const operational = await getDashboardSummary(category.id, db, now, ownerId);
+    const operational = await getDashboardSummary(category.id, db, now, ownerId, personalOwnerId);
     summaryRows.push(["Gün (Türkiye)",operational.day],["Bugün yeni kayıt",operational.newToday],
       ["Bugünkü aramalar",operational.callsToday],["Bugünkü olumlu görüşme",operational.positiveToday],
       ["Bugünkü e-posta (SMTP kabulü)",operational.sentToday],["Gecikmiş görev",operational.overdueTasks],

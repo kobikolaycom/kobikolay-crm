@@ -12,6 +12,7 @@ import type { AgencyListRow } from "@/services/agency-list";
 import type { workspaceDetail } from "@/services/BusinessWorkspaceService";
 import { BusinessFields } from "./AgencyDialogs";
 import { BusinessCardFields } from "./BusinessCardFields";
+import { TaskCompletionForm } from "./TaskCompletionForm";
 import { StageLabel,StateBadge } from "./AgencyTable";
 import { errorText,focusClass,readResponse,selectClass,workspaceRequest,type WorkspaceCategory,type WorkspacePermissions,type WorkspaceUser } from "./workspace-types";
 
@@ -85,8 +86,10 @@ export function AgencyDetailPanel({row,initialCategoryId,categories,users,permis
   const [followDate,setFollowDate]=useState("");
   const [followContent,setFollowContent]=useState("");
   const [followOwner,setFollowOwner]=useState("");
+  const [completingTask,setCompletingTask]=useState<string|null>(null);
+  const [completionNote,setCompletionNote]=useState("");
   const [attachTo,setAttachTo]=useState("");
-  const dirty=editing||!!(note.trim()||call.trim()||callStatus||followDate||followContent.trim()||followOwner);
+  const dirty=editing||!!(note.trim()||call.trim()||callStatus||followDate||followContent.trim()||followOwner||completionNote.trim());
   const process=detail?.process;
   useEffect(()=>{
     const controller=new AbortController();
@@ -103,7 +106,8 @@ export function AgencyDetailPanel({row,initialCategoryId,categories,users,permis
     window.addEventListener("beforeunload",confirmLeave);return()=>window.removeEventListener("beforeunload",confirmLeave);
   },[dirty]);
   useEffect(()=>{if(bodyRef.current)bodyRef.current.scrollTop=0;},[tab]);
-  function clearDrafts(){setEditing(false);setNote("");setCall("");setCallStatus("");setFollowDate("");setFollowContent("");setFollowOwner("");}
+  function clearCompletion(){setCompletingTask(null);setCompletionNote("");}
+  function clearDrafts(){setEditing(false);setNote("");setCall("");setCallStatus("");setFollowDate("");setFollowContent("");setFollowOwner("");clearCompletion();}
   function discard(){return !dirty||window.confirm("Kaydedilmemiş değişiklikler var. Vazgeçmek istiyor musunuz?");}
   function close(){if(!lock.current&&discard())onClose();}
   function changeTab(value:Tab){if(value===tab||lock.current)return;if(discard()){clearDrafts();setTab(value);setError("");setSuccess("");}}
@@ -181,11 +185,14 @@ export function AgencyDetailPanel({row,initialCategoryId,categories,users,permis
                 </div>
                 {permissions.canMail&&<Button size="sm" variant="outline" className="hidden xl:inline-flex" disabled={busy||dirty} onClick={sendMail}><Mail className="size-4 mr-2"/>Mail gönder</Button>}
               </section>
-              <section className="rounded-lg border border-slate-200 bg-white p-4 space-y-3"><h3 className="text-sm flex items-center gap-2 font-semibold"><CalendarClock className="size-4 text-slate-500"/>Sonraki takip</h3>
+              <section className="rounded-lg border border-slate-200 bg-white p-4 space-y-3"><h3 className="text-sm flex items-center gap-2 font-semibold"><CalendarClock className="size-4 text-slate-500"/>Bana atanan sonraki görev</h3>
                 {process.pending?<div className="bg-amber-50 border border-amber-100 p-3 rounded-md text-sm">
                   <div className="font-medium text-amber-900">{process.pending.dueDate?turkeyDate(process.pending.dueDate):"Tarih belirlenmedi"}</div><p className="break-words whitespace-pre-wrap">{process.pending.content}</p>
-                  {permissions.canEdit&&<Button variant="outline" className="mt-2 bg-white" size="sm" disabled={busy||dirty} onClick={()=>processMutation("complete",{taskId:process.pending!.id},"Takip tamamlandı.")}>Tamamlandı olarak işaretle</Button>}
-                </div>:<p className="text-sm text-slate-500">Bekleyen takip yok.</p>}
+                  {permissions.canEdit&&(completingTask===process.pending.id?<div className="mt-3 rounded-md bg-white p-3">
+                    <TaskCompletionForm note={completionNote} onChange={setCompletionNote} busy={busy} onCancel={clearCompletion}
+                      onComplete={note=>processMutation("complete",{taskId:process.pending!.id,completionNote:note},"Görev tamamlandı.",clearCompletion)}/>
+                  </div>:<Button variant="outline" className="mt-2 bg-white" size="sm" disabled={busy||dirty} onClick={()=>setCompletingTask(process.pending!.id)}>Görevi tamamla</Button>)}
+                </div>:<p className="text-sm text-slate-500">Size atanmış bekleyen görev yok.</p>}
                 {permissions.canEdit&&<form className="space-y-2" onSubmit={e=>{e.preventDefault();processMutation("followup",{date:followDate,content:followContent,assignedToId:followOwner||undefined},"Takip oluşturuldu.",()=>{setFollowDate("");setFollowContent("");setFollowOwner("");});}}>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2"><label className="text-xs text-slate-600">Takip tarihi<Input type="date" required value={followDate} disabled={busy||editing} onChange={e=>setFollowDate(e.target.value)}/></label>
                     <div className="text-xs text-slate-600"><span>Sorumlu</span><ResponsiveSelect label="Sorumlu" className={selectClass} value={followOwner} disabled={busy||editing} onChange={setFollowOwner} choices={[{value:"",label:"Ben"},...users.map(user=>({value:user.id,label:user.name}))]}/></div></div>

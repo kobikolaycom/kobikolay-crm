@@ -33,8 +33,8 @@ export default async function AgentsPage({ searchParams }:{searchParams:Promise<
     return <div className="p-6 space-y-3"><h1 className="text-xl font-semibold">İşletmeler</h1><p role="alert">{error}</p><Link className="underline" href={"/agents?"+params}>{invalidDate?"Tarih filtrelerini temizle":"Öncelik filtresini temizle"}</Link></div>;
   }
   const [list,options,users]=await Promise.all([
-    listCategoryAgencies({...filters,allowedCategoryIds:actor.allowedCategoryIds,taskOwnerId:actor.taskOwnerId}),
-    categoryFilterOptions(categoryId,filters.btkZone,filters.province,actor.allowedCategoryIds,actor.taskOwnerId),
+    listCategoryAgencies({...filters,allowedCategoryIds:actor.allowedCategoryIds,taskOwnerId:actor.taskOwnerId,personalTaskOwnerId:actor.id}),
+    categoryFilterOptions(categoryId,filters.btkZone,filters.province,actor.allowedCategoryIds,actor.taskOwnerId,actor.id),
     actor.canEdit ? categoryAssignees(categoryId) : [],
   ]);
   const {canEdit,canImport,canExport,canDelete,canMail}=actor;
