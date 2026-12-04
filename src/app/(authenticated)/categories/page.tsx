@@ -22,7 +22,7 @@ export default async function CategoriesPage() {
         title="Kategoriler" 
         description="Sistemdeki işletme kategorilerini (Acenteler, Oteller vb.) yönetin." 
       />
-      <CategoriesClient initialCategories={categories} permissions={permissions} unassignedCount={unassignedCount} canManageSender={actor.canManageBulkSettings} senderAccounts={senderAccounts} />
+      <CategoriesClient initialCategories={categories.map(category=>({...category,notificationEmail:actor.canManageBulkSettings?category.notificationEmail:null}))} permissions={permissions} unassignedCount={unassignedCount} canManageSender={actor.canManageBulkSettings} senderAccounts={senderAccounts} />
     </div>
   );
 }

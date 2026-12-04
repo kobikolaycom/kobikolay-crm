@@ -8,7 +8,7 @@ test("every Prisma table has exactly one reset disposition; identities and dispa
   assert.deepEqual(covered, Prisma.dmmf.datamodel.models.map(model => model.dbName).sort());
   for (const table of ["users", "roles", "system_settings", "smtp_accounts", "bulk_suppression", "bulk_policy"])
     assert.ok(protectedTables.includes(table));
-  for (const [parent, child] of [["bulk_runs", "bulk_jobs"], ["businesses", "business_discovery_sources"], ["businesses", "agencies"], ["business_categories", "report_exports"]])
+  for (const [parent, child] of [["activities", "activity_notifications"], ["bulk_runs", "bulk_jobs"], ["businesses", "business_discovery_sources"], ["businesses", "agencies"], ["business_categories", "report_exports"]])
     assert.ok(tables.indexOf(child) < tables.indexOf(parent));
 });
 

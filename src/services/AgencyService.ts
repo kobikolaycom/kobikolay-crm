@@ -23,7 +23,7 @@ export class AgencyService {
     return prisma.agency.findUnique({
       where: { id },
       include: {
-        category: true,
+        category: {omit:{notificationEmail:true}},
         contacts: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
         taxInfo: true,
         offers: { orderBy: { createdAt: "desc" } },
@@ -48,7 +48,7 @@ export class AgencyService {
     
     return await prisma.agency.create({
       data: validData,
-      include: { category: true },
+      include: { category: {omit:{notificationEmail:true}} },
     });
   }
 
@@ -61,7 +61,7 @@ export class AgencyService {
     return await prisma.agency.update({
       where: { id: agencyId },
       data: updateData,
-      include: { category: true },
+      include: { category: {omit:{notificationEmail:true}} },
     });
   }
 

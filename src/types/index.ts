@@ -2,7 +2,7 @@ import { Prisma } from "@prisma/client";
 
 export type AgencyWithRelations = Prisma.AgencyGetPayload<{
   include: {
-    category: true;
+    category: { omit: { notificationEmail:true } };
     contacts: true;
     taxInfo: true;
     offers: true;

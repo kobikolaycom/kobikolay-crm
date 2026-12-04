@@ -15,6 +15,7 @@ import { createCategoryAction, updateCategoryAction, deleteCategoryAction, migra
 import { businessForms, businessFormTypes, isBusinessFormType, type BusinessFormType } from "@/lib/business-forms";
 import type { categoryManagementPermissions } from "@/lib/agency-access";
 import { smtpPath } from "@/lib/integrations/fields";
+import { notificationEmail } from "@/lib/activity-notification";
 
 const NEW_SENDER = "__new_sender__";
 
@@ -25,6 +26,7 @@ interface Category {
   description: string | null;
   createdAt: Date;
   smtpAccountId: string|null;
+  notificationEmail:string|null;
 }
 
 type SenderAccount = {id:string;name:string;fromEmail:string;active:boolean};
@@ -51,16 +53,18 @@ export function CategoriesClient({ initialCategories: categories, permissions, u
   const [description, setDescription] = useState("");
   const [formType, setFormType] = useState("");
   const [senderId,setSenderId] = useState("");
+  const [managerEmail,setManagerEmail]=useState("");
 
-  const openCreate = () => { setName(""); setDescription(""); setFormType(""); setSenderId(""); setShowCreateModal(true); };
+  const openCreate = () => { setName(""); setDescription(""); setFormType(""); setSenderId(""); setManagerEmail(""); setShowCreateModal(true); };
   const openSenderSetup=(categoryId:string)=>window.location.assign(smtpPath+"?categoryId="+encodeURIComponent(categoryId));
 
   const handleCreate = () => {
     if (!name.trim()) return toast.error("Kategori adı zorunludur.");
     if (!isBusinessFormType(formType)) return toast.error("Form tipi seçin.");
+    if(canManageSender&&managerEmail.trim()&&!notificationEmail(managerEmail))return toast.error("Geçerli kategori yöneticisi e-posta adresi girin.");
     startTransition(async () => {
       try {
-        const category=await createCategoryAction(name, formType, description, canManageSender && senderId && senderId!==NEW_SENDER ? senderId : undefined);
+        const category=await createCategoryAction(name, formType, description, canManageSender && senderId && senderId!==NEW_SENDER ? senderId : undefined,canManageSender?managerEmail.trim()||null:undefined);
         toast.success("Kategori eklendi.");
         setShowCreateModal(false);
         // In a real app we might rely on router.refresh() but let's just trigger a reload to update Sidebar too
@@ -75,10 +79,12 @@ export function CategoriesClient({ initialCategories: categories, permissions, u
   const handleEdit = () => {
     if (!selectedCategory) return;
     if (!name.trim()) return toast.error("Kategori adı zorunludur.");
+    if(canManageSender&&managerEmail.trim()&&!notificationEmail(managerEmail))return toast.error("Geçerli kategori yöneticisi e-posta adresi girin.");
     startTransition(async () => {
       try {
         const senderChanged=canManageSender && senderId!==NEW_SENDER && senderId!==(selectedCategory.smtpAccountId||"");
-        await updateCategoryAction(selectedCategory.id, name, description,senderChanged?senderId||null:undefined);
+        const managerChanged=canManageSender&&managerEmail.trim()!==(selectedCategory.notificationEmail||"");
+        await updateCategoryAction(selectedCategory.id, name, description,senderChanged?senderId||null:undefined,managerChanged?managerEmail.trim()||null:undefined);
         toast.success("Kategori güncellendi.");
         setShowEditModal(false);
         if(canManageSender && senderId===NEW_SENDER)openSenderSetup(selectedCategory.id);
@@ -160,6 +166,7 @@ export function CategoriesClient({ initialCategories: categories, permissions, u
                       setName(cat.name);
                       setDescription(cat.description || "");
                       setSenderId(cat.smtpAccountId||"");
+                      setManagerEmail(cat.notificationEmail||"");
                       setShowEditModal(true);
                     }}
                   >
@@ -184,6 +191,7 @@ export function CategoriesClient({ initialCategories: categories, permissions, u
               </p>
               <p className="mt-2 text-sm font-medium">{businessForms[cat.formType].label}</p>
               {canManageSender && <div className="mt-3 flex items-start gap-2 text-xs text-slate-600"><Mail size={15} className="shrink-0 mt-0.5 text-primary"/><div className="min-w-0"><span className="font-medium">Gönderici: </span>{senderAccounts.find(a=>a.id===cat.smtpAccountId)?.fromEmail||"Atanmamış"}{senderAccounts.some(a=>a.id===cat.smtpAccountId&&!a.active)&&" (pasif)"}</div></div>}
+              {canManageSender&&<p className="mt-2 text-xs text-slate-600 break-all"><span className="font-medium">Görüşme bildirimi: </span>{cat.notificationEmail||"Alıcı atanmadı"}</p>}
             </div>
             <div className="mt-4 pt-4 border-t text-xs text-slate-400">
               Eklenme: {new Date(cat.createdAt).toLocaleDateString("tr-TR")}
@@ -224,6 +232,7 @@ export function CategoriesClient({ initialCategories: categories, permissions, u
               <p className="text-xs text-muted-foreground">Her kategori tek gönderici kullanır. Bir SMTP hesabı birden fazla kategoriye bağlanabilir.</p>
               {senderId===NEW_SENDER&&<p className="text-xs text-primary">Kaydettikten sonra yeni SMTP hesabı formu bu kategori seçili olarak açılır.</p>}
             </div>}
+            {canManageSender&&<div className="space-y-2"><Label htmlFor="new-category-manager">Kategori yöneticisi e-posta adresi</Label><Input id="new-category-manager" type="email" value={managerEmail} onChange={e=>setManagerEmail(e.target.value)} disabled={isPending} placeholder="yonetici@firma.com" maxLength={254}/><p className="text-xs text-muted-foreground">Bu kategoriye kaydedilen tüm görüşme açıklamaları bu adrese gönderilir. Boşsa görüşme bildirimi gönderilmez.</p></div>}
           </div>
           <DialogFooter>
             <Button disabled={isPending} variant="outline" onClick={() => setShowCreateModal(false)}>İptal</Button>
@@ -257,6 +266,7 @@ export function CategoriesClient({ initialCategories: categories, permissions, u
               <ResponsiveSelect id="edit-category-smtp" label="E-posta (SMTP) hesabı" disabled={isPending} layerClassName="z-[70]" value={senderId} onChange={setSenderId} className="w-full rounded-md border p-2 text-sm" choices={[{value:"",label:"Atama yok · Gönderime kapalı"},...senderAccounts.map(a=>({value:a.id,label:`${a.name} · ${a.fromEmail}${a.active?"":" (pasif)"}`})),...(!selectedCategory?.smtpAccountId?[{value:NEW_SENDER,label:"+ Yeni SMTP hesabı tanımla"}]:[])]}/>
               <p className="text-xs text-muted-foreground">Atama değişikliği yalnızca bu kategoriyi etkiler. Devam eden mailing varsa değişiklik yapılamaz.</p>
             </div>}
+            {canManageSender&&<div className="space-y-2"><Label htmlFor="edit-category-manager">Kategori yöneticisi e-posta adresi</Label><Input id="edit-category-manager" type="email" value={managerEmail} onChange={e=>setManagerEmail(e.target.value)} disabled={isPending} placeholder="yonetici@firma.com" maxLength={254}/><p className="text-xs text-muted-foreground">Görüşme açıklamaları bu adrese gönderilir. SMTP gönderici hesabından bağımsızdır.</p></div>}
           </div>
           <DialogFooter>
             <Button disabled={isPending} variant="outline" onClick={() => setShowEditModal(false)}>İptal</Button>

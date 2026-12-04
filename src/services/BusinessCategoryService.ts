@@ -54,6 +54,7 @@ export class BusinessCategoryService {
     icon?: string;
     color?: string;
     sortOrder?: number;
+    notificationEmail?: string|null;
   }, sender?: { accountId: string|null; actor: string }) {
     if (!isBusinessFormType(data.formType)) throw new Error("Form tipi seçin.");
     try {
@@ -69,7 +70,7 @@ export class BusinessCategoryService {
     }
   }
 
-  static async update(id: string, data: Partial<Pick<BusinessCategory, "name" | "slug" | "description" | "icon" | "color" | "sortOrder">>, sender?: {accountId:string|null;actor:string}) {
+  static async update(id: string, data: Partial<Pick<BusinessCategory, "name" | "slug" | "description" | "icon" | "color" | "sortOrder" | "notificationEmail">>, sender?: {accountId:string|null;actor:string}) {
     if ("formType" in data) throw new Error("Kaydedilmiş kategorinin form tipi değiştirilemez.");
     try {
       if(sender)return await prisma.$transaction(async tx=>{

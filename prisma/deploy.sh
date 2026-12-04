@@ -38,4 +38,5 @@ npx --no-install prisma db execute --schema prisma/schema.prisma --file prisma/m
 npx --no-install prisma db execute --schema prisma/schema.prisma --file prisma/migrations/20261203_mailing_minute_window/migration.sql
 npx --no-install prisma db execute --schema prisma/schema.prisma --file prisma/migrations/20261204_staff_category_scope/migration.sql
 npx --no-install prisma db execute --schema prisma/schema.prisma --file prisma/migrations/20261204_shared_category_smtp/migration.sql
+npx --no-install prisma db execute --schema prisma/schema.prisma --file prisma/migrations/20261204_activity_notifications/migration.sql
 node scripts/verify-business-migration-backup.cjs --verify-schema
