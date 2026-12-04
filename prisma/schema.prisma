@@ -144,9 +144,11 @@ model BusinessCategory {
   agencies    Agency[]
   emailTemplates EmailTemplate[]
   reportExports ReportExport[]
-  smtpAccountId String? @unique @map("smtp_account_id")
+  smtpAccountId String? @map("smtp_account_id")
   smtpAccount SmtpAccount? @relation(fields: [smtpAccountId], references: [id], onDelete: SetNull)
+  notificationEmail String? @map("notification_email")
 
+  @@index([smtpAccountId], map: "business_categories_smtp_account_id_idx")
   @@map("business_categories")
 }
 
@@ -311,12 +313,34 @@ model Activity {
   agency       Agency         @relation(fields: [agencyId], references: [id], onDelete: Cascade)
   assignedTo   User           @relation("AssignedActivities", fields: [assignedToId], references: [id])
   creator      User           @relation("CreatedActivities", fields: [creatorId], references: [id])
+  notifications ActivityNotification[]
 
   @@index([dueDate])
   @@index([status])
   @@index([agencyId, createdAt, id], map: "activities_report_history_idx")
   @@index([agencyId, type, status, dueDate], map: "activities_report_tasks_idx")
   @@map("activities")
+}
+
+// Transactional outbox for internal CRM activity notifications, not marketing.
+model ActivityNotification {
+  id String @id @default(cuid())
+  activityId String @map("activity_id")
+  activity Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  categoryId String @map("category_id")
+  actorId String @map("actor_id")
+  kind String
+  recipient String?
+  state String @default("QUEUED")
+  attempts Int @default(0)
+  nextAttemptAt DateTime @default(now()) @map("next_attempt_at")
+  claimedAt DateTime? @map("claimed_at")
+  lastError String? @map("last_error")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  @@unique([activityId,kind], map:"activity_notifications_event_key")
+  @@index([state,nextAttemptAt],map:"activity_notifications_pending_idx")
+  @@map("activity_notifications")
 }
 
 enum AgencyStatus {
@@ -465,7 +489,7 @@ model EmailTemplate {
 
 model SmtpAccount {
   systemRole String? @unique @map("system_role")
-  category BusinessCategory?
+  categories BusinessCategory[]
   dailyLimit Int @default(150) @map("daily_limit")
   dkimSelector String @default("") @map("dkim_selector")
   warmStarted DateTime? @map("warm_started")

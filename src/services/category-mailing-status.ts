@@ -26,7 +26,7 @@ export async function categoryMailingStatus(categoryId: string, now = new Date()
     prisma.bulkRun.findMany({
       where: { categoryId, jobs: { some: { categoryId, state: "QUEUED" } } }, select: { accountIds: true },
     }),
-    prisma.smtpAccount.findFirst({where:{active:true,systemRole:null,category:{is:{id:categoryId}}},
+    prisma.smtpAccount.findFirst({where:{active:true,systemRole:null,categories:{some:{id:categoryId}}},
       select:{id:true,dailyLimit:true,lastBulkAt:true,warmStarted:true}}),
   ]);
   if (dispatch) {

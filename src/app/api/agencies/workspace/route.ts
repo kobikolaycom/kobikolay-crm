@@ -1,6 +1,5 @@
 import { z } from "zod";
 import prisma from "@/lib/prisma";
-import { ownedTasks } from "@/lib/task-scope";
 import { requireCategoryAssignee } from "@/services/category-assignees";
 import { agencyCategory, requireAgencyActor, requireAgencyMembership, AgencyAccessError } from "@/lib/agency-access";
 import { agencyApiError,agencyJson } from "@/lib/agency-api";
@@ -114,11 +113,10 @@ export async function POST(request:Request) {
       const dateError=getAgencyDateError(data.date);
       if (dateError) throw new AgencyAccessError(400,dateError);
       await requireCategoryAssignee(data.categoryId,data.assignedToId||actor.id);
-      await ActivityService.createActivity(data.agencyId,"SELF_REMINDER",data.content,istanbulDateOnly(data.date),actor.id,data.assignedToId||actor.id);
+      // A follow-up assigned to a colleague is a real task, not a self-reminder.
+      await ActivityService.createActivity(data.agencyId,data.assignedToId&&data.assignedToId!==actor.id?"TASK_ASSIGNMENT":"SELF_REMINDER",data.content,istanbulDateOnly(data.date),actor.id,data.assignedToId||actor.id);
     } else if (data.action==="complete") {
-      const updated=await prisma.activity.updateMany({where:{id:data.taskId,agencyId:data.agencyId,status:"PENDING",type:{in:["SELF_REMINDER","TASK_ASSIGNMENT"]},...ownedTasks(actor.taskOwnerId)},
-        data:{status:"COMPLETED"}});
-      if (!updated.count) throw new AgencyAccessError(409,"Bekleyen takip bulunamadı.");
+      if (!await ActivityService.completeTask(data.taskId,data.agencyId,actor.id,actor.taskOwnerId)) throw new AgencyAccessError(409,"Bekleyen takip bulunamadı.");
     }
     return agencyJson({ok:true});
   } catch(error) { return agencyApiError(error); }

@@ -4,6 +4,7 @@ import { scheduleDailyReports, sendDailyReportTest } from "@/services/daily-repo
 import { ReportService } from "@/services/ReportService";
 import { crmResetPaused } from "@/lib/crm-reset-maintenance";
 import { removeExpiredReportExports } from "@/services/report-export";
+import { recoverActivityNotifications } from "@/services/activity-notifications";
 
 export async function GET(request: NextRequest) {
   const secret = process.env.CRON_SECRET;
@@ -47,6 +48,7 @@ export async function GET(request: NextRequest) {
       } else {
         await removeExpiredReportExports().catch(() => console.warn("Süresi dolan rapor dosyaları sonraki çalışmada temizlenecek."));
         await scheduleDailyReports(new Date(), "cron");
+        await recoverActivityNotifications().catch(()=>console.warn("Bekleyen işlem bildirimlerinin kurtarma kontrolü tamamlanamadı."));
         return NextResponse.json({ success: true, message: "Günlük rapor zamanlaması kontrol edildi." });
       }
     } else if (isTest) {

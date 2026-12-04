@@ -35,6 +35,9 @@
           "topic": "crm-daily-report"
         }
       ]
+    },
+    "src/app/api/activity-notifications/deliver/route.ts": {
+      "experimentalTriggers": [{"type":"queue/v2beta","topic":"crm-activity-notification"}]
     }
   }
 }

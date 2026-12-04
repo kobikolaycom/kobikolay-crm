@@ -2,7 +2,8 @@
 BEGIN;
 ALTER TABLE "business_categories" ADD COLUMN IF NOT EXISTS "smtp_account_id" TEXT;
 ALTER TABLE "smtp_accounts" ADD COLUMN IF NOT EXISTS "system_role" TEXT;
-CREATE UNIQUE INDEX IF NOT EXISTS "business_categories_smtp_account_id_key" ON "business_categories"("smtp_account_id");
+-- The later shared-sender migration removes the old unique index. Never recreate it on subsequent releases.
+CREATE INDEX IF NOT EXISTS "business_categories_smtp_account_id_idx" ON "business_categories"("smtp_account_id");
 CREATE UNIQUE INDEX IF NOT EXISTS "smtp_accounts_system_role_key" ON "smtp_accounts"("system_role");
 DO $$
 BEGIN

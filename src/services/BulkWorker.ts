@@ -180,10 +180,10 @@ async function reserve(now: Date) {
       );
       if (next > now) return { delay: Math.ceil((+next - +now) / 1000) };
       const accounts = await tx.smtpAccount.findMany({
-        where: { active: true, systemRole:null, category:{isNot:null} },
+        where: { active: true, systemRole:null, categories:{some:{}} },
         select: {
           id: true,
-          category:{select:{id:true}},
+          categories:{select:{id:true}},
           name: true,
           fromEmail: true,
           dailyLimit: true,
@@ -208,13 +208,13 @@ async function reserve(now: Date) {
               .filter((g) => g._count >= categoryLimit)
               .map((g) => g.categoryId),
           },
-          OR: available.flatMap(a=>a.category?[{AND:[{categoryId:a.category.id},{run:{categoryId:a.category.id,accountIds:{equals:[a.id]}}}]}]:[]),
+          OR: available.flatMap(a=>a.categories.map(c=>({AND:[{categoryId:c.id},{run:{categoryId:c.id,accountIds:{equals:[a.id]}}}]}))),
         },
         include: { run: true },
         orderBy: [{ run: { createdAt: "asc" } }, { id: "asc" }],
       });
       if (!job) return { delay: Math.ceil((+tomorrow - +now) / 1000) };
-      const account = available.find((a) => a.category?.id===job.categoryId && singleSenderMatches(a.id,job.run.accountIds))!;
+      const account = available.find((a) => a.categories.some(c=>c.id===job.categoryId) && singleSenderMatches(a.id,job.run.accountIds))!;
       await tx.bulkJob.update({
         where: { id: job.id },
         data: {
@@ -260,7 +260,7 @@ export async function workOne(
   // Keep the claim committed even if the function dies after SMTP acceptance.
   // A duplicate callback must never transmit an indeterminate delivery again.
   const sender = await prisma.smtpAccount.findFirst({
-    where: { id: accountId,active:true,systemRole:null,category:{is:{id:job.categoryId}} },
+    where: { id: accountId,active:true,systemRole:null,categories:{some:{id:job.categoryId}} },
     select: { fromEmail: true, dkimSelector: true },
   });
   const validDns =
@@ -283,7 +283,7 @@ export async function workOne(
       }
       const [usedAddresses, account, business, blocked, owner, template] = await Promise.all([
         usedTemplateAddresses(tx, job.templateId, [job.email], job.id),
-        tx.smtpAccount.findFirst({ where: { id: accountId, active: true,systemRole:null,category:{is:{id:job.categoryId}} } }),
+        tx.smtpAccount.findFirst({ where: { id: accountId, active: true,systemRole:null,categories:{some:{id:job.categoryId}} } }),
         tx.agency.findFirst({
           where: {
             id: job.agencyId,

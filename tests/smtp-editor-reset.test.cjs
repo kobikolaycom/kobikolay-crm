@@ -9,7 +9,7 @@ const fixtureAccount = {
   id: "account-a", updatedAt: "v1", active: true, hasPassword: true, name: "Örnek A",
   fromName: "Örnek", fromEmail: "first@example.invalid", host: "smtp.example.invalid",
   port: 465, security: "TLS", username: "first@example.invalid", replyTo: null,
-  dailyLimit: 150, dkimSelector: "", category: {id: "a", name: "Kategori A"}, systemRole: null,
+  dailyLimit: 150, dkimSelector: "", categories: [{id: "a", name: "Kategori A"}], systemRole: null,
   testStatus: "connected", testedAt: null, testError: null,
 };
 
@@ -43,6 +43,7 @@ test("SMTP lists reload and the editor resets only after a successful save", asy
   const categories = [
     {id: "a", name: "Kategori A", smtpAccountId: "account-a"},
     {id: "b", name: "Kategori B", smtpAccountId: null},
+    {id: "c", name: "Kategori C", smtpAccountId: null},
   ];
   let rejectSave = false, failReload = false;
   const requests = [];
@@ -55,10 +56,11 @@ test("SMTP lists reload and the editor resets only after a successful save", asy
     if (body.action === "test") return Response.json({test: {testStatus:"connected",testedAt:null,testError:null}});
     if (rejectSave) return Response.json({error:"fixture save failure"}, {status:409});
     const id = body.id || "account-b";
-    const category = categories.find(c => c.id === body.values.assignment);
-    category.smtpAccountId = id;
+    const selected = assignment.parseSmtpAssignment(body.values.assignment,true).categoryIds;
+    for(const category of categories)if(selected.includes(category.id))category.smtpAccountId=id;
+    else if(category.smtpAccountId===id)category.smtpAccountId=null;
     const updated = {...fixtureAccount, ...body.values, id, updatedAt: "v2", hasPassword: true,
-      category: {id:category.id,name:category.name}, testStatus:"connected"};
+      categories: categories.filter(c=>selected.includes(c.id)).map(c=>({id:c.id,name:c.name})), testStatus:"connected"};
     delete updated.password;
     const index = accounts.findIndex(a => a.id === id);
     if (index >= 0) accounts[index] = updated;
@@ -66,7 +68,7 @@ test("SMTP lists reload and the editor resets only after a successful save", asy
     return Response.json({saved:true,id,test:{testStatus:"connected",testedAt:null,testError:null}});
   });
   Object.defineProperty(globalThis.navigator, "onLine", {value:true, configurable:true});
-  globalThis.window = {matchMedia: () => ({matches:false})};
+  globalThis.window = {matchMedia: () => ({matches:false}),location:{search:"?categoryId=b"}};
   t.after(() => { delete globalThis.navigator.onLine; delete globalThis.window; });
   const {IntegrationTabs} = load("app/(authenticated)/settings/integrations/IntegrationTabs.tsx", {
     react, "react/jsx-runtime": {jsx,jsxs:jsx,Fragment:"Fragment"},
@@ -88,6 +90,7 @@ test("SMTP lists reload and the editor resets only after a successful save", asy
   await step();
   assert.equal(heading("Yeni SMTP hesabı"),1);
   assert.equal(value("name").value,"");
+  assert.equal(value("assignment").value,"b","A new category opens a preselected SMTP draft");
   assert.equal(value("assignment").choices.find(c=>c.value==="a").disabled,true);
   button("Düzenle / test et").props.onClick();
   assert.equal(heading("SMTP hesabını düzenle"),1);
@@ -96,6 +99,7 @@ test("SMTP lists reload and the editor resets only after a successful save", asy
   await step();
   assert.equal(heading("SMTP hesabını düzenle"),1);
   change("name","Örnek A güncel");
+  change("assignment","c");
   rejectSave = true;
   save();
   await step();
@@ -109,6 +113,9 @@ test("SMTP lists reload and the editor resets only after a successful save", asy
   assert.equal(value("password").value,"");
   assert.equal(value("password").placeholder,undefined);
   assert.equal(refreshes,1);
+  assert.deepEqual(assignment.parseSmtpAssignment(requests.filter(r=>r.action==="save").at(-1).values.assignment,true).categoryIds,["a","c"]);
+  assert.equal(categories.find(c=>c.id==="a").smtpAccountId,"account-a");
+  assert.equal(categories.find(c=>c.id==="c").smtpAccountId,"account-a");
   assert.equal(find(render(), n=>n.type==="strong"&&n.props.children==="Örnek A güncel").length,1);
   for (const [key,next] of Object.entries({assignment:"b",name:"Örnek B",fromName:"Örnek",fromEmail:"new@example.invalid",
     host:"smtp.example.invalid",username:"new@example.invalid",password:"fixture-only"})) change(key,next);

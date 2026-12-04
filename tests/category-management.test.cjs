@@ -29,9 +29,10 @@ function fixture(permissions, allCategories = false, active = true, name = "Sın
   });
   const actions = load("app/(authenticated)/categories/actions.ts", {
     "@/lib/agency-access": access, "@/lib/prisma": { default: db }, "@/lib/business-forms": { isBusinessFormType: () => true },
+    "@/lib/activity-notification":load("lib/activity-notification.ts",{"./agency-labels":load("lib/agency-labels.ts",{}),"./utils":load("lib/utils.ts",{})}),
     "@/lib/crm-reset-maintenance": { requireCrmWrites: async () => {} }, "next/cache": { revalidatePath() {} },
     "@/services/BusinessCategoryService": { BusinessCategoryService: {
-      create: async values => writes.push(["create", values]), update: async id => writes.push(["edit", id]),
+      create: async (values,sender) => { writes.push(["create", values, sender]); return {id:"new-category"}; }, update: async (id,values,sender) => writes.push(sender?["edit",id,sender]:Object.hasOwn(values,"notificationEmail")?["edit",id,values.notificationEmail]:["edit",id]),
       delete: async () => { assert.fail("Bu senaryo silme yetkisi vermemeli"); },
     } },
   });
@@ -75,4 +76,28 @@ test("a current Super Admin can create and migrate to a real category; the remov
   assert.equal(await actions.migrateAgenciesAction("A"), 2);
   assert.equal(writes[0][1].name, "Firma");
   assert.deepEqual(writes[1], ["migrate", { where: { categoryId: null }, data: { categoryId: "A" } }]);
+});
+
+test("only global integration managers may choose or change the SMTP sender on a category", async () => {
+  const ordinary=fixture(["agents:edit"],true);
+  await assert.rejects(ordinary.actions.createCategoryAction("Firma","SHORT",undefined,"sender"),{status:403});
+  await assert.rejects(ordinary.actions.updateCategoryAction("A","Firma",undefined,null),{status:403});
+  assert.deepEqual(ordinary.writes,[]);
+  const admin=fixture(["*"],true,true,"Super Admin");
+  assert.deepEqual(await admin.actions.createCategoryAction("Firma","SHORT",undefined,"sender"),{id:"new-category"});
+  assert.deepEqual(admin.writes[0][2],{accountId:"sender",actor:"user"});
+  await admin.actions.updateCategoryAction("A","Firma",undefined,null);
+  assert.deepEqual(admin.writes[1],["edit","A",{accountId:null,actor:"user"}]);
+});
+
+test("only authorized administrators may set a single manager notification address", async () => {
+  const ordinary=fixture(["agents:edit"],true);
+  await assert.rejects(ordinary.actions.updateCategoryAction("A","Firma",undefined,undefined,"manager@example.invalid"),{status:403});
+  const admin=fixture(["*"],true,true,"Super Admin");
+  await assert.rejects(admin.actions.createCategoryAction("Firma","SHORT",undefined,undefined,"a@example.invalid,b@example.invalid"),/Geçerli tek/);
+  assert.deepEqual(admin.writes,[]);
+  await admin.actions.createCategoryAction("Firma","SHORT",undefined,undefined," manager@example.invalid ");
+  assert.equal(admin.writes[0][1].notificationEmail,"manager@example.invalid");
+  await admin.actions.updateCategoryAction("A","Firma",undefined,undefined,null);
+  assert.deepEqual(admin.writes[1],["edit","A",null]);
 });

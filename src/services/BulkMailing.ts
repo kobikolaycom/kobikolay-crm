@@ -92,7 +92,7 @@ export async function inspectSelection(
       include: { businessCategory: { select: { name: true } } },
     }),
     db.smtpAccount.findMany({
-      where: { id: accountIds[0], active: true, systemRole:null, category:{is:{id:categoryId}} },
+      where: { id: accountIds[0], active: true, systemRole:null, categories:{some:{id:categoryId}} },
       orderBy: { id: "asc" },
       select: {
         id: true,
@@ -193,10 +193,10 @@ export async function inspectSelection(
       _count: true,
     }),
     db.smtpAccount.findMany({
-      where: { active: true, systemRole:null, category:{isNot:null} },
+      where: { active: true, systemRole:null, categories:{some:{}} },
       select: {
         id: true,
-        category:{select:{id:true}},
+        categories:{select:{id:true}},
         lastBulkAt: true,
         warmStarted: true,
         dailyLimit: true,
@@ -214,7 +214,7 @@ export async function inspectSelection(
   const pendingById = new Map(pending.map((g) => [g.runId, g]));
   const ahead = runs.flatMap((r) => {
     const g = pendingById.get(r.id)!;
-    if (r.accountIds.length!==1 || projectedAccounts.get(r.accountIds[0])?.category?.id!==g.categoryId) return [];
+    if (r.accountIds.length!==1 || !projectedAccounts.get(r.accountIds[0])?.categories.some(c=>c.id===g.categoryId)) return [];
     return [
       { category: g.categoryId, accounts: r.accountIds, remaining: g._count },
     ];
@@ -358,7 +358,7 @@ export async function confirmRun(
     throw new BulkError("Gönderim özetini onaylayın.");
   if (process.env.VERCEL_ENV === "production") {
     if (!Array.isArray(input.accountIds) || input.accountIds.length!==1) throw new BulkError("Bu kategoriye atanmış tek gönderici hesabı gerekli.");
-    const accounts = await prisma.smtpAccount.findMany({ where: { id: input.accountIds[0], active: true, systemRole:null, category:{is:{id:input.categoryId}} },
+    const accounts = await prisma.smtpAccount.findMany({ where: { id: input.accountIds[0], active: true, systemRole:null, categories:{some:{id:input.categoryId}} },
       select: { id: true, security: true, fromEmail: true, dkimSelector: true } });
     if (accounts.length !== 1 || accounts.some(a => !["TLS", "STARTTLS"].includes(a.security)))
       throw new BulkError("Etkin, şifreli SMTP hesaplarını seçin.");

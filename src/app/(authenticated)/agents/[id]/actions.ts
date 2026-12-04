@@ -13,7 +13,6 @@ import { requireCrmWrites } from "@/lib/crm-reset-maintenance";
 import { istanbulDateOnly } from "@/lib/turkey-date";
 import { addWorkspaceNote,attachWorkspaceBusiness } from "@/services/BusinessWorkspaceService";
 import { ensureBusinessForAgency,lockBusinessIdentities,writeSharedBusiness } from "@/services/BusinessIdentityService";
-import { ownedTasks } from "@/lib/task-scope";
 import { categoryAssignees, requireCategoryAssignee } from "@/services/category-assignees";
 
 export async function getAgencyDetailAction(id: string) {
@@ -58,8 +57,7 @@ export async function completeTaskAction(taskId: string, agencyId: string, compl
   const actor=await requireAgencyActor("canEdit");
   await requireAgencyMembership(actor,agencyId);
   await requireCrmWrites();
-  const result=await prisma.activity.updateMany({where:{id:taskId,agencyId,status:"PENDING",type:{in:["TASK_ASSIGNMENT","SELF_REMINDER"]},...ownedTasks(actor.taskOwnerId)},data:{status:"COMPLETED",completionNote:completionNote||null}});
-  if (!result.count) throw new Error("Görev bulunamadı.");
+  if (!await ActivityService.completeTask(taskId,agencyId,actor.id,actor.taskOwnerId,completionNote)) throw new Error("Görev bulunamadı.");
   revalidatePath(`/agents/${agencyId}`);
 }
 

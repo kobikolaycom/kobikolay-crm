@@ -58,7 +58,7 @@ export class MailService {
       // Internal reports and notifications exclusively use the designated system account.
       account = await prisma.smtpAccount.findFirst({
         where: { active: true, ...(accountId !== undefined ? { id: accountId } : {}),
-          ...(categoryId ? {systemRole:null,category:{is:{id:categoryId}}} : {systemRole:SYSTEM_SMTP_ROLE,category:{is:null}}) },
+          ...(categoryId ? {systemRole:null,categories:{some:{id:categoryId}}} : {systemRole:SYSTEM_SMTP_ROLE,categories:{none:{}}}) },
         orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       });
       if (!account) throw new MailDeliveryError(categoryId?"Bu kategoriye atanmış etkin SMTP hesabı bulunamadı.":"Yönetici raporu ve bildirimler için etkin Sistem SMTP hesabı atanmadı.", false, false, true);

@@ -20,12 +20,12 @@ const logoSetting = { category: "corporate", key: "logo_url" };
 const tables = [
   "report_exports", "bulk_jobs", "bulk_runs", "bulk_audit", "business_discovery_sources",
   "conversation_messages", "smtp_deliveries", "mail_logs", "campaign_logs",
-  "activities", "conversations", "offers", "contacts", "tax_infos",
+  "activity_notifications", "activities", "conversations", "offers", "contacts", "tax_infos",
   "campaigns", "agencies", "businesses", "email_templates", "business_categories",
 ];
 const protectedTables = ["roles", "users", "smtp_accounts", "system_modules", "system_settings", "bulk_policy", "bulk_suppression"];
 const guardedTables = [...tables, ...protectedTables].sort();
-const jobs = ["bulk dispatch queue", "daily report cron", "weekly report cron", "monthly report cron", "mailing start/step", "SMTP send", "Excel import", "Instagram webhook", "Messenger webhook", "WhatsApp webhook", "Instagram send", "Meta CAPI", "file uploads"];
+const jobs = ["bulk dispatch queue", "activity notification queue", "daily report cron", "weekly report cron", "monthly report cron", "mailing start/step", "SMTP send", "Excel import", "Instagram webhook", "Messenger webhook", "WhatsApp webhook", "Instagram send", "Meta CAPI", "file uploads"];
 const q = name => '"' + name.replace(/"/g, '""') + '"';
 const table = name => "public." + q(name);
 class ResetError extends Error {}

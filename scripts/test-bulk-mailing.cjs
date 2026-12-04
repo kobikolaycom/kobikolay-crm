@@ -23,7 +23,7 @@ const {
 } = require("../src/services/BulkWorker");
 const { dayStart, accountLimit } = require("../src/lib/bulk/policy");
 const { MailService }=require("../src/services/MailService");
-const { editAccount }=require("../src/services/SmtpService");
+const { editAccount, assignCategorySender, activeSenders }=require("../src/services/SmtpService");
 const { SYSTEM_SMTP_ROLE }=require("../src/lib/integrations/smtp-assignment");
 let received = 0,
   spam = false,
@@ -114,7 +114,11 @@ async function main() {
   }
   await prisma.businessCategory.update({where:{id:category.id},data:{smtpAccountId:accounts[1]}});
   const otherCategory=await prisma.businessCategory.create({data:{name:"Fixture B",slug:"fixture-b",formType:"SHORT",smtpAccountId:accounts[0]}});
-  await assert.rejects(prisma.businessCategory.update({where:{id:otherCategory.id},data:{smtpAccountId:accounts[1]}}));
+  await prisma.$transaction(tx=>assignCategorySender(tx,otherCategory.id,accounts[1],actor.id));
+  assert.equal((await activeSenders(category.id))[0].id,accounts[1]);
+  assert.equal((await activeSenders(otherCategory.id))[0].id,accounts[1]);
+  await prisma.$transaction(tx=>assignCategorySender(tx,otherCategory.id,accounts[0],actor.id));
+  assert.equal((await activeSenders(category.id))[0].id,accounts[1]);
   const vacant=await prisma.businessCategory.create({data:{name:"Fixture C",slug:"fixture-c",formType:"SHORT"}});
   const entered={assignment:category.id,name:"Fixture",fromName:"Fixture",fromEmail:"new@example.invalid",
     host:"127.0.0.1",port:String(smtp.server.address().port),security:"NONE",username:"fixture-new",password:randomUUID(),dailyLimit:"20",dkimSelector:"",replyTo:""};

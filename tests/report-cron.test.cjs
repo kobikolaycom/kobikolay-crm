@@ -8,6 +8,7 @@ test("report scheduling runs only with a configured and matching secret", async 
     "next/server": { NextResponse: Response },
     "@/services/ReportService": { ReportService: {} },
     "@/services/report-export": {},
+    "@/services/activity-notifications": {},
     "@/services/daily-report-delivery": {},
     "@/lib/crm-reset-maintenance": { crmResetPaused: async () => { checks++; return true; } },
   });
@@ -37,6 +38,7 @@ test("a demo request cannot turn into a normal periodic distribution", async t =
     "next/server":{NextResponse:Response},
     "@/lib/crm-reset-maintenance":{crmResetPaused:async()=>false},
     "@/services/report-export":{removeExpiredReportExports:async()=>{}},
+    "@/services/activity-notifications":{recoverActivityNotifications:async()=>calls.push(["recover-notifications"])},
     "@/services/daily-report-delivery":{
       sendDailyReportTest:async email=>{calls.push(["daily-test",email]);return {success:true};},
       scheduleDailyReports:async()=>calls.push(["schedule"]),
@@ -53,5 +55,5 @@ test("a demo request cannot turn into a normal periodic distribution", async t =
   assert.equal((await run("type=weekly&test=true&email=admin@example.invalid")).status,200);
   assert.equal((await run("type=daily")).status,200);
   assert.equal((await run("type=weekly")).status,200);
-  assert.deepEqual(calls,[["daily-test",undefined],["weekly","admin@example.invalid"],["schedule"],["weekly-real"]]);
+  assert.deepEqual(calls,[["daily-test",undefined],["weekly","admin@example.invalid"],["schedule"],["recover-notifications"],["weekly-real"]]);
 });

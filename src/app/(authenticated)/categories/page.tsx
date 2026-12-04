@@ -10,9 +10,10 @@ export default async function CategoriesPage() {
   const actor = await agencyActor();
   if (!actor?.canView) return <p role="alert" className="p-6">Kategorileri görüntüleme yetkiniz yok.</p>;
   const permissions = categoryManagementPermissions(actor);
-  const [categories, unassignedCount] = await Promise.all([
+  const [categories, unassignedCount, senderAccounts] = await Promise.all([
     BusinessCategoryService.list(actor.allowedCategoryIds),
     permissions.migrate ? prisma.agency.count({ where: { categoryId: null, status: { not: "DELETED" } } }) : null,
+    actor.canManageBulkSettings ? prisma.smtpAccount.findMany({where:{systemRole:null},select:{id:true,name:true,fromEmail:true,active:true},orderBy:[{name:"asc"},{id:"asc"}]}) : [],
   ]);
 
   return (
@@ -21,7 +22,7 @@ export default async function CategoriesPage() {
         title="Kategoriler" 
         description="Sistemdeki işletme kategorilerini (Acenteler, Oteller vb.) yönetin." 
       />
-      <CategoriesClient initialCategories={categories} permissions={permissions} unassignedCount={unassignedCount} />
+      <CategoriesClient initialCategories={categories.map(category=>({...category,notificationEmail:actor.canManageBulkSettings?category.notificationEmail:null}))} permissions={permissions} unassignedCount={unassignedCount} canManageSender={actor.canManageBulkSettings} senderAccounts={senderAccounts} />
     </div>
   );
 }
