@@ -7,8 +7,8 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   try {
     const query = new URL(request.url).searchParams;
-    const { category } = await requireReportCategory(apiCategoryParameter(query));
+    const { access, category } = await requireReportCategory(apiCategoryParameter(query));
     if (query.get("section") === "mailing") return reportJson(await categoryMailingStatus(category.id));
-    return reportJson({ category, ...(await getDashboardReport(category.id)) });
+    return reportJson({ category, ...(await getDashboardReport(category.id, undefined, access.taskOwnerId)) });
   } catch (error) { return reportApiError(error); }
 }

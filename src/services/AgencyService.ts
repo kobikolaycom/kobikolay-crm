@@ -2,6 +2,7 @@ import prisma from "@/lib/prisma";
 import { AgencyCreateSchema, AgencyUpdateSchema } from "@/lib/validations";
 import { AgencyWithRelations } from "@/types";
 import { listCategoryAgencies, exportCategoryAgencies, categoryDistricts, categoryFilterOptions } from "./agency-list";
+import { visibleActivities } from "@/lib/task-scope";
 
 /**
  * The Bridge: Agency Service
@@ -18,7 +19,7 @@ export class AgencyService {
   /**
    * Retrieves a single agency by ID.
    */
-  static async getById(id: string): Promise<AgencyWithRelations | null> {
+  static async getById(id: string, ownerId?: string): Promise<AgencyWithRelations | null> {
     return prisma.agency.findUnique({
       where: { id },
       include: {
@@ -28,6 +29,7 @@ export class AgencyService {
         offers: { orderBy: { createdAt: "desc" } },
         mailLogs: { orderBy: [{ createdAt: "desc" }, { id: "desc" }], include: { delivery: { select: { accountName: true, fromEmail: true } } } },
         activities: {
+          where: visibleActivities(ownerId),
           include: {
             creator: { select: { id: true, name: true, role: { select: { name: true } } } },
             assignedTo: { select: { id: true, name: true, role: { select: { name: true } } } }

@@ -45,7 +45,8 @@ async function dayStaff(tx: Tx, { from, until }: Period) {
     ), people AS (
       -- Include authorized active staff with zero activity, plus actual authors of historical events.
       SELECT c.id AS category_id,u.id AS person FROM users u JOIN roles r ON r.id=u.role_id JOIN business_categories c
-        ON (r.name='Super Admin' OR r.report_all_categories OR c.id=ANY(r.report_category_ids))
+        ON (r.name='Super Admin' OR ((r.report_all_categories OR c.id=ANY(r.report_category_ids))
+          AND (u.category_all_categories OR c.id=ANY(u.category_ids))))
       WHERE u.is_active
       UNION SELECT category_id,person FROM mail_totals
       UNION SELECT category_id,person FROM call_totals

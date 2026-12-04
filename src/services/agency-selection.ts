@@ -19,7 +19,7 @@ export async function resolveSelection(actor: AgencyActor, categoryId: string, r
   const filters = parseAgencyListParams(params,categoryId);
   const dateError = validateAgencyScope(filters);
   if (dateError) throw new AgencyAccessError(400,dateError);
-  const ids = await resolveAgencyIds({ ...filters,allowedCategoryIds:actor.allowedCategoryIds },
+  const ids = await resolveAgencyIds({ ...filters,allowedCategoryIds:actor.allowedCategoryIds,taskOwnerId:actor.taskOwnerId },
     selection.mode === "ids" ? selection.ids : undefined,selection.excluded,db);
   return { ids, filters, missing: selection.mode === "ids" ? new Set(selection.ids).size - ids.length : 0 };
 }

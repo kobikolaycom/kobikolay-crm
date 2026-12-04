@@ -1,7 +1,7 @@
 import { importByteLimit } from "@/lib/excel-transfer";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import prisma from "@/lib/prisma";
+import { categoryAssignees } from "@/services/category-assignees";
 import { agencyActor,allowedAgencyCategories } from "@/lib/agency-access";
 import { validateAgencyDates,validateAgencyFilters,parseAgencyListParams } from "@/lib/agency-list-params";
 import { normalizeAgencyPreferences } from "@/lib/agency-workspace-preferences";
@@ -33,9 +33,9 @@ export default async function AgentsPage({ searchParams }:{searchParams:Promise<
     return <div className="p-6 space-y-3"><h1 className="text-xl font-semibold">İşletmeler</h1><p role="alert">{error}</p><Link className="underline" href={"/agents?"+params}>{invalidDate?"Tarih filtrelerini temizle":"Öncelik filtresini temizle"}</Link></div>;
   }
   const [list,options,users]=await Promise.all([
-    listCategoryAgencies({...filters,allowedCategoryIds:actor.allowedCategoryIds}),
-    categoryFilterOptions(categoryId,filters.btkZone,filters.province,actor.allowedCategoryIds),
-    actor.canEdit ? prisma.user.findMany({where:{isActive:true},select:{id:true,name:true,email:true},orderBy:[{name:"asc"},{id:"asc"}]}) : [],
+    listCategoryAgencies({...filters,allowedCategoryIds:actor.allowedCategoryIds,taskOwnerId:actor.taskOwnerId}),
+    categoryFilterOptions(categoryId,filters.btkZone,filters.province,actor.allowedCategoryIds,actor.taskOwnerId),
+    actor.canEdit ? categoryAssignees(categoryId) : [],
   ]);
   const {canEdit,canImport,canExport,canDelete,canMail}=actor;
   return <AgentsTableClient key={categoryId} importLimit={importByteLimit(process.env)} list={list} categories={categories} filters={filters}

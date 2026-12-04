@@ -1,5 +1,7 @@
 import { z } from "zod";
 import prisma from "@/lib/prisma";
+import { ownedTasks } from "@/lib/task-scope";
+import { requireCategoryAssignee } from "@/services/category-assignees";
 import { agencyCategory, requireAgencyActor, requireAgencyMembership, AgencyAccessError } from "@/lib/agency-access";
 import { agencyApiError,agencyJson } from "@/lib/agency-api";
 import { requireCrmWrites } from "@/lib/crm-reset-maintenance";
@@ -111,11 +113,10 @@ export async function POST(request:Request) {
     } else if (data.action==="followup") {
       const dateError=getAgencyDateError(data.date);
       if (dateError) throw new AgencyAccessError(400,dateError);
-      if (data.assignedToId && !await prisma.user.findFirst({where:{id:data.assignedToId,isActive:true},select:{id:true}}))
-        throw new AgencyAccessError(400,"Etkin temsilci seçin.");
+      await requireCategoryAssignee(data.categoryId,data.assignedToId||actor.id);
       await ActivityService.createActivity(data.agencyId,"SELF_REMINDER",data.content,istanbulDateOnly(data.date),actor.id,data.assignedToId||actor.id);
     } else if (data.action==="complete") {
-      const updated=await prisma.activity.updateMany({where:{id:data.taskId,agencyId:data.agencyId,status:"PENDING",type:{in:["SELF_REMINDER","TASK_ASSIGNMENT"]}},
+      const updated=await prisma.activity.updateMany({where:{id:data.taskId,agencyId:data.agencyId,status:"PENDING",type:{in:["SELF_REMINDER","TASK_ASSIGNMENT"]},...ownedTasks(actor.taskOwnerId)},
         data:{status:"COMPLETED"}});
       if (!updated.count) throw new AgencyAccessError(409,"Bekleyen takip bulunamadı.");
     }

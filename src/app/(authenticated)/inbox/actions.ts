@@ -7,6 +7,8 @@ import { ConversationService } from "@/services/ConversationService";
 import { businessCategoryOrder } from "@/services/BusinessCategoryService";
 import { revalidatePath } from "next/cache";
 import prisma from "@/lib/prisma";
+import { requireAgencyActor, requireAgencyMembership } from "@/lib/agency-access";
+import { visibleActivities } from "@/lib/task-scope";
 import type { ChannelType, ConversationStatus } from "@prisma/client";
 
 function inboxSession() {
@@ -166,8 +168,9 @@ export async function sendDirectEmailAction(
 export async function getSectorsAction() {
   const session = await inboxSession();
   if (!session?.user) throw new Error("Yetkisiz erişim");
-
+  const actor=await requireAgencyActor();
   return prisma.businessCategory.findMany({
+    where:actor.allowedCategoryIds===undefined?{}:{id:{in:actor.allowedCategoryIds}},
     select: { id: true, name: true },
     orderBy: businessCategoryOrder,
   });
@@ -176,6 +179,8 @@ export async function getSectorsAction() {
 export async function getAgencyConversationNotesAction(agencyId: string) {
   const session = await inboxSession();
   if (!session?.user) throw new Error("Yetkisiz erişim");
+  const actor = await requireAgencyActor();
+  await requireAgencyMembership(actor, agencyId);
 
   // Get Manual Note Conversations
   const notes = await prisma.conversation.findMany({
@@ -189,7 +194,7 @@ export async function getAgencyConversationNotesAction(agencyId: string) {
 
   // Get Activities (Call logs, assignments, etc)
   const activities = await prisma.activity.findMany({
-    where: { agencyId },
+    where: { agencyId, ...visibleActivities(actor.taskOwnerId) },
     include: {
       creator: { select: { name: true } },
     },

@@ -13,11 +13,13 @@ import { requireCrmWrites } from "@/lib/crm-reset-maintenance";
 import { istanbulDateOnly } from "@/lib/turkey-date";
 import { addWorkspaceNote,attachWorkspaceBusiness } from "@/services/BusinessWorkspaceService";
 import { ensureBusinessForAgency,lockBusinessIdentities,writeSharedBusiness } from "@/services/BusinessIdentityService";
+import { ownedTasks } from "@/lib/task-scope";
+import { categoryAssignees, requireCategoryAssignee } from "@/services/category-assignees";
 
 export async function getAgencyDetailAction(id: string) {
   const actor=await requireAgencyActor();
   await requireAgencyMembership(actor,id);
-  return AgencyService.getById(id);
+  return AgencyService.getById(id, actor.taskOwnerId);
 }
 
 export async function createActivityAction(data: {
@@ -29,14 +31,14 @@ export async function createActivityAction(data: {
   callStatus?: CallStatus;
 }) {
   const actor=await requireAgencyActor("canEdit");
-  await requireAgencyMembership(actor,data.agencyId);
+  const membership=await requireAgencyMembership(actor,data.agencyId);
   await requireCrmWrites();
   if (!Object.hasOwn(ActivityType,data.type) || (data.callStatus && !Object.hasOwn(CallStatus,data.callStatus)) ||
       typeof data.content !== "string" || data.content.length > 8000 || !data.content.trim()) {
     throw new Error("Geçerli işlem türü, sonuç ve açıklama girin.");
   }
-  if (data.assignedToId && !await prisma.user.findFirst({where:{id:data.assignedToId,isActive:true},select:{id:true}}))
-    throw new Error("Etkin temsilci seçin.");
+  if (!membership.categoryId) throw new Error("Önce kategoriye ekleyin.");
+  if (data.type !== "CALL_LOG") await requireCategoryAssignee(membership.categoryId,data.assignedToId||actor.id);
 
   const result = await ActivityService.createActivity(
     data.agencyId,
@@ -44,7 +46,7 @@ export async function createActivityAction(data: {
     data.content,
     data.dueDate ? istanbulDateOnly(data.dueDate) : undefined,
     actor.id,
-    data.assignedToId || actor.id,
+    data.type === "CALL_LOG" ? actor.id : data.assignedToId || actor.id,
     data.callStatus
   );
 
@@ -56,7 +58,7 @@ export async function completeTaskAction(taskId: string, agencyId: string, compl
   const actor=await requireAgencyActor("canEdit");
   await requireAgencyMembership(actor,agencyId);
   await requireCrmWrites();
-  const result=await prisma.activity.updateMany({where:{id:taskId,agencyId,status:"PENDING",type:{in:["TASK_ASSIGNMENT","SELF_REMINDER"]}},data:{status:"COMPLETED",completionNote:completionNote||null}});
+  const result=await prisma.activity.updateMany({where:{id:taskId,agencyId,status:"PENDING",type:{in:["TASK_ASSIGNMENT","SELF_REMINDER"]},...ownedTasks(actor.taskOwnerId)},data:{status:"COMPLETED",completionNote:completionNote||null}});
   if (!result.count) throw new Error("Görev bulunamadı.");
   revalidatePath(`/agents/${agencyId}`);
 }
@@ -99,14 +101,11 @@ export async function updateAgencyAuthorizedPersonAction(id: string, name: strin
 }
 
 
-export async function getActiveUsersForAssignAction() {
-  await requireAgencyActor("canEdit");
-
-  return prisma.user.findMany({
-    where: { isActive: true },
-    select: { id: true, name: true },
-    orderBy: { name: "asc" },
-  });
+export async function getActiveUsersForAssignAction(agencyId: string) {
+  const actor=await requireAgencyActor("canEdit");
+  const membership=await requireAgencyMembership(actor,agencyId);
+  if(!membership.categoryId)return [];
+  return (await categoryAssignees(membership.categoryId)).map(({id,name})=>({id,name}));
 }
 
 // ─── Omnichannel Hub Actions ───

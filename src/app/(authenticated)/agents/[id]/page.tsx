@@ -22,7 +22,7 @@ export default async function AgencyDetailPage({ params }: PageProps) {
     if (error instanceof AgencyAccessError) notFound();
     throw error;
   }
-  const agency = await AgencyService.getById(id);
+  const agency = await AgencyService.getById(id, actor.taskOwnerId);
 
   if (!agency) notFound();
 

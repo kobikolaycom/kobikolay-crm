@@ -1,4 +1,5 @@
 import { messagingEnabled } from "@/lib/messaging";
+import { visibleActivitySql, ownedTaskSql } from "@/lib/task-scope";
 import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
 import { emptyReportFilters, REPORT_PAGE_SIZE, reportPeriodStart, istanbulToday, requireCategoryParameter, type ReportFilters, type HistoryParams, type OperationType } from "@/lib/report-params";
@@ -30,7 +31,7 @@ function scope(categoryId: string, representativeId = "all") {
   )`;
 }
 
-function eventKeys(categoryId: string, filters: ReportFilters, now: Date) {
+function eventKeys(categoryId: string, filters: ReportFilters, now: Date, ownerId?: string) {
   const since = reportPeriodStart(filters.period, now);
   const until = new Date(istanbulToday(now).getTime() + 86400000);
   // Prisma sends Date parameters as timestamptz; CRM event columns store UTC timestamps without a time zone.
@@ -41,7 +42,7 @@ function eventKeys(categoryId: string, filters: ReportFilters, now: Date) {
   if (filters.type === "all" || ["CALL_LOG", "TASK_ASSIGNMENT", "SELF_REMINDER"].includes(filters.type)) {
     branches.push(sql`SELECT v.id, 'activity'::text AS source, v.type::text AS kind, v.agency_id, v.created_at
       FROM public.activities v JOIN scoped b ON b.id = v.agency_id WHERE TRUE
-      ${filters.type === "all" ? empty : sql`AND v.type = ${filters.type}::"ActivityType"`} ${time("v")}`);
+      ${filters.type === "all" ? empty : sql`AND v.type = ${filters.type}::"ActivityType"`} ${visibleActivitySql(ownerId)} ${time("v")}`);
   }
   if (filters.type === "all" || filters.type === "MANUAL_NOTE") {
     branches.push(sql`SELECT n.id, 'note'::text, 'MANUAL_NOTE'::text, n.agency_id, n.created_at
@@ -84,11 +85,11 @@ const hydrate = sql`SELECT k.id, k.source, k.kind AS type, ${dateString(sql`k.cr
   LEFT JOIN public.users rep ON rep.id = b.representative_id
   LEFT JOIN LATERAL (SELECT province FROM public.contacts WHERE agency_id = b.id ORDER BY created_at, id LIMIT 1) primary_contact ON TRUE`;
 
-export async function getOperationPage(categoryId: string, filters: HistoryParams, db: ReadDb = prisma, take = REPORT_PAGE_SIZE, now = new Date()) {
+export async function getOperationPage(categoryId: string, filters: HistoryParams, db: ReadDb = prisma, take = REPORT_PAGE_SIZE, now = new Date(), ownerId?: string) {
   const requested = Math.min(Math.max(1, filters.page), 1_000_000_000);
   const limit = Math.min(Math.max(1, take), 2000);
   const [result] = await db.$queryRaw<{ total: number; page: number; rows: OperationRow[] }[]>(sql`
-    ${eventKeys(categoryId, filters, now)}, totals AS (SELECT count(*)::int AS total FROM event_keys),
+    ${eventKeys(categoryId, filters, now, ownerId)}, totals AS (SELECT count(*)::int AS total FROM event_keys),
     paging AS (SELECT total, CASE WHEN ${requested}::bigint <= GREATEST(1, ceil(total::numeric / ${limit}::int)) THEN ${requested}::int ELSE 1 END AS page FROM totals),
     selected AS (SELECT * FROM event_keys ORDER BY created_at DESC, source DESC, id DESC LIMIT ${limit}::int OFFSET ((SELECT page FROM paging)::bigint - 1) * ${limit}::int),
     hydrated AS (${hydrate})
@@ -104,11 +105,11 @@ export async function getRepresentativeOptions(categoryId: string, db: ReadDb = 
   `);
 }
 
-export async function getDashboardStats(categoryId: string, db: ReadDb = prisma): Promise<DashboardStats> {
+export async function getDashboardStats(categoryId: string, db: ReadDb = prisma, ownerId?: string): Promise<DashboardStats> {
   const [stats] = await db.$queryRaw<DashboardStats[]>(sql`WITH ${scope(categoryId)} SELECT
     (SELECT count(*)::int FROM scoped) AS "totalAgencies",
     ${messagingEnabled ? sql`(SELECT count(*)::int FROM public.conversations c JOIN scoped b ON b.id = c.agency_id WHERE c.status = 'OPEN' AND c.channel_type <> 'MANUAL_NOTE' AND EXISTS (SELECT 1 FROM public.conversation_messages m WHERE m.conversation_id = c.id)) AS "activeConversations",` : empty}
-    (SELECT count(*)::int FROM public.activities v JOIN scoped b ON b.id = v.agency_id WHERE v.status = 'PENDING' AND v.type IN ('TASK_ASSIGNMENT','SELF_REMINDER')) AS "pendingTasks",
+    (SELECT count(*)::int FROM public.activities v JOIN scoped b ON b.id = v.agency_id WHERE v.status = 'PENDING' AND v.type IN ('TASK_ASSIGNMENT','SELF_REMINDER') ${ownedTaskSql(ownerId)}) AS "pendingTasks",
     ((SELECT count(*)::int FROM public.mail_logs m JOIN scoped b ON b.id = m.agency_id WHERE m.status = 'SENT') +
       (SELECT count(*)::int FROM public.campaign_logs l JOIN scoped b ON b.id = l.agency_id WHERE l.status = 'SENT')) AS "sentPromotions",
     (SELECT count(*)::int FROM public.activities v JOIN scoped b ON b.id = v.agency_id WHERE v.type = 'CALL_LOG') AS "totalCalls"
@@ -131,20 +132,20 @@ async function recentConversations(categoryId: string, db: ReadDb) {
 }
 
 export interface ReportTask { id: string; agencyId: string; companyName: string; type: string; content: string; dueDate: string | null; assignedName: string | null }
-async function pendingTasks(categoryId: string, db: ReadDb) {
+async function pendingTasks(categoryId: string, db: ReadDb, ownerId?: string) {
   return db.$queryRaw<ReportTask[]>(sql`WITH ${scope(categoryId)} SELECT v.id, b.id AS "agencyId", b.company_name AS "companyName",
     v.type::text AS type, v.content, ${dateString(sql`v.due_date`)} AS "dueDate", u.name AS "assignedName"
     FROM public.activities v JOIN scoped b ON b.id = v.agency_id JOIN public.users u ON u.id = v.assigned_to_id
-    WHERE v.status = 'PENDING' AND v.type IN ('TASK_ASSIGNMENT','SELF_REMINDER')
+    WHERE v.status = 'PENDING' AND v.type IN ('TASK_ASSIGNMENT','SELF_REMINDER') ${ownedTaskSql(ownerId)}
     ORDER BY v.due_date ASC NULLS LAST, v.created_at DESC, v.id DESC LIMIT 30`);
 }
 
-export async function getDashboardReport(categoryId: string, db: ReadDb = prisma) {
+export async function getDashboardReport(categoryId: string, db: ReadDb = prisma, ownerId?: string) {
   // Each query is independently category-bound. Bounded lists never affect the exact counters.
   const [stats, recentOperations, conversations, tasks] = await Promise.all([
-    getDashboardStats(categoryId, db),
-    getOperationPage(categoryId, { ...emptyReportFilters, page: 1 }, db, 10),
-    messagingEnabled ? recentConversations(categoryId, db) : undefined, pendingTasks(categoryId, db),
+    getDashboardStats(categoryId, db, ownerId),
+    getOperationPage(categoryId, { ...emptyReportFilters, page: 1 }, db, 10, undefined, ownerId),
+    messagingEnabled ? recentConversations(categoryId, db) : undefined, pendingTasks(categoryId, db, ownerId),
   ]);
   return { stats, recentOperations: recentOperations.rows, totalOperations: recentOperations.total, conversations, tasks };
 }

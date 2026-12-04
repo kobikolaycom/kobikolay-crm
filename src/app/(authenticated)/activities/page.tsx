@@ -18,11 +18,11 @@ export default async function ActivitiesPage({ searchParams }: { searchParams: P
   const { access, categories, selected, notice } = await reportPageSelection(params.kategori, "activities", params.kategoriDurum === "erisim");
   const title = <PageHeader title="İşlem Geçmişi" description="Seçili kategorideki çağrılar, notlar, görevler, hatırlatıcılar ve e-postalar." />;
   const picker = <CategorySelector categories={categories} selectedId={selected?.id} path="/activities" notice={notice} />;
-  if (!selected) return <div className="min-w-0 space-y-5 p-4 md:p-6 xl:p-8">{title}{picker}<div role="status" className="rounded-2xl border bg-white p-8 xl:p-12 text-center text-muted-foreground">Devam etmek için bir kategori seçin</div></div>;
+  if (!selected || !access) return <div className="min-w-0 space-y-5 p-4 md:p-6 xl:p-8">{title}{picker}<div role="status" className="rounded-2xl border bg-white p-8 xl:p-12 text-center text-muted-foreground">Devam etmek için bir kategori seçin</div></div>;
 
   const filters = parseHistoryParams(params);
   const [history, representatives, mailing] = await Promise.all([
-    getOperationPage(selected.id, filters), getRepresentativeOptions(selected.id), categoryMailingStatus(selected.id),
+    getOperationPage(selected.id, filters, undefined, undefined, undefined, access.taskOwnerId), getRepresentativeOptions(selected.id), categoryMailingStatus(selected.id),
   ]);
   const isFiltered = filters.period !== "all" || filters.type !== "all" || filters.representativeId !== "all";
   const exportFilters = { period: filters.period, type: filters.type, representativeId: filters.representativeId };

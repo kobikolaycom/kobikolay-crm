@@ -6,12 +6,13 @@ import { editIntegration, readIntegration } from "@/services/IntegrationService"
 import { SystemSettingService } from "@/services/SystemSettingService";
 import { businessCategoryOrder } from "@/services/BusinessCategoryService";
 import { crmResetPaused, crmResetResponse } from "@/lib/crm-reset-maintenance";
+import { effectiveCategoryIds } from "@/lib/agency-role";
 
 async function authorize() {
   const id = (await auth())?.user?.id;
   if (!id) return Response.json({ error: "Oturum açmanız gerekiyor." }, { status: 401 });
-  const user=await prisma.user.findFirst({where:{id,isActive:true},select:{id:true,role:{select:{name:true,permissions:true}}}});
-  if (!user || (user.role.name !== "Super Admin" && !user.role.permissions.includes("*"))) {
+  const user=await prisma.user.findFirst({where:{id,isActive:true},select:{id:true,categoryAllCategories:true,categoryIds:true,role:{select:{name:true,permissions:true,reportAllCategories:true,reportCategoryIds:true}}}});
+  if (!user || effectiveCategoryIds(user.role,user)!==undefined || (user.role.name !== "Super Admin" && !user.role.permissions.includes("*"))) {
     return Response.json({ error: "Entegrasyon yönetim yetkiniz yok." }, { status: 403 });
   }
   return {id:user.id,role:user.role.name};

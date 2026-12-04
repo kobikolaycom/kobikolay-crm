@@ -5,11 +5,26 @@ import { staffPasswordSchema, passwordLengthMessage } from "@/lib/validations";
 import bcrypt from "bcryptjs";
 import { revalidatePath } from "next/cache";
 import { requireUserManager, type ReportAccess } from "@/lib/report-access";
+import { z } from "zod";
+
+const categoryScopeSchema = z.object({ categoryAllCategories:z.boolean(), categoryIds:z.array(z.string().min(1).max(200)).max(1000) });
+type UserCategoryInput = z.infer<typeof categoryScopeSchema>;
 
 async function assertAssignableRole(actor: ReportAccess, roleId: string) {
-  const role = await prisma.role.findUnique({ where: { id: roleId }, select: { name: true, permissions: true } });
+  const role = await prisma.role.findUnique({ where: { id: roleId }, select: { name: true, permissions: true, reportAllCategories:true, reportCategoryIds:true } });
   if (!role) throw new Error("Rol bulunamadı.");
   if (!actor.isAdmin && (role.name === "Super Admin" || role.permissions.includes("*"))) throw new Error("Tam yetkili rol atama izniniz yok.");
+  return role;
+}
+
+async function validateCategoryScope(role: Awaited<ReturnType<typeof assertAssignableRole>>, data: UserCategoryInput) {
+  const parsed=categoryScopeSchema.safeParse(data);
+  if (!parsed.success) throw new Error("Geçerli bir kategori erişim seçimi yapın.");
+  if (role.name === "Super Admin" || parsed.data.categoryAllCategories) return { categoryAllCategories:true, categoryIds:[] };
+  const ids=[...new Set(parsed.data.categoryIds)];
+  if (!role.reportAllCategories && ids.some(id=>!role.reportCategoryIds.includes(id))) throw new Error("Bu kategori seçili rolün erişimi dışında.");
+  if (ids.length && await prisma.businessCategory.count({where:{id:{in:ids}}})!==ids.length) throw new Error("Seçilen kategorilerden biri artık mevcut değil.");
+  return { categoryAllCategories:false, categoryIds:ids };
 }
 async function assertManagedUser(actor: ReportAccess, userId: string) {
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { id: true, roleId: true } });
@@ -17,14 +32,15 @@ async function assertManagedUser(actor: ReportAccess, userId: string) {
   await assertAssignableRole(actor, user.roleId);
 }
 
-export async function createUserAction(data: {
+export async function createUserAction(data: UserCategoryInput & {
   name: string;
   email: string;
   password: string;
   roleId: string;
 }) {
   const actor = await requireUserManager();
-  await assertAssignableRole(actor, data.roleId);
+  const role=await assertAssignableRole(actor, data.roleId);
+  const scope=await validateCategoryScope(role,data);
 
   if (!staffPasswordSchema.safeParse(data.password).success) throw new Error(passwordLengthMessage);
 
@@ -42,6 +58,7 @@ export async function createUserAction(data: {
       email: data.email,
       password: hashedPassword,
       roleId: data.roleId,
+      ...scope,
       isActive: true,
     },
   });
@@ -50,10 +67,11 @@ export async function createUserAction(data: {
   return { success: true };
 }
 
-export async function updateUserAction(userId: string, data: { name: string; email: string; roleId: string }) {
+export async function updateUserAction(userId: string, data: UserCategoryInput & { name: string; email: string; roleId: string }) {
   const actor = await requireUserManager();
   await assertManagedUser(actor, userId);
-  await assertAssignableRole(actor, data.roleId);
+  const role=await assertAssignableRole(actor, data.roleId);
+  const scope=await validateCategoryScope(role,data);
 
   const existing = await prisma.user.findUnique({ where: { email: data.email } });
   if (existing && existing.id !== userId) {
@@ -66,6 +84,7 @@ export async function updateUserAction(userId: string, data: { name: string; ema
       name: data.name,
       email: data.email,
       roleId: data.roleId,
+      ...scope,
     },
   });
 

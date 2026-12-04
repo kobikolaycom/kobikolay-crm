@@ -49,10 +49,16 @@ async function inspectSchema(db) {
         FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum
         WHERE a.attrelid=to_regclass('public.bulk_policy') AND a.attname='endMinute' AND a.attnum>0 AND NOT a.attisdropped),'missing') AS end_minute,
       COALESCE((SELECT CASE WHEN contype='c' AND convalidated AND pg_get_constraintdef(oid) LIKE '%startMinute%' AND pg_get_constraintdef(oid) LIKE '%endMinute%' THEN 'ready' ELSE 'unexpected' END
-        FROM pg_constraint WHERE conrelid=to_regclass('public.bulk_policy') AND conname='bulk_policy_mailing_window_check'),'missing') AS mailing_window`;
+        FROM pg_constraint WHERE conrelid=to_regclass('public.bulk_policy') AND conname='bulk_policy_mailing_window_check'),'missing') AS mailing_window,
+      COALESCE((SELECT CASE WHEN a.atttypid='boolean'::regtype AND a.attnotnull AND pg_get_expr(d.adbin,d.adrelid)='true' THEN 'ready' ELSE 'unexpected' END
+        FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum
+        WHERE a.attrelid=to_regclass('public.users') AND a.attname='category_all_categories' AND a.attnum>0 AND NOT a.attisdropped),'missing') AS staff_all_categories,
+      COALESCE((SELECT CASE WHEN a.atttypid='text[]'::regtype AND a.attnotnull AND pg_get_expr(d.adbin,d.adrelid) IN ('ARRAY[]::text[]','''{}''::text[]') THEN 'ready' ELSE 'unexpected' END
+        FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum
+        WHERE a.attrelid=to_regclass('public.users') AND a.attname='category_ids' AND a.attnum>0 AND NOT a.attisdropped),'missing') AS staff_category_ids`;
   const states = [row?.identity_index, row?.instagram_column, row?.category_sender, row?.system_sender,
     row?.category_sender_unique, row?.system_sender_unique, row?.sender_fk, row?.system_role_check,
-    row?.start_minute, row?.end_minute, row?.mailing_window];
+    row?.start_minute, row?.end_minute, row?.mailing_window, row?.staff_all_categories, row?.staff_category_ids];
   if (states.some(state => state !== "ready" && state !== "missing")) {
     throw new Error("Unexpected CRM migration schema");
   }

@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ResponsiveSelect } from "@/components/ui/responsive-select";
+import { effectiveCategoryIds } from "@/lib/agency-role";
 import {
   Dialog,
   DialogContent,
@@ -32,17 +33,18 @@ import {
   updateUserPasswordAction,
 } from "./actions";
 
-type StaffRole = Pick<import("@prisma/client").Role, "id" | "name" | "description">;
+type StaffRole = Pick<import("@prisma/client").Role, "id" | "name" | "description" | "permissions" | "reportAllCategories" | "reportCategoryIds">;
 type StaffUser = Pick<import("@prisma/client").User,
-  "id" | "name" | "email" | "isActive" | "roleId"
+  "id" | "name" | "email" | "isActive" | "roleId" | "categoryAllCategories" | "categoryIds"
 > & { createdAt: string; role: StaffRole | null };
 
 interface UsersClientProps {
   users: StaffUser[];
   roles: StaffRole[];
+  categories:{id:string;name:string}[];
 }
 
-export function UsersClient({ users, roles }: UsersClientProps) {
+export function UsersClient({ users, roles, categories }: UsersClientProps) {
   const router = useRouter();
   const {pending:isPending,run:startTransition,lock}=useLockedTransition(()=>toast.error("Bağlantı yok. Girdiğiniz bilgiler korundu. Tekrar deneyin."));
 
@@ -54,6 +56,19 @@ export function UsersClient({ users, roles }: UsersClientProps) {
   const [newEmail, setNewEmail] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [newRoleId, setNewRoleId] = useState("");
+  const [allCategories,setAllCategories]=useState(false);
+  const [categoryIds,setCategoryIds]=useState<string[]>([]);
+  const selectedRole=roles.find(role=>role.id===newRoleId);
+  const roleScope=selectedRole?effectiveCategoryIds(selectedRole):[];
+  const permittedCategories=categories.filter(category=>roleScope===undefined||roleScope.includes(category.id));
+  const isSuperAdmin=selectedRole?.name==="Super Admin";
+  const selectedCategoryIds=categoryIds.filter(id=>permittedCategories.some(category=>category.id===id));
+  const categorySummary=(user:StaffUser)=>{
+    if(!user.role)return "Kategori erişimi yok";
+    const ids=effectiveCategoryIds(user.role,user);
+    if(ids===undefined)return "Tüm kategoriler";
+    return categories.filter(category=>ids.includes(category.id)).map(category=>category.name).join(", ")||"Kategori erişimi yok";
+  };
   const [showPassword, setShowPassword] = useState(false);
 
   // Password reset dialog
@@ -74,6 +89,8 @@ export function UsersClient({ users, roles }: UsersClientProps) {
     setNewEmail("");
     setNewPassword("");
     setNewRoleId("");
+    setAllCategories(false);
+    setCategoryIds([]);
     setShowNewDialog(true);
   };
 
@@ -84,6 +101,8 @@ export function UsersClient({ users, roles }: UsersClientProps) {
     setNewEmail(user.email || "");
     setNewPassword(""); // Left empty for edit, meaning don't change if not provided
     setNewRoleId(user.roleId || "");
+    setAllCategories(user.categoryAllCategories);
+    setCategoryIds(user.categoryIds);
     setShowNewDialog(true);
   };
 
@@ -104,6 +123,8 @@ export function UsersClient({ users, roles }: UsersClientProps) {
             name: newName.trim(),
             email: newEmail.trim().toLowerCase(),
             roleId: newRoleId,
+            categoryAllCategories: isSuperAdmin||allCategories,
+            categoryIds: selectedCategoryIds,
           });
           // Note: If they want to change password, they use the key icon separately
           toast.success("Personel güncellendi");
@@ -113,6 +134,8 @@ export function UsersClient({ users, roles }: UsersClientProps) {
             email: newEmail.trim().toLowerCase(),
             password: newPassword,
             roleId: newRoleId,
+            categoryAllCategories: isSuperAdmin||allCategories,
+            categoryIds: selectedCategoryIds,
           });
           toast.success("Personel başarıyla oluşturuldu");
         }
@@ -218,6 +241,7 @@ export function UsersClient({ users, roles }: UsersClientProps) {
                   <ShieldCheck size={10} /> {user.role?.name || "—"}
                 </Badge>
               </div>
+              <p className="mb-3 text-xs leading-relaxed text-slate-600 break-words"><strong>Kategoriler:</strong> {categorySummary(user)}</p>
               <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-3">
                 <Button variant="outline" size="sm" className="mr-auto" disabled={isPending} onClick={()=>handleToggleStatus(user.id)}>{user.isActive?"Pasif yap":"Aktif yap"}</Button>
                 <Button variant="ghost" size="icon" className="h-9 w-9 rounded-lg text-slate-500 hover:text-indigo-600" title="Düzenle" aria-label="Personeli düzenle" disabled={isPending} onClick={() => handleOpenEdit(user)}>
@@ -280,6 +304,7 @@ export function UsersClient({ users, roles }: UsersClientProps) {
                       <Badge variant="outline" className="gap-1 text-[10px]">
                         <ShieldCheck size={10} /> {user.role?.name || "—"}
                       </Badge>
+                      <p className="mt-1 max-w-64 break-words text-xs text-muted-foreground">{categorySummary(user)}</p>
                     </td>
                     <td className="px-6 py-4">
                       {user.isActive ? (
@@ -364,7 +389,7 @@ export function UsersClient({ users, roles }: UsersClientProps) {
 
       {/* New/Edit User Dialog */}
       <Dialog open={showNewDialog} onOpenChange={open=>{if(!lock.current)setShowNewDialog(open);}}>
-        <DialogContent className="sm:max-w-md rounded-2xl">
+        <DialogContent className="sm:max-w-lg rounded-2xl">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <UserPlus size={20} className="text-indigo-600" />
@@ -418,10 +443,29 @@ export function UsersClient({ users, roles }: UsersClientProps) {
             )}
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold text-slate-600">Rol *</Label>
-              <ResponsiveSelect label="Rol" value={newRoleId} onChange={setNewRoleId} required disabled={isPending}
+              <ResponsiveSelect label="Rol" value={newRoleId} onChange={id=>{setNewRoleId(id);const role=roles.find(r=>r.id===id);const allowed=role?effectiveCategoryIds(role):[];setCategoryIds(current=>allowed===undefined?current:current.filter(c=>allowed.includes(c)));}} required disabled={isPending}
                 className="w-full h-10 rounded-xl border px-3 text-sm"
                 choices={[{value:"",label:"Rol seçin"},...roles.map(role=>({value:role.id,label:role.name+(role.description?" — "+role.description:"")}))]}/>
             </div>
+            <fieldset disabled={isPending||!selectedRole||isSuperAdmin} className="rounded-xl border border-slate-200 p-3 space-y-2">
+              <legend className="px-1 text-sm font-semibold text-slate-700">Kategori erişimi</legend>
+              <p className="text-xs text-muted-foreground">Personel yalnızca belirtilen kategorileri görebilir. Rolün kategori yetkileri aşılmaz.</p>
+              <label className="flex min-h-11 items-center gap-3 rounded-lg bg-slate-50 px-3 text-sm font-medium cursor-pointer">
+                <input type="checkbox" className="size-5 accent-primary shrink-0" checked={!!isSuperAdmin||allCategories} onChange={e=>setAllCategories(e.target.checked)}/>
+                {roleScope===undefined?"Tüm kategoriler":"Rolün izin verdiği tüm kategoriler"}
+              </label>
+              <div className="max-h-52 overflow-y-auto space-y-1">
+                {categories.map(category=>{
+                  const allowed=roleScope===undefined||roleScope.includes(category.id);
+                  return <label key={category.id} className={`flex min-h-11 items-center gap-3 rounded-lg border px-3 text-sm ${allowed?"cursor-pointer":"text-slate-400 bg-slate-50"}`}>
+                    <input type="checkbox" className="size-5 accent-primary shrink-0" disabled={!allowed||allCategories||!!isSuperAdmin} checked={allowed&&(!!isSuperAdmin||allCategories||categoryIds.includes(category.id))} onChange={e=>setCategoryIds(ids=>e.target.checked?[...new Set([...ids,category.id])]:ids.filter(id=>id!==category.id))}/>
+                    <span className="min-w-0 break-words">{category.name}{!allowed&&<span className="block text-xs">Rolün izni yok</span>}</span>
+                  </label>;
+                })}
+                {!categories.length&&<p className="text-xs text-muted-foreground">Henüz kategori yok.</p>}
+              </div>
+              {!!selectedRole&&!allCategories&&!isSuperAdmin&&!selectedCategoryIds.length&&<p className="text-xs text-amber-700">Hiçbir kategori seçilmedi; bu personel işletme kategorisi göremez.</p>}
+            </fieldset>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowNewDialog(false)} disabled={isPending} className="rounded-xl">

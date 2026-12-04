@@ -47,6 +47,7 @@ export class ActivityService {
         await tx.activity.updateMany({
           where: {
             agencyId,
+            assignedToId: finalCreatorId,
             status: ActivityStatus.PENDING,
             id: { not: activity.id },
             type: { in: ["CALL_LOG", "SELF_REMINDER"] },  // Don't touch TASK_ASSIGNMENT

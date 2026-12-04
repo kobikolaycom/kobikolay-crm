@@ -35,6 +35,8 @@ export class UserService {
         createdAt: true,
         updatedAt: true,
         roleId: true,
+        categoryAllCategories: true,
+        categoryIds: true,
         role: true,
       },
       orderBy: {

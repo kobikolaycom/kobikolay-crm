@@ -5,6 +5,7 @@ import { auth } from "@/auth";
 import prisma from "@/lib/prisma";
 import { businessCategoryOrder } from "@/services/BusinessCategoryService";
 import { categoryParameter, requireCategoryParameter, ReportInputError, type ReportPageKind } from "@/lib/report-params";
+import { effectiveCategoryIds, activityOwnerScope } from "@/lib/agency-role";
 
 export class ReportAccessError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -13,23 +14,26 @@ export class ReportAccessError extends Error {
 export type ReportAccess = {
   userId: string; isAdmin: boolean; canView: boolean; canExport: boolean; canManageUsers: boolean;
   allCategories: boolean; categoryIds: string[];
+  taskOwnerId?: string;
 };
 
 // Read current membership from the database, not the JWT's login-time permissions.
 export async function reportAccessForUser(userId?: string): Promise<ReportAccess | null> {
   if (!userId) return null;
-  const identity = await prisma.user.findUnique({ where: { id: userId }, select: { id: true, isActive: true,
+  const identity = await prisma.user.findUnique({ where: { id: userId }, select: { id: true, isActive: true, categoryAllCategories:true, categoryIds:true,
     role: { select: { name: true, permissions: true, reportAllCategories: true, reportCategoryIds: true } } } });
   if (!identity?.isActive) return null;
   const role = identity.role;
   const admin = role.name === "Super Admin" || role.permissions.includes("*");
   const canView = admin || role.permissions.includes("agents:view") || role.permissions.includes("agents:edit");
+  const categoryIds = effectiveCategoryIds(role, identity);
   return {
     userId: identity.id, isAdmin: admin, canView,
     canExport: canView && (admin || role.permissions.includes("agents:export")),
-    canManageUsers: admin || role.permissions.includes("users:manage"),
-    allCategories: role.name === "Super Admin" || role.reportAllCategories,
-    categoryIds: role.reportCategoryIds,
+    canManageUsers: categoryIds === undefined && (admin || role.permissions.includes("users:manage")),
+    allCategories: categoryIds === undefined,
+    categoryIds: categoryIds ?? [],
+    taskOwnerId: activityOwnerScope(role, identity.id, identity),
   };
 }
 
