@@ -39,8 +39,8 @@ function CallBadge({status}:{status:string|null}){
   return <StateBadge tone={status==="REACHED"||status==="GOOD"?"green":status==="NO_ANSWER"||status==="BUSY"||status==="NORMAL"?"orange":status==="WRONG_NUMBER"||status==="BAD"?"red":"gray"}>{callLabels[status||"none"]||"Sonuç kaydedilmedi"}</StateBadge>;
 }
 
-export function AgencyTable({rows,columns,density,filters,total,page,pending,permissions,isSelected,onToggle,onPageToggle,onOpen,onBulk,onMail,onSort,onPage,onSize,onClearFilters,hasFilters}:
-  {rows:AgencyListRow[];columns:AgencyColumn[];density:"normal"|"compact";filters:AgencyListParams;total:number;page:number;pending:boolean;permissions:WorkspacePermissions;
+export function AgencyTable({rows,columns,density,filters,total,page,pending,permissions,showDocumentSort,isSelected,onToggle,onPageToggle,onOpen,onBulk,onMail,onSort,onPage,onSize,onClearFilters,hasFilters}:
+  {rows:AgencyListRow[];columns:AgencyColumn[];density:"normal"|"compact";filters:AgencyListParams;total:number;page:number;pending:boolean;permissions:WorkspacePermissions;showDocumentSort:boolean;
     isSelected:(id:string)=>boolean;onToggle:(id:string)=>void;onPageToggle:()=>void;onOpen:(row:AgencyListRow,element?:HTMLElement)=>void;
     onBulk:(kind:BulkKind,row:AgencyListRow)=>void;onMail:(row:AgencyListRow)=>void;onSort:(key:string)=>void;onPage:(page:number)=>void;onSize:(size:number)=>void;onClearFilters:()=>void;hasFilters:boolean}) {
   const canSelect=Object.values(permissions).some(Boolean);
@@ -48,6 +48,18 @@ export function AgencyTable({rows,columns,density,filters,total,page,pending,per
   const pageChecked=rows.length>0&&pageSelected===rows.length?true:pageSelected>0?"indeterminate":false;
   const pageCount=Math.max(1,Math.ceil(total/filters.take));
   const totalWidth=88+columns.reduce((sum,key)=>sum+widths[key],0);
+  const documentLabel = "TÜRSAB No";
+  const sortChoices:{label:string;key:string}[] = Object.entries(sortKeys).map(([column,key])=>({label:columnLabels[column as AgencyColumn],key}));
+  if (showDocumentSort) sortChoices.splice(1,0,{label:documentLabel,key:"documentNo"});
+  function sortIcon(key:string,size:string) {
+    const active=filters.sortBy===key;
+    const Icon=active?(filters.sortOrder==="asc"?ArrowUp:ArrowDown):ArrowUpDown;
+    return <Icon aria-hidden="true" className={cn(size,!active&&"text-slate-400")}/>;
+  }
+  function sortButton(key:string,label:string) {
+    return <button type="button" className={cn("flex items-center gap-1 rounded hover:text-blue-700",focusClass)}
+      aria-pressed={filters.sortBy===key} onClick={()=>onSort(key)} disabled={pending}>{label}{sortIcon(key,"size-3")}</button>;
+  }
   function content(key:AgencyColumn,row:AgencyListRow) {
     const contact=row.contacts[0];
     switch(key){
@@ -85,7 +97,7 @@ export function AgencyTable({rows,columns,density,filters,total,page,pending,per
       <div className="flex xl:hidden min-w-0 flex-wrap items-center justify-between gap-2 mb-3 px-1">
         <label className="flex items-center gap-1.5 text-sm text-slate-700"><Checkbox aria-label="Bu sayfadaki işletmeleri seç" checked={pageChecked} disabled={!rows.length||pending||!canSelect} onCheckedChange={onPageToggle}/>Sayfayı seç</label>
         <ActionMenu title="Kayıtları sırala" trigger={<Button size="sm" variant="outline" disabled={pending} aria-label="Kayıtları sırala" className="gap-2"><ArrowUpDown className="size-4"/>Sırala</Button>}
-          items={Object.entries(sortKeys).map(([column,key])=>({label:columnLabels[column as AgencyColumn],selected:filters.sortBy===key,icon:filters.sortBy===key?(filters.sortOrder==="asc"?<ArrowUp className="size-4"/>:<ArrowDown className="size-4"/>):<ArrowUpDown className="size-4"/>,onSelect:()=>onSort(key)}))}/>
+          items={sortChoices.map(({label,key})=>({label,selected:filters.sortBy===key,icon:sortIcon(key,"size-4"),onSelect:()=>onSort(key)}))}/>
       </div>
       <div data-testid="agency-table-scroll" className="crm-agency-scroll overflow-auto max-h-[max(280px,calc(100dvh-235px))] xl:max-h-none xl:min-h-0 xl:flex-1" aria-busy={pending}>
         <table className="w-full border-separate border-spacing-0 text-[13px] leading-5 table-fixed" style={{minWidth:totalWidth}}>
@@ -96,10 +108,14 @@ export function AgencyTable({rows,columns,density,filters,total,page,pending,per
                 <Checkbox aria-label="Bu sayfadaki işletmeleri seç" checked={pageChecked} disabled={!rows.length||pending||!canSelect} onCheckedChange={onPageToggle}/>
               </th>
               {columns.map(key=>{
-                const sort=sortKeys[key];const current=sort===filters.sortBy;
+                const sort=sortKeys[key];
+                const showDocumentButton=key==="business"&&showDocumentSort;
+                const current=sort===filters.sortBy||(showDocumentButton&&filters.sortBy==="documentNo");
                 return <th scope="col" key={key} aria-sort={sort?(current?(filters.sortOrder==="asc"?"ascending":"descending"):"none"):undefined}
                   className={cn("h-10 border-b border-slate-200 px-3 text-left whitespace-nowrap",key==="business"&&"sm:sticky sm:left-10 sm:z-40 bg-slate-50 border-r border-r-slate-100")}>
-                  {sort?<button className={cn("flex items-center gap-1 rounded hover:text-blue-700",focusClass)} onClick={()=>onSort(sort)} disabled={pending}>{columnLabels[key]}{current?(filters.sortOrder==="asc"?<ArrowUp className="size-3"/>:<ArrowDown className="size-3"/>):<ArrowUpDown className="size-3 text-slate-400"/>}</button>:columnLabels[key]}
+                  {sort?<div className="flex items-center gap-3">{sortButton(sort,columnLabels[key])}
+                    {showDocumentButton&&<span className="border-l border-slate-200 pl-3">{sortButton("documentNo",documentLabel)}</span>}
+                  </div>:columnLabels[key]}
                 </th>;
               })}
               <th scope="col" className="h-10 border-b border-slate-200 px-1 text-center sm:sticky sm:right-0 sm:z-40 bg-slate-50 border-l border-l-slate-100"><span className="sr-only">İşlemler</span><Ellipsis className="size-4 mx-auto"/></th>
