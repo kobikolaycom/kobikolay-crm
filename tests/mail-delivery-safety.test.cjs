@@ -86,6 +86,42 @@ test("marketing messages carry standard opt-out headers; internal reports do not
   assert.equal(sent[1].headers,undefined);
 });
 
+test("subject substitutions preserve literal company names while the HTML body escapes them", () => {
+  const {EmailTemplateService} = load("services/EmailTemplateService.ts", {
+    "@/lib/prisma": { default: {} }, "@/lib/utils": load("lib/utils.ts", {}),
+  });
+  const agency = {companyName: "A&B $& <Tur> {{authorizedPerson}}", authorizedPerson: "O'Brien"};
+  const template = "{{companyName}} / {{authorizedPerson}}";
+  assert.equal(EmailTemplateService.parseTemplate(template, agency, "subject"),
+    "A&B $& <Tur> {{authorizedPerson}} / O'Brien");
+  assert.equal(EmailTemplateService.parseTemplate(template, agency),
+    "A&amp;B $&amp; &lt;Tur&gt; {{authorizedPerson}} / O&#039;Brien");
+});
+
+test("bulk suppression distinguishes bad recipients and spam from other SMTP rejections", async () => {
+  let reply;
+  const {MailService} = load("services/MailService.ts", {
+    "@/lib/prisma": {default: {smtpAccount: {findFirst: async () => ({id:"fixture"})},
+      smtpDelivery: {create: async () => ({id:"delivery"}), update: async () => {}}}},
+    "@/lib/crm-reset-maintenance": {crmResetPaused: async () => false},
+    "@/lib/integrations/smtp-assignment": load("lib/integrations/smtp-assignment.ts", {}),
+    "./SmtpService": {accountPassword: () => "fixture", smtpFailure: () => "SMTP rejected",
+      createMailTransport: () => ({sendMail: async () => {throw reply;}, close() {}})},
+  });
+  for (const [command, code, response, suppress] of [
+    ["DATA", 552, "552 5.3.4 Message too large", false],
+    ["RCPT TO", 550, "550 5.1.8 Bad sender's system address", false],
+    ["RCPT TO", 550, "550 5.1.1 Bad destination mailbox address", true],
+    ["RCPT TO", 550, "550 No such user", true],
+    ["RCPT TO", 451, "451 4.2.0 Temporary mailbox failure", false],
+    ["RCPT TO", 550, "550 5.7.1 spam", true],
+  ]) {
+    reply = Object.assign(new Error(response), {command, responseCode:code, response});
+    await assert.rejects(MailService.sendEmail({to:"recipient@example.invalid", subject:"Fixture"}),
+      error => error.suppressRecipient === suppress && error.retrySafe === true, response);
+  }
+});
+
 test("early delivery failure guard is conservative for a small sample", () => {
   const {badRate} = load("lib/bulk/policy.ts",{"./window":load("lib/bulk/window.ts",{})});
   const states = (sent,failed) => [...Array(sent).fill({state:"SENT"}),...Array(failed).fill({state:"BOUNCED"})];

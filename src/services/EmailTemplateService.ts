@@ -255,7 +255,8 @@ export class EmailTemplateService {
       authorizedPerson?: string | null;
       documentNo?: string;
       unsubscribeToken?: string | null;
-    }
+    },
+    format: "html" | "subject" = "html",
   ): string {
     const baseUrl = getBaseUrl();
 
@@ -265,22 +266,18 @@ export class EmailTemplateService {
 
     const currentDate = new Date().toLocaleDateString("tr-TR");
 
-    let parsed = content;
-
-    parsed = parsed.replace(/\{\{companyName\}\}/g, escapeHtml(agency.companyName));
-    parsed = parsed.replace(
-      /\{\{authorizedPerson\}\}/g,
-      escapeHtml(agency.authorizedPerson || "Yetkili")
-    );
-    parsed = parsed.replace(
-      /\{\{documentNo\}\}/g,
-      escapeHtml(agency.documentNo || "")
-    );
-    parsed = parsed.replace(/\{\{currentDate\}\}/g, currentDate);
-    parsed = parsed.replace(/\{\{unsubscribeUrl\}\}/g, unsubscribeUrl);
-    parsed = parsed.replace(/\{\{baseUrl\}\}/g, baseUrl);
-
-    return parsed;
+    const values: Record<string, string> = {
+      companyName: agency.companyName,
+      authorizedPerson: agency.authorizedPerson || "Yetkili",
+      documentNo: agency.documentNo || "",
+      currentDate,
+      unsubscribeUrl,
+      baseUrl,
+    };
+    return content.replace(/\{\{(\w+)\}\}/g, (placeholder, key: string) => {
+      if (!Object.hasOwn(values, key)) return placeholder;
+      return format === "subject" ? values[key] : escapeHtml(values[key]);
+    });
   }
 
   /**

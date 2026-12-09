@@ -27,6 +27,7 @@ const { editAccount, assignCategorySender, activeSenders }=require("../src/servi
 const { SYSTEM_SMTP_ROLE }=require("../src/lib/integrations/smtp-assignment");
 let received = 0,
   spam = false,
+  rejectMessageSize = false,
   recipientAttempts = 0;
 const wireMessageIds = [];
 const wireMessages = [];
@@ -45,6 +46,8 @@ const smtp = new SMTPServer({
     const chunks = [];
     stream.on("data", chunk => chunks.push(chunk));
     stream.on("end", () => {
+      if (rejectMessageSize)
+        return cb(Object.assign(Error("5.3.4 Message too large"), { responseCode: 552 }));
       const wire = Buffer.concat(chunks).toString("utf8");
       wireMessages.push(wire);
       const headers = wire.split("\r\n\r\n", 1)[0];
@@ -142,7 +145,7 @@ async function main() {
     const a = await prisma.agency.create({
       data: {
         categoryId: category.id,
-        companyName: "Firma " + i,
+        companyName: "Firma & Co " + i,
         authorizedPerson: i === 6 ? null : "Ada",
         documentNo: String(i),
         contacts: {
@@ -236,6 +239,7 @@ async function main() {
   await tick();
   assert.equal(received, 1);
   assert.match(wireMessages[0].replace(/=\r\n/g,""),/acentemuhasebe\.com/);
+  assert.match(wireMessages[0], /^Subject: Firma & Co \d+\r?$/m);
   assert.doesNotMatch(wireMessages[0],/KobiKolay B2B|Dijital Altyapı Çözümleri/);
   await next();
   await tick();
@@ -545,6 +549,20 @@ async function main() {
   await MailService.sendEmail({to:"report@example.invalid",subject:"Fixture",text:"Fixture"});
   assert.equal(await prisma.smtpDelivery.count({where:{accountId:systemId,status:"SENT"}}),1);
   console.log("Category sender isolation, independent limit, stale queued run and dedicated system sender PASS");
+
+  await changePause(actor.id, false);
+  const sizeSelection = {...minuteSelection, ids: [others[0]]};
+  const sizePreview = await inspectSelection(prisma, sizeSelection, actor.id);
+  const sizeRun = uuid();
+  await confirmRun(sizeSelection, actor.id, sizeRun, sizePreview.signature);
+  now = new Date("2027-03-04T10:15:00+03:00");
+  rejectMessageSize = true;
+  await tick();
+  const sizeJob = await prisma.bulkJob.findFirstOrThrow({where: {runId: sizeRun}});
+  assert.equal(sizeJob.state, "ERROR");
+  assert.equal(await prisma.bulkSuppression.findUnique({where: {email: sizeJob.email}}), null);
+  assert.ok((await prisma.bulkPolicy.findUniqueOrThrow({where: {id: 1}})).paused);
+  console.log("SMTP DATA size rejection pauses the campaign and preserves the recipient PASS");
 }
 main()
   .catch((e) => {

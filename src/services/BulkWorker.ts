@@ -365,6 +365,7 @@ export async function workOne(
   const subject = EmailTemplateService.parseTemplate(
     job.run.subject || job.run.templateName,
     business,
+    "subject",
   );
   const body = EmailTemplateService.parseTemplate(job.run.content, business);
   const links = unsubscribeLinks(getBaseUrl(), business.unsubscribeToken!, job.id);
@@ -408,7 +409,7 @@ export async function workOne(
       await lockPolicy(tx);
       const p = await tx.bulkPolicy.findUniqueOrThrow({ where: { id: 1 } });
       const state = failure
-        ? failure.rejected
+        ? failure.suppressRecipient
           ? "REJECTED"
           : "ERROR"
         : "SENT";
