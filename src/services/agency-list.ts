@@ -197,20 +197,33 @@ function filtered(filters: AgencyListFilters) {
   if (filters.followFrom || filters.followTo) predicates.push(sql`b.follow_up IS NOT NULL ${dateBounds(sql`b.follow_up`,filters.followFrom,filters.followTo)}`);
   const sent = sentPeriod(filters);
   if (sent) predicates.push(sent);
+  const trimmedDocument = sql`btrim(b.document_no, E' \\t\\r\\n')`;
+  const documentSort = filters.sortBy === "documentNo" ? sql`,
+    CASE WHEN ${trimmedDocument} ~ '^[0-9]+$' THEN ltrim(${trimmedDocument},'0') END AS document_digits,
+    NULLIF(${trimmedDocument},'') AS document_text` : empty;
   return sql`${projections(filters)}, result_rows AS (
-    SELECT b.*, membership_id AS row_id FROM businesses b
+    SELECT b.*, membership_id AS row_id ${documentSort} FROM businesses b
     ${predicates.length ? sql`WHERE ${Prisma.join(predicates," AND ")}` : empty}
   )`;
 }
 
 function order(filters: AgencyListFilters) {
+  const direction = filters.sortOrder === "desc" ? sql`DESC` : sql`ASC`;
+  if (filters.sortBy === "documentNo") {
+    // Significant digit count followed by bytewise digits compares any length
+    // numerically, including imported numbers outside PostgreSQL integer ranges.
+    return sql`length(r.document_digits) ${direction} NULLS LAST,
+      r.document_digits COLLATE "C" ${direction} NULLS LAST,
+      (CASE WHEN r.document_digits IS NULL THEN r.document_text END) COLLATE "C" ${direction} NULLS LAST,
+      r.row_id ASC`;
+  }
   const cols: Record<string,string> = {
-    name:"company_name", documentNo:"document_no", createdAt:"created_at", mailDate:"sent_at",
+    name:"company_name", createdAt:"created_at", mailDate:"sent_at",
     callDate:"call_date", followUp:"follow_up", stage:"sales_stage", representative:"representative_name",
   };
   const key = filters.sortBy || "name";
   const col = Object.hasOwn(cols,key) ? cols[key] : "company_name";
-  return sql`r.${Prisma.raw(col)} ${filters.sortOrder === "desc" ? sql`DESC` : sql`ASC`} NULLS LAST, r.row_id ASC`;
+  return sql`r.${Prisma.raw(col)} ${direction} NULLS LAST, r.row_id ASC`;
 }
 
 export type MembershipChoice = { id: string; categoryId: string; name: string; formType: "SHORT" | "TRAVEL_AGENCY" };

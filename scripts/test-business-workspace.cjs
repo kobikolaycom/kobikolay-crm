@@ -105,7 +105,38 @@ const file=workbook([shortHeaders,
   ["Hatalı Firma","","","","","",""],
 ]);
 
+async function verifyDocumentSort() {
+  const {listCategoryAgencies,exportCategoryAgencies}=require("../src/services/agency-list");
+  const {id:categoryId}=await db.businessCategory.create({data:{
+    name:"Sıralama Fixture",slug:"sort-"+require("node:crypto").randomUUID(),formType:"TRAVEL_AGENCY",
+  }});
+  try {
+    const numbers=["0","0002","2",...Array.from({length:24},(_,i)=>String(i+3)),"100","9999999999999999999999999"];
+    const legacy=["A-4","B-2"], missing=["","MANUAL-0","AUTO-0"];
+    const docs=[...numbers,...legacy,...missing];
+    const rowId=(i)=>categoryId+"-"+String(i).padStart(2,"0");
+    await db.agency.createMany({data:docs.map((documentNo,i)=>({
+      categoryId,id:rowId(i),documentNo,companyName:"Sıralama "+(docs.length-i),
+    }))});
+    for (const sortOrder of ["asc","desc"]) {
+      const filter={categoryId,sortBy:"documentNo",sortOrder,search:"Sıralama",take:25};
+      // Equal numeric values keep their stable row IDs in both directions.
+      const descending=[...numbers.slice(3).reverse(),"0002","2","0",...legacy.toReversed(),...missing];
+      const expected=(sortOrder==="asc"?docs:descending).map(doc=>rowId(docs.indexOf(doc)));
+      const pages=await Promise.all([1,2].map(page=>listCategoryAgencies({...filter,page})));
+      assert.deepEqual(pages.flatMap(page=>page.data.map(row=>row.id)),expected);
+      const exported=await exportCategoryAgencies(filter);
+      assert.deepEqual(exported.map(row=>row.id),expected);
+      assert.equal(exported.find(row=>row.id===rowId(1)).documentNo,"0002");
+    }
+  } finally {
+    await db.agency.deleteMany({where:{categoryId}});
+    await db.businessCategory.delete({where:{id:categoryId}});
+  }
+}
+
 async function api(){
+  await verifyDocumentSort();
   const req=await login("admin@example.test");
   const post=(body,status=200)=>req("/api/agencies/workspace",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}).then(r=>json(r,status));
   async function upload(categoryId,bytes=file,action="preview",signature="",status=200){
@@ -273,4 +304,4 @@ async function mailPreview(){
   console.log("PASS historical mail/campaign/bulk status, clicked and date filters, real actor, server-resolved mailing preview and release lock (no delivery).");
 }
 const phase=process.argv[2];
-(phase==="seed"?seed():phase==="api"?api():phase==="reset-ui"?resetUi():phase==="mail-preview"?mailPreview():Promise.reject(new Error("Use seed, api, reset-ui or mail-preview."))).catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>db.$disconnect());
+(phase==="seed"?seed():phase==="api"?api():phase==="document-sort"?verifyDocumentSort():phase==="reset-ui"?resetUi():phase==="mail-preview"?mailPreview():Promise.reject(new Error("Use seed, api, document-sort, reset-ui or mail-preview."))).catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>db.$disconnect());

@@ -55,7 +55,8 @@ export function AgentsTableClient({list,categories,filters,options,users,permiss
     }
     if(window.matchMedia("(max-width: 1279px)").matches)tableContainer.current?.closest(".crm-main")?.scrollTo({top:0});
   },[categoryId]);
-  const categoryName=categories.find(c=>c.id===categoryId)?.name||"Kategori";
+  const category=categories.find(c=>c.id===categoryId);
+  const categoryName=category?.name||"Kategori";
   const queryParams=new URLSearchParams(currentParams.toString());queryParams.set("categoryId",categoryId);
   const query=queryParams.toString();
   const scope=selectionFingerprint(queryParams);
@@ -216,11 +217,12 @@ export function AgentsTableClient({list,categories,filters,options,users,permiss
     {notice&&<div role="status" className="flex justify-between items-center gap-2 rounded-md bg-emerald-50 text-emerald-800 px-3 py-2 text-sm"><span className="flex items-center gap-2"><Check className="size-4"/>{notice}</span><button className="p-1 rounded" aria-label="Bildirimi kapat" onClick={()=>setNotice("")}><X className="size-4"/></button></div>}
     <div ref={tableContainer} className="min-w-0 xl:flex-1 xl:min-h-0">
       <AgencyTable rows={list.data} total={list.total} page={list.currentPage} columns={columns} density={preferences.density} filters={filters} pending={pending}
+        showDocumentSort={category?.formType==="TRAVEL_AGENCY"}
         permissions={permissions} isSelected={isSelected} onToggle={id=>toggle([id],!isSelected(id))}
         onPageToggle={()=>toggle(list.data.map(row=>row.id),!list.data.every(row=>isSelected(row.id)))}
         onOpen={(row,opener)=>setPanel({row,opener})} onBulk={(kind,row)=>setDialog({type:"bulk",kind,target:single(row)})}
         onMail={row=>setMailing({categoryId,selection:single(row).selection})}
-        onSort={sortBy=>patch({sortBy,sortOrder:filters.sortBy===sortBy&&filters.sortOrder==="asc"?"desc":"asc"},false)}
+        onSort={sortBy=>patch({sortBy,sortOrder:filters.sortBy===sortBy&&filters.sortOrder==="asc"?"desc":"asc"},sortBy==="documentNo")}
         onPage={page=>patch({page},false)} onSize={size=>patch({pageSize:size})} onClearFilters={clearFilters} hasFilters={hasFilters}/>
     </div>
     {dialog?.type==="filters"&&<AgencyFilterDialog filters={filters} options={options} onClose={()=>setDialog(null)} onApply={draft=>{setDialog(null);patch(draft as Record<string,string>);}}/>}
