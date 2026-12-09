@@ -24,7 +24,18 @@ export interface SendEmailArgs {
   unsubscribeUrl?: string;
 }
 export class MailDeliveryError extends Error {
-  constructor(message:string, public rejected=false, public spam=false, public retrySafe=false) { super(message); }
+  constructor(message:string, public rejected=false, public spam=false, public retrySafe=false,
+    public suppressRecipient=false) { super(message); }
+}
+
+function permanentRecipientFailure(code: number, command = "", reply = "") {
+  if (!(code >= 500 && code < 600) || !/^(?:RCPT|DATA)\b/i.test(command)) return false;
+  // A server can reject an entire message (size, sender identity, content)
+  // even when the destination mailbox is valid.
+  const enhanced = reply.match(/^\s*(?:\d{3}[ -])?([245]\.\d{1,3}\.\d{1,3})\b/m)?.[1];
+  if (enhanced) return /^(?:5\.1\.(?:1|2|3|4|6|10)|5\.2\.1)$/.test(enhanced);
+  return /^RCPT\b/i.test(command) &&
+    /\b(?:user unknown|unknown (?:user|recipient)|no such (?:user|mailbox)|recipient (?:not found|unknown))\b/i.test(reply);
 }
 
 async function markFailed(id: string) {
@@ -90,7 +101,9 @@ export class MailService {
       const retrySafe = (code >= 400 && code < 600) || ["EAUTH","EDNS","ENOTFOUND","ECONNREFUSED"].includes(response.code || "")
         || response.errno === -osConstants.errno.ECONNREFUSED
         || /^(?:STARTTLS|AUTH|EHLO|HELO|MAIL|RCPT)/i.test(response.command || "");
-      throw new MailDeliveryError(reason, spam || (Number(response.responseCode)>=500 && /RCPT|DATA/i.test(response.command || "")), spam, retrySafe);
+      const rejected = spam || (code >= 500 && /RCPT|DATA/i.test(response.command || ""));
+      const suppressRecipient = spam || permanentRecipientFailure(code, response.command, response.response);
+      throw new MailDeliveryError(reason, rejected, spam, retrySafe, suppressRecipient);
     } finally {
       transport.close();
     }
