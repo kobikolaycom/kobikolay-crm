@@ -22,6 +22,12 @@ function fixture(db) {
       renderDailyReport: data=>({subject:data.dateLabel,html:"<p>Rapor</p>",text:"Rapor"}),
       exampleDailyReport: dateLabel=>({dateLabel,categories:[]}),
     },
+    "@/lib/manager-brief": load("lib/manager-brief.ts", { "./utils": load("lib/utils.ts", {}) }),
+    "./manager-brief-data": { collectManagerBrief: async (start,end) => {
+      periods.push([start,end]);
+      if (state.whilePreparing) await state.whilePreparing();
+      return {mail:{attempted:0},total:0,assignments:[],backlog:[]};
+    }},
     "./daily-report-data": { collectDailyCategories: async (start,end,previousStart)=> { periods.push(previousStart ? [start,end,previousStart] : [start,end]); if (state.whilePreparing) await state.whilePreparing(); return []; } },
     "./daily-report-settings": { getDailyReportPlan: async()=>({email:state.email,time:state.time,revision:state.revision}) },
     "./MailService": { MailDeliveryError, MailService:mailer },
@@ -158,7 +164,9 @@ test("rescheduling a confirmed failed daily report to 23:59 allows one fresh del
   assert.equal(savedRun.previousAttempts,2);
   assert.equal(savedRun.attempts,1);
   assert.equal(savedRun.errors.length,2);
-  assert.deepEqual(f.periods.at(-1).map(d=>d.toISOString()),["2026-11-30T21:00:00.000Z","2026-12-01T21:00:00.000Z"]);
+  assert.deepEqual(f.periods.at(-1).map(d=>d.toISOString()),["2026-12-01T21:00:00.000Z","2026-12-02T21:00:00.000Z"]);
+  assert.match(f.messages.at(-1).text, /2 Aralık 2026 günü/);
+  assert.doesNotMatch(f.messages.at(-1).text, /Bugün/);
 });
 
 test("the new schedule still has only two attempts and cannot reopen sent or uncertain reports", async t=>{
@@ -203,6 +211,8 @@ test("preview only permits an explicit test to the configured recipient, and nev
   assert.equal(f.messages.length,1);
   assert.equal(f.messages[0].to,"yonetici@example.invalid");
   assert.match(f.messages[0].subject,/^\[TEST\]/);
+  assert.match(f.messages[0].text,/Bu testteki sayılar ve görevler örnektir/);
+  assert.match(f.messages[0].text,/8 acente demo formuna tıkladı/);
   f.state.maintenance=true;
   assert.equal((await f.sendDailyReportTest()).success,false);
 });
@@ -266,4 +276,19 @@ test("a noon settings save skips the missed midnight, and superseded queue event
   assert.equal(stable.queue[0].day,day);
   assert.equal(stable.queue[0].delaySeconds,0);
   assert.equal((await stable.processDailyReport(day,clock(42*60),stable.queue[0].plan)).state,"sent");
+});
+
+test("23:59 takes today's Istanbul snapshot and protects it from duplicate sends", async t => {
+  const old=process.env.VERCEL_ENV;
+  t.after(()=>{if(old===undefined) delete process.env.VERCEL_ENV; else process.env.VERCEL_ENV=old;});
+  process.env.VERCEL_ENV="production";
+  const f=fixture();
+  f.state.time="23:59";
+  const due=clock(23*3600+59*60);
+  await Promise.all([f.processDailyReport(day,due),f.processDailyReport(day,due)]);
+  assert.equal(f.messages.length,1);
+  assert.deepEqual(f.periods[0].map(d=>d.toISOString()),["2026-12-01T21:00:00.000Z","2026-12-02T20:59:00.000Z"]);
+  assert.match(f.messages[0].subject,/2 Aralık 2026/);
+  assert.match(f.messages[0].text,/Bugün ekip içinde yeni görev ataması olmadı/);
+  assert.doesNotMatch(f.messages[0].text,/örnektir/);
 });

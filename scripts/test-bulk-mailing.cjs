@@ -92,7 +92,7 @@ async function main() {
     data: {
       categoryId: category.id,
       name: "Test",
-      content: "Merhaba {{authorizedPerson}}",
+      content: 'Merhaba {{authorizedPerson}} <a href="https://www.acentemuhasebe.com/#am-demo-1804">Demo</a>',
       subject: "{{companyName}}",
     },
   });
@@ -236,6 +236,11 @@ async function main() {
   await tick();
   assert.equal(received, 1);
   assert.match(wireMessages[0].replace(/=\r\n/g,""),/acentemuhasebe\.com/);
+  const demoLog = await prisma.mailLog.findFirstOrThrow({ where: { status:"SENT",trackingId:{startsWith:"amdemo_"} } });
+  assert.ok(demoLog.id.startsWith("bulk-"));
+  const sentJob = await prisma.bulkJob.findUniqueOrThrow({where:{id:demoLog.id.slice(5)}});
+  assert.equal(sentJob.agencyId,demoLog.agencyId);
+  assert.match(wireMessages[0].replace(/=\r\n/g,"").replace(/=3D/g,"="),/type=demo&(amp;)?tid=amdemo_/);
   assert.doesNotMatch(wireMessages[0],/KobiKolay B2B|Dijital Altyapı Çözümleri/);
   await next();
   await tick();

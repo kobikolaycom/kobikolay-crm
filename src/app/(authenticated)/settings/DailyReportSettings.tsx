@@ -50,7 +50,8 @@ export function DailyReportSettings({ settings }: { settings: Settings }) {
   return (
     <section className="glass-card min-w-0 rounded-2xl p-4 xl:p-6 border shadow-sm space-y-4" aria-labelledby="daily-report-heading">
       <h2 id="daily-report-heading" className="font-semibold">Yönetici raporları</h2>
-      <p className="text-sm text-muted-foreground">Günlük, haftalık ve aylık raporlar yalnızca aşağıdaki adrese, Sistem SMTP hesabından gönderilir. Her rapor tüm kategorileri ayrı ayrı içerir.</p>
+      <p className="text-sm text-muted-foreground">Günlük, haftalık ve aylık raporlar yalnızca aşağıdaki adrese, Sistem SMTP hesabından gönderilir. Günlük özet, Acente Muhasebe tanıtımlarını ve ekip içindeki görevleri içerir. Haftalık ve aylık raporlar tüm kategorileri ayrı ayrı gösterir.</p>
+      <p className="text-sm text-muted-foreground">Günlük rapor 23.59’da o günün gönderim anına kadar olan hareketlerini, diğer saatlerde önceki takvim gününü özetler. Test raporu örnek verilerle hazırlanır.</p>
       <p className="text-sm text-muted-foreground">Haftalık: Pazar 00:00 · Aylık: ayın ilk günü 00:00 (Türkiye saati).</p>
       <form onSubmit={event => { event.preventDefault(); save(); }} className="space-y-4">
         <div className="flex flex-wrap gap-4">
