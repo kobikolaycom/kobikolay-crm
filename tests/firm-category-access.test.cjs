@@ -46,6 +46,7 @@ test("the category attachment service rejects a non-super-admin before reading o
       agencyCategory: async () => { touched = true; },
     },
     "@/lib/task-scope": {},
+    "@/lib/demo-link": load("lib/demo-link.ts", {}),
     "@/services/discovery/records": {},
     "@/services/BusinessIdentityService": {},
   });
