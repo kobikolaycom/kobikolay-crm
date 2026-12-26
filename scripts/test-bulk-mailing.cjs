@@ -570,6 +570,65 @@ async function main() {
   assert.equal(await prisma.smtpDelivery.count({where:{accountId:systemId,recipient:"manager@example.invalid",
     subject:{startsWith:"[TEST] "},status:"SENT"}}),1);
   console.log("Single opt-in sample, registered manager only, no parallel or replay delivery PASS");
+
+  // Automatic campaign: independent window, shared safety controls, persistent history.
+  const autoAccount=uuid(), senderEmail="intro@example.invalid", reply="reply@example.invalid";
+  await prisma.smtpAccount.create({data:{id:autoAccount,name:"Intro",fromName:"Intro",fromEmail:senderEmail,replyTo:reply,
+    host:"127.0.0.1",port:smtp.server.address().port,security:"NONE",username:"intro",password:encryptSecret(uuid(),"smtp."+autoAccount),
+    dailyLimit:250,lastBulkAt:new Date("2027-03-31"),warmStarted:new Date("2027-02-01")}});
+  const intro=await prisma.businessCategory.create({data:{name:"Intro",slug:"intro",formType:"SHORT",smtpAccountId:autoAccount}});
+  const mail=await prisma.emailTemplate.create({data:{categoryId:intro.id,name:"Intro",subject:"Hello",
+    content:'Merhaba {{companyName}} <a href="https://www.acentemuhasebe.com/#am-demo-1804">Demo</a>'}});
+  const createTarget=(num,address,more={})=>prisma.agency.create({data:{categoryId:intro.id,documentNo:String(num),
+    companyName:"Intro "+num,contacts:{create:{email:address}},...more}});
+  const targets=Array.from({length:276},(_,i)=>10010-i);
+  await prisma.agency.createMany({data:targets.map(n=>({id:"intro"+n,categoryId:intro.id,documentNo:String(n),companyName:"Intro "+n}))});
+  await prisma.contact.createMany({data:targets.map(n=>({agencyId:"intro"+n,email:"intro"+n+"@example.invalid"}))});
+  await createTarget(10011,"blocked@example.invalid",{status:"BLOCKED"});
+  await createTarget(10012,"optout@example.invalid",{isUnsubscribed:true});
+  await createTarget(10013,"bad-address");
+  await createTarget(10014,"fixture@example.invalid",{companyName:"Test Turizm"});
+  await createTarget(10015,"manager@example.invalid"); // Already received another message.
+  await createTarget(10016,"another@example.invalid",{status:"REJECTED"});
+  await createTarget(55555555,"badrecord@example.invalid");
+  await prisma.bulkPolicy.update({where:{id:1},data:{paused:false,minSeconds:60,maxSeconds:61,nextAt:null,dailyLimit:350,weekends:false}});
+  const config={enabled:true,first:"2027-04-03",last:"2027-04-05",ownerId:actor.id,categoryId:intro.id,accountId:autoAccount,
+    templateId:mail.id,templateRevision:mail.updatedAt.getTime(),sender:senderEmail,replyTo:reply};
+  const automatic=()=>workOne(()=>new Date(now),async()=>true,true);
+  now=new Date("2027-04-03T16:59:00+03:00");
+  assert.equal(await automatic(),null);
+  await prisma.systemSetting.create({data:{category:"bulk_automation",key:"agency_intro",value:JSON.stringify(config)}});
+  const initial=received;
+  assert.equal(await automatic(),60);
+  assert.equal(received,initial);
+  now=new Date(+now+60000);
+  await Promise.all([automatic(),automatic()]);
+  assert.equal(received,initial+1);
+  for(let n=1;n<20;n++){now=new Date(+now+60000);assert.equal(await automatic(),60);}
+  now=new Date(+now+60000);
+  assert.equal(await automatic(),null);
+  assert.equal(received,initial+20);
+  const saturday=await prisma.bulkJob.findMany({where:{runId:"intro-am-2027-04-03"},orderBy:{attemptedAt:"asc"}});
+  assert.deepEqual(saturday.map(x=>x.agencyId),targets.slice(0,20).map(n=>"intro"+n));
+  now=new Date("2027-04-04T17:00:00+03:00");
+  assert.equal(await automatic(),null);
+  const newest=await createTarget(11000,"newest@example.invalid");
+  now=new Date("2027-04-05T09:59:00+03:00");
+  assert.equal(await automatic(),60);
+  for(let n=1;n<=250;n++){
+    now=new Date(+now+(n>1 && (n-1)%50===0?600000:60000));
+    assert.equal(await automatic(),n%50===0?600:60);
+    if(n%50===0)assert.equal(await automatic(),n===250?null:600);
+  }
+  assert.equal(received,initial+270);
+  const monday=await prisma.bulkJob.findMany({where:{runId:"intro-am-2027-04-05"},orderBy:{attemptedAt:"asc"}});
+  assert.equal(monday.length,250);
+  assert.equal(monday[0].agencyId,newest.id);
+  assert.equal(monday[1].agencyId,"intro9990");
+  assert.equal(new Set([...monday,...saturday].map(x=>x.email)).size,270);
+  now=new Date("2027-04-06T11:00:00+03:00");
+  assert.equal(await automatic(),null);
+  console.log("PASS: automatic Saturday 20, closed Sunday, Monday 250, pauses, numeric order, new leads and no repeats");
 }
 main()
   .catch((e) => {

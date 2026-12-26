@@ -2,9 +2,10 @@ import { handleCallback } from "@vercel/queue";
 import { workOne } from "@/services/BulkWorker";
 import { wakeWorker } from "@/lib/bulk/wake";
 export const maxDuration = 60;
-const callback = handleCallback(async () => {
-  const delay = await workOne();
-  if (delay !== null) await wakeWorker(delay);
+const callback = handleCallback<{automatic?:boolean}>(async data => {
+  const automatic=data?.automatic===true;
+  const delay = await workOne(undefined,undefined,automatic);
+  if (delay !== null) await wakeWorker(delay,automatic);
 });
 
 

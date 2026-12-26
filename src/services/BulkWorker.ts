@@ -1,3 +1,6 @@
+import { reserveIntroduction, recheckIntroduction } from "./AgencyIntroduction";
+import { introductionDelay } from "@/lib/bulk/agency-hours";
+import { crmResetPaused } from "@/lib/crm-reset-maintenance";
 import prisma from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
 import { BulkError, lockPolicy, productionReleased, releaseBlockReason, repeatedAddressReason, usedTemplateAddresses, earliestAfterLastAttempt } from "./BulkMailing";
@@ -130,7 +133,8 @@ export async function recordFeedback(
   });
 }
 
-async function reserve(now: Date) {
+
+async function reserve(now: Date, automatic: boolean) {
   return prisma.$transaction(
     async (tx) => {
       await lockPolicy(tx);
@@ -151,6 +155,7 @@ async function reserve(now: Date) {
         }
         return { delay: 60 };
       }
+      if (automatic) return reserveIntroduction(tx, now, p);
       if (!(await tx.bulkJob.count({ where: { state: "QUEUED" } })))
         return { delay: null };
       const attemptedAt = { gte: dayStart(now) };
@@ -253,9 +258,10 @@ async function reserve(now: Date) {
 export async function workOne(
   clock = () => new Date(),
   verify = checkDomain,
+  automatic = false,
 ): Promise<number | null> {
-  if (!productionReleased()) return null;
-  const claim = await reserve(clock());
+  if (!productionReleased() || (automatic && await crmResetPaused())) return null;
+  const claim = await reserve(clock(), automatic);
   if (!claim.job) return claim.delay ?? null;
   const { accountId } = claim;
   const job = { ...claim.job, email: claim.job.email.trim().toLowerCase() };
@@ -271,11 +277,11 @@ export async function workOne(
     async (tx) => {
       await lockPolicy(tx);
       const p = await tx.bulkPolicy.findUniqueOrThrow({ where: { id: 1 } });
-      if (p.paused || +windowStart(clock(), p) > +clock()) {
+      if (p.paused || (!automatic && +windowStart(clock(), p) > +clock())) {
         await tx.bulkJob.update({
           where: { id: job.id },
           data: {
-            state: "QUEUED",
+            state: automatic ? "SKIPPED" : "QUEUED",
             attemptedAt: null,
             accountId: null,
             sender: null,
@@ -306,6 +312,10 @@ export async function workOne(
       ]);
       let detail = "";
       let state = "SENT";
+      if (automatic && !(await recheckIntroduction(tx,clock(),job,template?.updatedAt,account?.fromEmail,account?.replyTo))) {
+        await tx.bulkJob.update({where:{id:job.id},data:{state:"SKIPPED",detail:"Otomatik gönderim planı veya alıcı değişti.",attemptedAt:null,finishedAt:clock()}});
+        return 60;
+      }
       if (!owner?.isActive || !mayDispatchToCategory(owner.role, job.categoryId, owner))
         detail = "Başlatma yetkisi kaldırıldı.";
       else if (
@@ -342,7 +352,7 @@ export async function workOne(
         await tx.bulkJob.update({
           where: { id: job.id },
           data: {
-            state: "QUEUED",
+            state: automatic ? "SKIPPED" : "QUEUED",
             attemptedAt: null,
             accountId: null,
             sender: null,
@@ -449,7 +459,9 @@ export async function workOne(
         });
       }
       if (!p.paused && !failure?.spam && state !== "ERROR") await rateGuard(tx, accountId);
-      const delay = interval(p.minSeconds, p.maxSeconds);
+      const delay = automatic
+        ? Math.max(p.minSeconds, introductionDelay(await tx.bulkJob.count({where:{runId:job.runId,attemptedAt:{not:null}}})))
+        : interval(p.minSeconds, p.maxSeconds);
       await tx.bulkPolicy.update({
         where: { id: 1 },
         data: { nextAt: new Date(+clock() + delay * 1000) },
