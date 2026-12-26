@@ -570,50 +570,6 @@ async function main() {
   assert.equal(await prisma.smtpDelivery.count({where:{accountId:systemId,recipient:"manager@example.invalid",
     subject:{startsWith:"[TEST] "},status:"SENT"}}),1);
   console.log("Single opt-in sample, registered manager only, no parallel or replay delivery PASS");
-
-  // Keep this final scenario on the guarded, disposable bulk_test database and SMTP server.
-  await prisma.bulkJob.updateMany({where:{state:{in:["DISPATCHING","QUEUED"]}},data:{state:"SKIPPED"}});
-  await prisma.bulkJob.updateMany({data:{attemptedAt:new Date("2020-01-01"),finishedAt:new Date("2020-01-01")}});
-  await prisma.bulkPolicy.update({where:{id:1},data:{paused:false,nextAt:null}});
-  const { run: deliverPair, validate } = require("./deliver-approved-previews.cjs");
-  const previewSender=uuid();
-  const previewAddress="brand@example.invalid";
-  const reply="manager@example.invalid";
-  await prisma.smtpAccount.create({data:{id:previewSender,name:"Brand",fromName:"Brand",fromEmail:previewAddress,replyTo:reply,
-    host:"127.0.0.1",port:smtp.server.address().port,security:"NONE",username:"brand",password:encryptSecret(uuid(),"smtp."+previewSender)}});
-  const brand=await prisma.businessCategory.create({data:{name:"Brand",slug:"preview-brand",formType:"SHORT",smtpAccountId:previewSender}});
-  const previewTemplate=await prisma.emailTemplate.create({data:{categoryId:brand.id,category:"offer_intro",name:"Delivery",
-    content:'Merhaba {{companyName}} ekibi, <a href="https://www.acentemuhasebe.com/#am-demo-1804">Demo</a>',subject:"Original subject"}});
-  const targets=[];
-  for (const name of ["AB","CD"]) {
-    const email=name.toLowerCase()+"@example.invalid";
-    const a=await prisma.agency.create({data:{categoryId:brand.id,companyName:name,status:"ACTIVE",
-      documentNo:"TEST-AM-20260101-"+name,contacts:{create:{email}}}});
-    targets.push({id:a.id,documentNo:a.documentNo,email,name});
-  }
-  const previewTicket=uuid();
-  const request={state:"approved",targets,categoryId:brand.id,ownerId:actor.id,templateId:previewTemplate.id,
-    subject:previewTemplate.subject,templateRevision:previewTemplate.updatedAt.getTime(),accountId:previewSender,
-    sender:previewAddress,fromName:"Brand",replyTo:reply,reportRevision:revision,expires:Date.now()+300000};
-  await assert.rejects(validate(prisma,request,[{...targets[0],email:"other@example.invalid"}]));
-  await assert.rejects(validate(prisma,request,[{...targets[0],documentNo:"normal"}]));
-  await prisma.systemSetting.create({data:{category:"approved_mail_previews",key:previewTicket,value:JSON.stringify(request)}});
-  const previousCount=received;
-  await deliverPair(previewTicket);
-  await assert.rejects(deliverPair(previewTicket));
-  assert.equal(received,previousCount+2);
-  const previews=await prisma.smtpDelivery.findMany({where:{accountId:previewSender},include:{mailLog:true},orderBy:{createdAt:"asc"}});
-  assert.equal(previews.length,2);
-  for (const [i,m] of previews.entries()) {
-    assert.equal(m.recipient,targets[i].email);
-    assert.equal(m.subject,request.subject);
-    assert.equal(m.status,"SENT");
-    assert.ok(m.mailLog.content.includes("Merhaba "+targets[i].name+" ekibi,"));
-    assert.ok(m.mailLog.trackingId.startsWith("amdemo_"));
-  }
-  assert.ok(+previews[1].createdAt-Number(previews[0].createdAt)>=60000);
-  assert.equal(await prisma.bulkJob.count({where:{state:{in:["QUEUED","DISPATCHING"]}}}),0);
-  console.log("Two isolated approved samples with original subjects, distinct greetings, one-minute interval and no replay PASS");
 }
 main()
   .catch((e) => {

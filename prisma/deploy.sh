@@ -48,10 +48,3 @@ case "${VERCEL_GIT_COMMIT_MESSAGE:-}" in
     node --import tsx scripts/test-daily-report-release.cjs || echo "Daily report test not confirmed. Check the delivery journal."
     ;;
 esac
-
-# Requires a matching unexpired operator approval in this production database.
-case "${VERCEL_GIT_COMMIT_MESSAGE:-}" in
-  *"[approved-previews:"*)
-    node --import tsx scripts/deliver-approved-previews.cjs || echo "Check preview journal."
-    ;;
-esac
