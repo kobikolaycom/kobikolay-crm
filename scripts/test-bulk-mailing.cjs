@@ -592,6 +592,7 @@ async function main() {
   await createTarget(10016,"another@example.invalid",{status:"REJECTED"});
   await createTarget(55555555,"badrecord@example.invalid");
 
+  {
   // Marketing of another product must not exclude the same business, company
   // name or email from this campaign. Use real linked SMTP and legacy campaign
   // delivery records to exercise every source of the historical exclusion.
@@ -652,6 +653,7 @@ async function main() {
   }
   assert.equal((await nextAgency(prisma,intro.id,mail.id)).id,"intro10010");
   console.log("PASS: cross-category product delivery eligible, same-category and global safety exclusions preserved");
+  }
 
   await prisma.bulkPolicy.update({where:{id:1},data:{paused:false,minSeconds:60,maxSeconds:61,nextAt:null,dailyLimit:350,weekends:false}});
   // Isolate the schedule scenario from the deliberate spam, bounce and rejection
