@@ -380,7 +380,12 @@ export async function workOne(
   const body = EmailTemplateService.parseTemplate(job.run.content, business);
   const links = unsubscribeLinks(getBaseUrl(), business.unsubscribeToken!, job.id);
   const demo = trackDemoLink(body, getBaseUrl());
-  const html = renderBulkEmail(demo.html, account.fromName, account.fromEmail, links.visible,categoryMailBrand(business.category??{name:job.run.categoryName}));
+  const brand = categoryMailBrand(business.category ?? {name:job.run.categoryName});
+  // The campaign's approved contact is its Reply-To. Keep the authenticated
+  // sender and Message-ID unchanged, including for a shared SMTP account.
+  const contact = (automatic || brand.href === "https://acentemuhasebe.com")
+    ? account.replyTo?.trim() || account.fromEmail : account.fromEmail;
+  const html = renderBulkEmail(demo.html, account.fromName, contact, links.visible, brand);
   const log = await prisma.mailLog.create({
     data: {
       // Each job has at most one dispatch. Keep the public tracking token independent of the job ID.
@@ -402,7 +407,7 @@ export async function workOne(
       mailLogId: log.id,
       subject,
       text: renderBulkText(demo.textUrl ? body + "\n\nDemo formu " + demo.textUrl : body,
-        account.fromName, account.fromEmail, links.visible),
+        account.fromName, contact, links.visible),
       unsubscribeUrl: links.oneClick,
       html:
         html +

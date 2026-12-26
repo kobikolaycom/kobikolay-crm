@@ -15,7 +15,7 @@ const planSchema = z.object({
 });
 export async function introductionPlan(tx: Pick<Tx,"systemSetting">) {
   const row = await tx.systemSetting.findUnique({
-    where: {category_key:{category:"bulk_automation",key:"agency_intro"}},select:{value:true},
+    where: {category_key:{category:"bulk_automation",key:"agency_intro_v2"}},select:{value:true},
   });
   if (!row) return null;
   try { return planSchema.safeParse(JSON.parse(row.value)).data ?? null; }
