@@ -292,3 +292,31 @@ test("23:59 takes today's Istanbul snapshot and protects it from duplicate sends
   assert.match(f.messages[0].text,/Bugün ekip içinde yeni görev ataması olmadı/);
   assert.doesNotMatch(f.messages[0].text,/örnektir/);
 });
+
+test("evening check restores today's revised destination without replaying an old, past or duplicate report",async t=>{
+  const old=process.env.VERCEL_ENV;
+  t.after(()=>{if(old===undefined) delete process.env.VERCEL_ENV; else process.env.VERCEL_ENV=old;});
+  process.env.VERCEL_ENV="production";
+  const f=fixture();
+  f.state.time="23:59";
+  const evening=clock(21*3600)(), due=clock(23*3600+59*60);
+  await f.scheduleDailyReports(midnight);
+  const original=f.queue[0];
+  f.queue.length=0;
+  f.state.revision=clock(-3600)().toISOString();
+  await f.scheduleDailyReports(evening,"revision");
+  assert.equal(f.queue.length,0);
+  f.state.email="current@example.invalid";
+  f.state.revision=clock(16*3600)().toISOString();
+  await f.scheduleDailyReports(evening,"revision");
+  await f.scheduleDailyReports(due(),"revision");
+  assert.equal(f.queue.length,1);
+  assert.equal(f.queue[0].delaySeconds,10740);
+  assert.equal(f.queue[0].day,day);
+  assert.notEqual(f.queue[0].plan,original.plan);
+  await f.processDailyReport(day,due,original.plan);
+  assert.equal(f.messages.length,0);
+  await Promise.all([1,2].map(()=>f.processDailyReport(day,due,f.queue[0].plan)));
+  assert.equal(f.messages.length,1);
+  assert.equal(f.messages[0].to,f.state.email);
+});
