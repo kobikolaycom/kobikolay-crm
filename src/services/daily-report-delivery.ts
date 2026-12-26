@@ -123,10 +123,19 @@ async function enqueue(day: string, plan: string, due: number, now: number, kind
   await send(queueTopic, {day, plan, ...(kind === "daily" ? {} : {kind})}, { delaySeconds: Math.max(0, Math.ceil((due - now) / 1000)), retentionSeconds: 604800 });
 }
 
-export async function scheduleDailyReports(now = new Date(), source: "settings" | "cron" = "settings") {
+export async function scheduleDailyReports(now = new Date(), source: "settings" | "cron" | "revision" = "settings") {
   if (process.env.VERCEL_ENV !== "production") return;
   const settings = await getDailyReportPlan();
   if (!settings.email) return;
+  // An address or time change invalidates the earlier queued plan. Restore
+  // only today's upcoming delivery. The existing journal coalesces callbacks.
+  if (source === "revision") {
+    const day = calendar.format(now);
+    if (!settings.revision || calendar.format(new Date(settings.revision)) !== day) return;
+    const due = scheduledAt(day, settings);
+    if (due > +now) await enqueue(day, planId(settings), due, +now);
+    return;
+  }
   // Settings changes never trigger a missed delivery. Cron may recover its
   // own delayed wake-up only for a schedule already in force at the due time.
   for (const day of [calendar.format(now), calendar.format(new Date(+now + dayMs))]) {

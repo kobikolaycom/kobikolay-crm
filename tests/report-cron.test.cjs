@@ -41,7 +41,7 @@ test("a demo request cannot turn into a normal periodic distribution", async t =
     "@/services/activity-notifications":{recoverActivityNotifications:async()=>calls.push(["recover-notifications"])},
     "@/services/daily-report-delivery":{
       sendDailyReportTest:async email=>{calls.push(["daily-test",email]);return {success:true};},
-      scheduleDailyReports:async()=>calls.push(["schedule"]),
+      scheduleDailyReports:async(_,source)=>calls.push(["schedule",source]),
     },
     "@/services/ReportService":{ReportService:{
       sendDemoReport:async(type,email)=>{calls.push([type,email]);return {success:true};},
@@ -54,6 +54,7 @@ test("a demo request cannot turn into a normal periodic distribution", async t =
   assert.equal((await run("type=daily&test=true")).status,200);
   assert.equal((await run("type=weekly&test=true&email=admin@example.invalid")).status,200);
   assert.equal((await run("type=daily")).status,200);
+  assert.equal((await run("type=daily&check=revision")).status,204);
   assert.equal((await run("type=weekly")).status,200);
-  assert.deepEqual(calls,[["daily-test",undefined],["weekly","admin@example.invalid"],["schedule"],["recover-notifications"],["weekly-real"]]);
+  assert.deepEqual(calls,[["daily-test",undefined],["weekly","admin@example.invalid"],["schedule","cron"],["recover-notifications"],["schedule","revision"],["weekly-real"]]);
 });

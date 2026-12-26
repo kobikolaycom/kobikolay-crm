@@ -7,6 +7,10 @@
       "schedule": "0 21 * * *"
     },
     {
+      "path": "/api/cron/report?type=daily&check=revision",
+      "schedule": "0 18 * * *"
+    },
+    {
       "path": "/api/cron/report?type=weekly",
       "schedule": "0 21 * * 6"
     },

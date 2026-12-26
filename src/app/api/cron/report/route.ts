@@ -45,6 +45,9 @@ export async function GET(request: NextRequest) {
     if (type === "daily") {
       if (isTest) {
         result = await sendDailyReportTest(testEmail ?? undefined);
+      } else if (request.nextUrl.searchParams.get("check")==="revision") {
+        await scheduleDailyReports(new Date(), "revision");
+        return new Response(null,{status:204});
       } else {
         await removeExpiredReportExports().catch(() => console.warn("Süresi dolan rapor dosyaları sonraki çalışmada temizlenecek."));
         await scheduleDailyReports(new Date(), "cron");

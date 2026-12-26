@@ -48,13 +48,3 @@ case "${VERCEL_GIT_COMMIT_MESSAGE:-}" in
     node --import tsx scripts/test-daily-report-release.cjs || echo "Daily report test not confirmed. Check the delivery journal."
     ;;
 esac
-
-# A release may prime today's approved introduction after the daily cron has run.
-case "${VERCEL_GIT_COMMIT_MESSAGE:-}" in
-  *"[schedule-agency-intro]"*) node --import tsx scripts/schedule-agency-introduction.cjs ;;
-esac
-
-# Single-use recovery from production after all build and migration checks.
-case "${VERCEL_GIT_COMMIT_MESSAGE:-}" in
-  *"[recover-intro:"*) node --import tsx scripts/recover-agency-runtime.cjs ;;
-esac
