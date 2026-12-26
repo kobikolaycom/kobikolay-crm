@@ -42,7 +42,7 @@ function mailItems(p:Process):TimelineItem[]{
   return [
     ...p.mails.map(m=>({id:"mail:"+m.id,date:m.sentAt||m.createdAt,title:m.subject||"E-posta",actor:personName(m.sentBy),
       content:[m.delivery?[m.delivery.accountName,m.delivery.fromEmail].filter(Boolean).join(" · "):"",
-        m.openedAt?"Açılma: "+turkeyDate(m.openedAt,true):"",m.clickedAt?"Tıklanma: "+turkeyDate(m.clickedAt,true):"",m.errorMessage||""].filter(Boolean).join("\n"),
+        m.openedAt?"Açılma: "+turkeyDate(m.openedAt,true):"",m.clickedAt?(m.demoTracked?"Demo linki tıklaması: ":"Tıklanma: ")+turkeyDate(m.clickedAt,true):m.demoTracked&&m.status==="SENT"?"Demo linki gönderildi; tıklama kaydı yok.":"",m.errorMessage||""].filter(Boolean).join("\n"),
       status:mailStateLabels[m.status]||"Bilinmiyor"})),
     ...p.legacyMails.map(m=>({id:"campaign:"+m.id,date:m.sentAt||m.createdAt,title:"Kampanya · "+m.campaign.name,actor:p.actors[m.campaign.ownerId||""]||"Başlatan kaydedilmedi",content:[m.campaign.senderLabel,m.errorMessage].filter(Boolean).join("\n"),status:mailStateLabels[m.status]||"Bilinmiyor"})),
     ...p.bulk.map(m=>({id:"bulk:"+m.id,date:m.finishedAt||m.attemptedAt||m.run.createdAt,title:"Mailing · "+m.run.templateName,
@@ -239,3 +239,4 @@ export function AgencyDetailPanel({row,initialCategoryId,categories,users,permis
     </Dialog.Portal>
   </Dialog.Root>;
 }
+

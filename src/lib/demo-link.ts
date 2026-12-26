@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 
 // Only this call to action is a demo click. The redirect does not accept a destination.
 export const demoDestination = "https://www.acentemuhasebe.com/#am-demo-1804";
-export const isDemoTrackingId = (id: string) => /^amdemo_[0-9a-f-]{36}$/.test(id);
+export const demoTrackingIdPattern = /^amdemo_[0-9a-f-]{36}$/;
+export const isDemoTrackingId = (id: string) => demoTrackingIdPattern.test(id);
 
 export function trackDemoLink(body: string, origin: string) {
   let trackingId: string | undefined;
@@ -17,3 +18,4 @@ export function trackDemoLink(body: string, origin: string) {
   );
   return { html, trackingId, textUrl };
 }
+

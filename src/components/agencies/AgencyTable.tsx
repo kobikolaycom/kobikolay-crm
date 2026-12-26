@@ -11,8 +11,8 @@ import type { AgencyListRow } from "@/services/agency-list";
 import { cn } from "@/lib/utils";
 import { focusClass,fmt,selectClass,type WorkspacePermissions,type BulkKind } from "./workspace-types";
 
-const widths:Record<AgencyColumn,number>={business:250,contact:215,email:220,phone:150,mail:135,campaign:185,mailDate:130,delivery:140,opened:126,clicked:126,call:142,callDate:128,representative:130,stage:148,followUp:168,authorized:142,sector:135,activity:130,categories:245,status:110};
-const sortKeys:Partial<Record<AgencyColumn,string>>={business:"name",mailDate:"mailDate",callDate:"callDate",representative:"representative",stage:"stage",followUp:"followUp"};
+const widths:Record<AgencyColumn,number>={business:250,contact:215,email:220,phone:150,mail:135,campaign:185,mailDate:130,delivery:140,opened:126,clicked:126,demoClicked:155,call:142,callDate:128,representative:130,stage:148,followUp:168,authorized:142,sector:135,activity:130,categories:245,status:110};
+const sortKeys:Partial<Record<AgencyColumn,string>>={business:"name",mailDate:"mailDate",demoClicked:"demoClickDate",callDate:"callDate",representative:"representative",stage:"stage",followUp:"followUp"};
 export function StageLabel({value}:{value:string|null|undefined}){
   const tone=value==="CUSTOMER"?"green":value==="NEGATIVE"?"red":value==="OFFERED"||value==="DEMO_PLANNED"?"orange":value==="INTERESTED"||value==="CONTACTED"?"blue":"gray";
   return <StateBadge tone={tone}>{value?stageLabels[value as keyof typeof stageLabels]||"Belirlenmedi":"Belirlenmedi"}</StateBadge>;
@@ -76,6 +76,7 @@ export function AgencyTable({rows,columns,density,filters,total,page,pending,per
       case "mailDate":return <Line value={row.mailDate?turkeyDate(row.mailDate,true):null}/>;
       case "opened":return <Line value={row.openedAt?turkeyDate(row.openedAt,true):null}/>;
       case "clicked":return <Line value={row.clickedAt?turkeyDate(row.clickedAt,true):null}/>;
+      case "demoClicked":return row.demoClickedAt?<div title="Bu kategoride kaydedilen en güncel demo linki tıklaması (otomatik link taraması olabilir)."><StateBadge tone="blue">Demo tıklaması</StateBadge><span className="block text-xs text-slate-500 tabular-nums">{turkeyDate(row.demoClickedAt,true)}</span></div>:<Line value={row.demoTracked?"Tıklama kaydı yok":"Takipli demo yok"}/>;
       case "call":return <div title={row.callContent||undefined}><CallBadge status={row.callStatus}/><SmallDate value={row.callDate}/></div>;
       case "callDate":return <Line value={row.callDate?turkeyDate(row.callDate,true):null}/>;
       case "representative":return <Line value={row.representativeName||"Atanmamış"} className={!row.representativeName?"text-slate-500":undefined}/>;
@@ -166,3 +167,4 @@ export function AgencyTable({rows,columns,density,filters,total,page,pending,per
     </footer>
   </section>;
 }
+

@@ -4,6 +4,7 @@ import type { SharedContact } from "@/services/BusinessIdentityService";
 import { agencyPageSizes, isAgencyFocus, type AgencyListParams } from "@/lib/agency-list-params";
 import { categoryFocusCtes, focusPredicate } from "@/services/agency-focus";
 import { visibleActivitySql, ownedTaskSql } from "@/lib/task-scope";
+import { demoTrackingIdPattern } from "@/lib/demo-link";
 
 export type AgencyListFilters = Partial<AgencyListParams> & {
   categoryId: string;
@@ -64,6 +65,14 @@ function projections(filters: AgencyListFilters) {
       FROM campaign_logs l JOIN scoped a ON a.membership_id=l.agency_id
     ), latest_mail AS (
       SELECT DISTINCT ON (agency_id) * FROM mail_events ORDER BY agency_id, created_at DESC, id DESC
+    ), demo_history AS (
+      -- Demo-only tracking tokens have existed since the original Acente Muhasebe mailer.
+      -- Aggregate the full membership history, not just the latest message: a later
+      -- campaign or queued job must not hide a previously recorded demo visit.
+      SELECT m.agency_id, max(m.clicked_at) AS demo_clicked_at
+      FROM mail_logs m JOIN scoped a ON a.membership_id=m.agency_id
+      WHERE m.status='SENT' AND m.tracking_id ~ ${demoTrackingIdPattern.source}
+      GROUP BY m.agency_id
     ), bulk_events AS (
       SELECT j."agencyId" AS agency_id, j.id, j.state, j."runId" AS campaign_id,
         r."templateName" AS campaign_name, COALESCE(j."attemptedAt",r."createdAt") AS event_at,
@@ -101,6 +110,7 @@ function projections(filters: AgencyListFilters) {
         CASE WHEN NOT latest.use_bulk THEN m.opened_at END AS opened_at,
         CASE WHEN NOT latest.use_bulk THEN m.clicked_at END AS clicked_at,
         m.created_at AS mail_created_at,
+        d.demo_clicked_at, (d.agency_id IS NOT NULL) AS demo_tracked,
         CASE WHEN latest.use_bulk THEN b.state ELSE m.state END AS mail_state,
         c.id AS campaign_id,c.name AS campaign_name,
         COALESCE(v.created_at,a.last_call_at) AS call_date,
@@ -113,6 +123,7 @@ function projections(filters: AgencyListFilters) {
         NULLIF(trim(a.contacts->0->>'district'),'') AS district
       FROM scoped a LEFT JOIN latest_mail m ON m.agency_id=a.membership_id
       LEFT JOIN latest_bulk b ON b.agency_id=a.membership_id
+      LEFT JOIN demo_history d ON d.agency_id=a.membership_id
       CROSS JOIN LATERAL (SELECT COALESCE(b.state IS NOT NULL AND (m.id IS NULL OR
         (b.state <> 'SENT' AND GREATEST(b.event_at,b.finished_at) >= m.created_at) OR
         (b.state = 'SENT' AND b.attempted_at > m.created_at)),false) AS use_bulk) latest
@@ -191,7 +202,11 @@ function filtered(filters: AgencyListFilters) {
   if (selected(filters.callStatusFilter)) predicates.push(sql`b.membership_id IS NOT NULL AND b.call_result=${filters.callStatusFilter}`);
   if (selected(filters.mailStatus)) predicates.push(sql`b.membership_id IS NOT NULL AND COALESCE(b.mail_state,'none')=${filters.mailStatus}`);
   if (selected(filters.mailInteraction)) predicates.push(filters.mailInteraction === "unsubscribed"
-    ? sql`b.is_unsubscribed` : sql`b.membership_id IS NOT NULL AND b.engagement=${filters.mailInteraction}`);
+    ? sql`b.is_unsubscribed` : filters.mailInteraction === "demo_clicked"
+      ? sql`b.demo_clicked_at IS NOT NULL`
+      : filters.mailInteraction === "demo_no_click"
+        ? sql`b.demo_tracked AND b.demo_clicked_at IS NULL`
+        : sql`b.membership_id IS NOT NULL AND b.engagement=${filters.mailInteraction}`);
   if (selected(filters.campaignId)) predicates.push(sql`EXISTS(SELECT 1 FROM campaign_events c WHERE c.agency_id=b.membership_id AND c.id=${filters.campaignId})`);
   if (filters.callFrom || filters.callTo) predicates.push(sql`b.call_date IS NOT NULL ${dateBounds(sql`b.call_date`,filters.callFrom,filters.callTo)}`);
   if (filters.followFrom || filters.followTo) predicates.push(sql`b.follow_up IS NOT NULL ${dateBounds(sql`b.follow_up`,filters.followFrom,filters.followTo)}`);
@@ -218,7 +233,7 @@ function order(filters: AgencyListFilters) {
       r.row_id ASC`;
   }
   const cols: Record<string,string> = {
-    name:"company_name", createdAt:"created_at", mailDate:"sent_at",
+    name:"company_name", createdAt:"created_at", mailDate:"sent_at", demoClickDate:"demo_clicked_at",
     callDate:"call_date", followUp:"follow_up", stage:"sales_stage", representative:"representative_name",
   };
   const key = filters.sortBy || "name";
@@ -234,6 +249,7 @@ export type AgencyListRow = {
   representativeId: string | null; representativeName: string | null; salesStage: string | null;
   status: string | null; isUnsubscribed: boolean; mailStatus: string | null; mailInteraction: string | null;
   mailDate: string | null; openedAt: string | null; clickedAt: string | null; campaignName: string | null;
+  demoClickedAt: string | null; demoTracked: boolean;
   callDate: string | null; callStatus: string | null; callContent: string | null;
   followUp: string | null; nextAction: string | null; taskId: string | null; lastActivity: string | null;
 };
@@ -250,6 +266,7 @@ function rowProjection() {
     r.mail_state AS "mailStatus",CASE WHEN r.is_unsubscribed THEN 'unsubscribed' ELSE r.engagement END AS "mailInteraction",
     ${date(sql`CASE WHEN r.mail_state='SENT' THEN r.sent_at END`)} AS "mailDate",${date(sql`CASE WHEN r.mail_state='SENT' THEN r.opened_at END`)} AS "openedAt",
     ${date(sql`CASE WHEN r.mail_state='SENT' THEN r.clicked_at END`)} AS "clickedAt",r.campaign_name AS "campaignName",
+    ${date(sql`r.demo_clicked_at`)} AS "demoClickedAt",r.demo_tracked AS "demoTracked",
     ${date(sql`r.call_date`)} AS "callDate",r.call_result AS "callStatus",r.call_content AS "callContent",
     ${date(sql`r.follow_up`)} AS "followUp",r.next_action AS "nextAction",r.task_id AS "taskId",
     ${date(sql`r.last_activity`)} AS "lastActivity"`;
@@ -302,7 +319,9 @@ export async function categoryFilterOptions(categoryId: string, btkZone?: string
       ARRAY(SELECT min(trim(province)) FROM businesses WHERE NULLIF(trim(province),'') IS NOT NULL ${zoneCondition} GROUP BY ${fold(sql`trim(province)`)} ORDER BY 1) AS provinces,
       ARRAY(SELECT min(trim(district)) FROM businesses WHERE NULLIF(trim(district),'') IS NOT NULL ${zoneCondition} ${provinceCondition} GROUP BY ${fold(sql`trim(district)`)} ORDER BY 1) AS districts,
       ARRAY(SELECT min(trim(sector)) FROM businesses WHERE NULLIF(trim(sector),'') IS NOT NULL GROUP BY ${fold(sql`trim(sector)`)} ORDER BY 1) AS sectors,
-      ARRAY(SELECT DISTINCT engagement FROM businesses UNION SELECT 'unsubscribed' WHERE EXISTS(SELECT 1 FROM businesses WHERE is_unsubscribed) ORDER BY 1) AS "mailInteractions",
+      ARRAY(SELECT DISTINCT engagement FROM businesses
+        UNION SELECT 'unsubscribed' WHERE EXISTS(SELECT 1 FROM businesses WHERE is_unsubscribed)
+        UNION SELECT 'demo_clicked' UNION SELECT 'demo_no_click' ORDER BY 1) AS "mailInteractions",
       ARRAY(SELECT DISTINCT call_result FROM businesses WHERE membership_id IS NOT NULL ORDER BY 1) AS "callStatuses",
       ARRAY(SELECT DISTINCT COALESCE(mail_state,'none') FROM businesses WHERE membership_id IS NOT NULL ORDER BY 1) AS "mailStatuses",
       (SELECT COALESCE(jsonb_agg(jsonb_build_object('id',u.id,'name',COALESCE(u.name,u.email)) ORDER BY u.name,u.id),'[]'::jsonb)
@@ -315,3 +334,4 @@ export async function categoryFilterOptions(categoryId: string, btkZone?: string
 export async function categoryDistricts(province: string, categoryId: string, btkZone?: string) {
   return (await categoryFilterOptions(categoryId,btkZone,province)).districts;
 }
+

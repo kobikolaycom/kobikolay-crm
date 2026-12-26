@@ -4,6 +4,7 @@ export const mailStateLabels:Record<string,string> = {
 };
 export const engagementLabels:Record<string,string> = {
   no_mail:"Gönderim yok",sent_only:"Gönderildi",opened:"Açıldı",clicked:"Link tıklandı",
+  demo_clicked:"Demo linkine tıklayanlar",demo_no_click:"Demo linki gönderildi, tıklama kaydı yok",
   pending:"Bekliyor",failed:"Başarısız",unsubscribed:"Abonelikten ayrıldı",unknown:"Bilinmiyor",
 };
 export const callLabels:Record<string,string> = {
@@ -19,3 +20,4 @@ export function turkeyDate(value?:string|Date|null,includeTime=false) {
   return value ? new Date(value).toLocaleString("tr-TR",{timeZone:"Europe/Istanbul",year:"numeric",month:"2-digit",day:"2-digit",
     ...(includeTime?{hour:"2-digit",minute:"2-digit"}:{})}) : "—";
 }
+

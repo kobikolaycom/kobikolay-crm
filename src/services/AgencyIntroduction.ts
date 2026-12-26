@@ -27,11 +27,27 @@ export async function introductionPlan(tx: Pick<Tx,"systemSetting">) {
 export async function nextAgency(tx: Tx, categoryId: string, templateId: string, ignore = "", only = "") {
   const rows = await tx.$queryRaw<{id:string;number:string;name:string;email:string}[]>`
     WITH past AS (
+      -- Delivery history is scoped to the product/category, not the whole CRM.
       SELECT j."agencyId" AS agency_id, lower(trim(j.email)) AS email
-      FROM bulk_jobs j WHERE j.id<>${ignore} AND j.state NOT IN ('CANCELLED','SKIPPED')
-      UNION ALL SELECT agency_id,NULL FROM mail_logs WHERE status IN ('SENT','PENDING')
-      UNION ALL SELECT agency_id,NULL FROM campaign_logs WHERE status IN ('SENT','PENDING')
-      UNION ALL SELECT NULL,lower(trim(recipient)) FROM smtp_deliveries WHERE status IN ('SENT','PENDING')
+      FROM bulk_jobs j
+      WHERE j."categoryId"=${categoryId} AND j.id<>${ignore} AND j.state NOT IN ('CANCELLED','SKIPPED')
+      UNION ALL
+      SELECT l.agency_id,NULL FROM mail_logs l JOIN agencies a ON a.id=l.agency_id
+      WHERE (a.category_id=${categoryId} OR a.category_id IS NULL) AND l.status IN ('SENT','PENDING')
+      UNION ALL
+      SELECT l.agency_id,NULL
+      FROM campaign_logs l JOIN campaigns ca ON ca.id=l.campaign_id
+      JOIN agencies a ON a.id=l.agency_id
+      WHERE (coalesce(ca.category_id,a.category_id)=${categoryId} OR coalesce(ca.category_id,a.category_id) IS NULL)
+        AND l.status IN ('SENT','PENDING')
+      UNION ALL
+      SELECT NULL,lower(trim(d.recipient))
+      FROM smtp_deliveries d LEFT JOIN mail_logs l ON l.id=d.mail_log_id
+      LEFT JOIN agencies a ON a.id=l.agency_id
+      -- Legacy unlinked SMTP records have no reliable historical category;
+      -- keep them conservatively excluded instead of guessing from the current sender assignment.
+      WHERE d.status IN ('SENT','PENDING') AND (a.category_id=${categoryId} OR a.category_id IS NULL)
+      -- Opt-out, blocked/rejected businesses and provider suppression are global safety rules.
       UNION ALL SELECT NULL,lower(trim(email)) FROM bulk_suppression
       UNION ALL SELECT id,NULL FROM agencies WHERE is_unsubscribed OR status IN ('BLOCKED','REJECTED')
     ), prior AS (
