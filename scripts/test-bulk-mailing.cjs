@@ -581,7 +581,7 @@ async function main() {
     content:'Merhaba {{companyName}} <a href="https://www.acentemuhasebe.com/#am-demo-1804">Demo</a>'}});
   const createTarget=(num,address,more={})=>prisma.agency.create({data:{categoryId:intro.id,documentNo:String(num),
     companyName:"Intro "+num,contacts:{create:{email:address}},...more}});
-  const targets=Array.from({length:276},(_,i)=>10010-i);
+  const targets=Array.from({length:356},(_,i)=>10010-i);
   await prisma.agency.createMany({data:targets.map(n=>({id:"intro"+n,categoryId:intro.id,documentNo:String(n),companyName:"Intro "+n}))});
   await prisma.contact.createMany({data:targets.map(n=>({agencyId:"intro"+n,email:"intro"+n+"@example.invalid"}))});
   await createTarget(10011,"blocked@example.invalid",{status:"BLOCKED"});
@@ -601,23 +601,34 @@ async function main() {
   now=new Date("2027-04-03T16:59:00+03:00");
   assert.equal(await automatic(),null);
   await prisma.systemSetting.create({data:{category:"bulk_automation",key:"agency_intro",value:JSON.stringify(config)}});
+  assert.equal(await automatic(),null); // Never activate an older approval.
+  await prisma.systemSetting.create({data:{category:"bulk_automation",key:"agency_intro_v2",value:JSON.stringify(config)}});
   const initial=received;
   assert.equal(await automatic(),60);
   assert.equal(received,initial);
   now=new Date(+now+60000);
   await Promise.all([automatic(),automatic()]);
   assert.equal(received,initial+1);
-  for(let n=1;n<20;n++){
-    now=new Date(+now+60000);
-    const delay=await automatic();
-    if(delay!==60) console.log("Saturday step",n,await prisma.bulkPolicy.findFirst(),await prisma.bulkJob.count({where:{runId:"intro-am-2027-04-03"}}));
-    assert.equal(delay,60);
+  const delivered=wireMessages.at(-1).replace(/=\r\n/g,"");
+  const parts=delivered.split(/\r\n\r\n/);
+  assert.match(parts[0],/From: .*intro@example\.invalid/i);
+  assert.match(parts[0],/Reply-To: .*reply@example\.invalid/i);
+  const body=parts.slice(1).join("\n");
+  assert.equal(body.split("reply@example.invalid").length-1,2);
+  assert.ok(!body.includes("intro@example.invalid"));
+  for(let n=1;n<100;n++){
+    if(n===50) {
+      now=new Date(+now+60000);
+      assert.equal(await automatic(),540);
+      now=new Date(+now+540000);
+    } else now=new Date(+now+60000);
+    assert.equal(await automatic(),(n+1)%50===0?600:60);
   }
-  now=new Date(+now+60000);
+  now=new Date(+now+600000);
   assert.equal(await automatic(),null);
-  assert.equal(received,initial+20);
+  assert.equal(received,initial+100);
   const saturday=await prisma.bulkJob.findMany({where:{runId:"intro-am-2027-04-03"},orderBy:{attemptedAt:"asc"}});
-  assert.deepEqual(saturday.map(x=>x.agencyId),targets.slice(0,20).map(n=>"intro"+n));
+  assert.deepEqual(saturday.map(x=>x.agencyId),targets.slice(0,100).map(n=>"intro"+n));
   now=new Date("2027-04-04T17:00:00+03:00");
   assert.equal(await automatic(),null);
   const newest=await createTarget(11000,"newest@example.invalid");
@@ -628,15 +639,15 @@ async function main() {
     assert.equal(await automatic(),n%50===0?600:60);
     if(n%50===0)assert.equal(await automatic(),n===250?null:600);
   }
-  assert.equal(received,initial+270);
+  assert.equal(received,initial+350);
   const monday=await prisma.bulkJob.findMany({where:{runId:"intro-am-2027-04-05"},orderBy:{attemptedAt:"asc"}});
   assert.equal(monday.length,250);
   assert.equal(monday[0].agencyId,newest.id);
-  assert.equal(monday[1].agencyId,"intro9990");
-  assert.equal(new Set([...monday,...saturday].map(x=>x.email)).size,270);
+  assert.equal(monday[1].agencyId,"intro9910");
+  assert.equal(new Set([...monday,...saturday].map(x=>x.email)).size,350);
   now=new Date("2027-04-06T11:00:00+03:00");
   assert.equal(await automatic(),null);
-  console.log("PASS: automatic Saturday 20, closed Sunday, Monday 250, pauses, numeric order, new leads and no repeats");
+  console.log("PASS: automatic Saturday 100, both contact footers, closed Sunday, Monday 250, pauses, numeric order, new leads and no repeats");
 }
 main()
   .catch((e) => {

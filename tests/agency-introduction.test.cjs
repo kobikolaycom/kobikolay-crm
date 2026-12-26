@@ -3,11 +3,12 @@ const test = require("node:test");
 const load = require("./helpers/load-module.cjs");
 const {introductionWindow, introductionDelay}=load("lib/bulk/agency-hours.ts",{});
 const calendar = (date,time) => introductionWindow(new Date(date+"T"+time+":00+03:00"),"2026-12-26","2027-02-10");
-test("Istanbul opens staggered weekdays, Saturday 20, closed Sunday, inclusive expiry",()=>{
+test("Istanbul opens staggered weekdays, Saturday 100, closed Sunday, inclusive expiry",()=>{
   assert.equal(calendar("2026-12-25","12:00"),null);
   assert.equal(calendar("2026-12-27","16:00"),null);
-  assert.equal(calendar("2026-12-26","17:20").limit,20);
-  assert.equal(calendar("2026-12-26","18:00"),null);
+  assert.equal(calendar("2026-12-26","17:20").limit,100);
+  assert.equal(calendar("2026-12-26","19:59").limit,100);
+  assert.equal(calendar("2026-12-26","20:00"),null);
   assert.equal(calendar("2027-02-10","16:59").limit,250);
   assert.equal(calendar("2027-02-10","17:00"),null);
   assert.equal(calendar("2027-02-11","10:30"),null);

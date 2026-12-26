@@ -7,9 +7,9 @@ export function introductionWindow(now: Date, first: string, last: string) {
   const day = new Date(date + "T12:00:00Z").getUTCDay();
   if (!day || date < first || date > last) return null;
   const start = midnight + opening[day] * 60000;
-  const end = midnight + (day === 6 ? 18 : 17) * 3600000;
+  const end = midnight + (day === 6 ? 20 : 17) * 3600000;
   if (+now >= end) return null;
-  return { date, start, end, limit: day === 6 ? 20 : 250, runId: "intro-am-" + date };
+  return { date, start, end, limit: day === 6 ? 100 : 250, runId: "intro-am-" + date };
 }
 
 export function introductionDelay(count: number) {

@@ -17,6 +17,14 @@
     {
       "path": "/api/bulk/recover",
       "schedule": "0 6 * * *"
+    },
+    {
+      "path": "/api/bulk/recover?scope=intro&slot=saturday",
+      "schedule": "23 14 * * 6"
+    },
+    {
+      "path": "/api/bulk/recover?scope=intro&slot=weekday",
+      "schedule": "10 8 * * 1-5"
     }
   ],
   "functions": {
