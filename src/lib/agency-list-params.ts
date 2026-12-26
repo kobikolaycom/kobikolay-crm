@@ -26,7 +26,7 @@ export const agencyFilterKeys = [
   "mailStatus", "mailInteraction", "campaignId", "dateFrom", "dateTo", "callFrom", "callTo",
   "followFrom", "followTo", "btkZone", "campaignFilter", "pitchStatus", "focus",
 ] as const;
-export const agencySortKeys = ["name", "documentNo", "createdAt", "mailDate", "callDate", "followUp", "stage", "representative"] as const;
+export const agencySortKeys = ["name", "documentNo", "createdAt", "mailDate", "demoClickDate", "callDate", "followUp", "stage", "representative"] as const;
 
 export function parseAgencyListParams(params: URLSearchParams, categoryId: string) {
   const value = (key: string) => params.get(key)?.trim().slice(0, key === "search" ? 300 : 500) || "";
@@ -87,3 +87,4 @@ export function selectionFingerprint(params: URLSearchParams) {
   scope.sort();
   return scope.toString();
 }
+

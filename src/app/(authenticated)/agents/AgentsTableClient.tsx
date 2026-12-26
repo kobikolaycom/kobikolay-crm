@@ -67,7 +67,13 @@ export function AgentsTableClient({list,categories,filters,options,users,permiss
   }:null;
   const active=agencyFilterKeys.filter(key=>activeFilter(key,filters[key]));
   const hasFilters=!!filters.search||active.length>0;
+  const demoFilter=filters.mailInteraction==="demo_clicked"||filters.mailInteraction==="demo_no_click";
   const columns=preferences.columns[filters.view].filter(key=>key!=="categories");
+  // Make the call list useful even for users with previously saved columns.
+  if(demoFilter){
+    if(!columns.includes("demoClicked"))columns.push("demoClicked");
+    if(!columns.includes("phone")&&!columns.includes("contact"))columns.splice(1,0,"phone");
+  }
   function clearSelection(){setSelection({scope:"",mode:"ids",members:new Set()});}
   useEffect(()=>{
     if(wantedSearch.current===null||filters.search===wantedSearch.current.trim()){wantedSearch.current=null;setSearch(filters.search);}
@@ -174,11 +180,14 @@ export function AgentsTableClient({list,categories,filters,options,users,permiss
         {search&&<button title="Aramayı temizle" aria-label="Aramayı temizle" className={cn("absolute right-0 xl:right-2 top-1/2 -translate-y-1/2 grid place-items-center rounded-md p-1 text-slate-500 hover:bg-slate-100",focusClass)} onClick={()=>{setSearch("");cancelSearch();patch({search:""},true,true);}}><X className="size-4"/></button>}
       </div>
       <div className="grid w-full grid-cols-2 xl:flex xl:w-auto flex-wrap items-center gap-2">
+        <Button variant={filters.mailInteraction==="demo_clicked"?"default":"outline"} size="sm" className="col-span-2" disabled={pending} aria-pressed={filters.mailInteraction==="demo_clicked"}
+          onClick={()=>filters.mailInteraction==="demo_clicked"?patch({mailInteraction:""}):patch({view:"mailing",mailInteraction:"demo_clicked",sortBy:"demoClickDate",sortOrder:"desc"})}>Demo linkine tıklayanlar</Button>
         <Button variant="outline" size="sm" onClick={()=>setDialog({type:"filters"})} disabled={pending}><Filter className="size-4 mr-1.5"/>Filtreler{active.length>0&&<span className="ml-1.5 rounded-full px-1.5 text-xs bg-blue-100 text-blue-800">{active.length}</span>}</Button>
         <Button variant="outline" size="sm" onClick={()=>setDialog({type:"columns"})} disabled={pending}><Columns3 className="size-4 mr-1.5"/>Sütunlar</Button>
         <Button variant="outline" size="sm" className="col-span-2" onClick={()=>setDialog({type:"views"})} disabled={pending}><Bookmark className="size-4 mr-1.5"/>Kaydedilmiş görünümler</Button>
       </div>
     </div>
+    {demoFilter&&<p className="shrink-0 text-xs text-slate-500">Seçili kategorinin tüm gönderim geçmişi incelenir. Tıklamalar, e-posta güvenlik taramalarından da kaynaklanabilir; demo talebi olarak kabul edilmez.</p>}
     {networkError&&<div role="alert" className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-sm text-amber-900 flex flex-wrap items-center gap-2"><span className="min-w-0 flex-1">{networkError}</span><Button variant="outline" disabled={pending} onClick={()=>{const failed=failedNavigation.current;if(failed)navigate(failed.params,failed.replace);}}>Tekrar dene</Button></div>}
     {hasFilters&&<div className="flex shrink-0 flex-wrap items-center gap-1.5 text-xs" aria-label="Aktif filtreler">
       {filters.search&&<button className="flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1.5 text-slate-700 hover:bg-slate-200" onClick={()=>patch({search:""})} aria-label="Arama filtresini kaldır">Arama: <span className="max-w-[200px] truncate">{filters.search}</span><X className="size-3.5"/></button>}
@@ -238,3 +247,4 @@ export function AgentsTableClient({list,categories,filters,options,users,permiss
     {mailing&&<MailingComposer categoryId={mailing.categoryId} ids={[]} workspaceSelection={mailing.selection} onClose={()=>setMailing(null)} onQueued={mutateList}/>}
   </div>;
 }
+

@@ -1,6 +1,7 @@
 import type { Prisma, SalesStage } from "@prisma/client";
 import prisma from "@/lib/prisma";
 import { visibleActivities, ownedTasks } from "@/lib/task-scope";
+import { isDemoTrackingId } from "@/lib/demo-link";
 import { AgencyAccessError, agencyCategory, requireAgencyMembership, type AgencyActor } from "@/lib/agency-access";
 import type { BusinessFormValues } from "@/lib/business-forms";
 import { discoverySourcesForBusinesses } from "@/services/discovery/records";
@@ -70,7 +71,7 @@ export async function workspaceDetail(actor: AgencyActor, identityId: string, ca
       createdByUser:{select:{name:true,email:true}},messages:{orderBy:[...latest],take:10,select:{id:true,content:true,createdAt:true,senderName:true}},
     }}),
     prisma.mailLog.findMany({where:{agencyId:memberId},orderBy:[...latest],take:60,select:{
-      id:true,subject:true,status:true,createdAt:true,sentAt:true,openedAt:true,clickedAt:true,errorMessage:true,sentBy:{select:{name:true,email:true}},
+      id:true,subject:true,status:true,createdAt:true,sentAt:true,openedAt:true,clickedAt:true,trackingId:true,errorMessage:true,sentBy:{select:{name:true,email:true}},
       delivery:{select:{accountName:true,fromEmail:true,status:true}},
     }}),
     prisma.campaignLog.findMany({where:{agencyId:memberId},orderBy:[...latest],take:60,include:{campaign:{select:{name:true,senderLabel:true,ownerId:true}}}}),
@@ -82,7 +83,7 @@ export async function workspaceDetail(actor: AgencyActor, identityId: string, ca
   const actorIds=[...new Set([...legacyMails.flatMap(m=>m.campaign.ownerId?[m.campaign.ownerId]:[]),...bulk.map(m=>m.run.ownerId)])];
   const historyUsers=actorIds.length?await prisma.user.findMany({where:{id:{in:actorIds}},select:{id:true,name:true,email:true}}):[];
   const actors=Object.fromEntries(historyUsers.map(user=>[user.id,user.name||user.email]));
-  return {...base,process:{...agency,categoryId:chosen.categoryId,category:chosen,activities,notes,mails,legacyMails,bulk,pending,actors}};
+  return {...base,process:{...agency,categoryId:chosen.categoryId,category:chosen,activities,notes,mails:mails.map(({trackingId,...mail})=>({...mail,demoTracked:!!trackingId&&isDemoTrackingId(trackingId)})),legacyMails,bulk,pending,actors}};
 }
 
 export async function createWorkspaceBusiness(actor: AgencyActor,categoryId:string,input:BusinessFormValues) {
@@ -167,3 +168,4 @@ export async function bulkWorkspaceProcess(tx: Tx,categoryId:string,ids:string[]
   return tx.$executeRaw`UPDATE agencies SET sales_stage=${value as SalesStage|null}::"SalesStage", updated_at=now()
     WHERE category_id=${categoryId} AND id=ANY(${ids}::text[]) AND status<>'DELETED'`;
 }
+

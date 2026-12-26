@@ -46,3 +46,13 @@ test("user column preferences retain pinned business, active order and discard a
   assert.equal(p.savedViews.length,1);
   assert.equal(p.savedViews[0].name,"Görünüm");
 });
+
+
+test("demo follow-up filter and click-date sorting preserve category scope",()=>{
+  const query=new URLSearchParams("categoryId=A&view=mailing&mailInteraction=demo_clicked&sortBy=demoClickDate&sortOrder=desc");
+  const parsed=list.parseAgencyListParams(query,"A");
+  assert.equal(parsed.mailInteraction,"demo_clicked");
+  assert.equal(parsed.sortBy,"demoClickDate");
+  assert.notEqual(list.selectionFingerprint(query),list.selectionFingerprint(new URLSearchParams("categoryId=A")));
+  assert.ok(prefs.defaultColumns.mailing.includes("demoClicked"));
+});

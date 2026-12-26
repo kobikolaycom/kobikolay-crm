@@ -3,7 +3,7 @@ import { agencyViews, type AgencyView } from "@/lib/agency-list-params";
 export const columnLabels = {
   business:"İşletme", contact:"İletişim", email:"E-posta", phone:"Telefon",
   mail:"Mail durumu", campaign:"Son kampanya", mailDate:"Gönderim tarihi", delivery:"Teslimat",
-  opened:"Açılma", clicked:"Tıklanma", call:"Arama durumu", callDate:"Son arama",
+  opened:"Açılma", clicked:"Tıklanma", demoClicked:"Demo tıklaması", call:"Arama durumu", callDate:"Son arama",
   representative:"Temsilci", stage:"Satış durumu", followUp:"Sonraki takip",
   authorized:"Yetkili", sector:"Sektör", activity:"Son aktivite", categories:"Kategoriler",
   status:"Aktif / pasif",
@@ -11,7 +11,7 @@ export const columnLabels = {
 export type AgencyColumn = keyof typeof columnLabels;
 export const defaultColumns: Record<AgencyView,AgencyColumn[]> = {
   general:["business","contact","mail","call","representative","stage"],
-  mailing:["business","email","campaign","mailDate","delivery","opened","clicked"],
+  mailing:["business","email","campaign","mailDate","delivery","opened","clicked","demoClicked"],
   sales:["business","authorized","phone","callDate","call","followUp","representative","stage"],
 };
 export type AgencyPreferences = {
@@ -31,3 +31,4 @@ export function normalizeAgencyPreferences(raw:unknown):AgencyPreferences {
     .slice(0,50).map(item=>({id:String(item.id).slice(0,100),name:String(item.name).trim().slice(0,80),query:String(item.query).slice(0,12000)})).filter(item=>item.name && new URLSearchParams(item.query).get("categoryId") !== "all") : [];
   return {density:value.density==="compact"?"compact":"normal",columns,savedViews};
 }
+
