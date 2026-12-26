@@ -41,3 +41,10 @@ npx --no-install prisma db execute --schema prisma/schema.prisma --file prisma/m
 npx --no-install prisma db execute --schema prisma/schema.prisma --file prisma/migrations/20261204_activity_notifications/migration.sql
 npx --no-install prisma db execute --schema prisma/schema.prisma --file prisma/migrations/20261204_category_mail_brand/migration.sql
 node scripts/verify-business-migration-backup.cjs --verify-schema
+
+# Optional, single-use delivery check after schema verification. Disabled by default.
+case "${VERCEL_GIT_COMMIT_MESSAGE:-}" in
+  *"[daily-report-test:"*)
+    node --import tsx scripts/test-daily-report-release.cjs || echo "Daily report test not confirmed. Check the delivery journal."
+    ;;
+esac

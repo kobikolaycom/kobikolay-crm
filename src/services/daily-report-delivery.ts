@@ -5,6 +5,8 @@ import prisma from "@/lib/prisma";
 import { crmResetPaused } from "@/lib/crm-reset-maintenance";
 import { renderDailyReport, exampleDailyReport, type ReportPeriod } from "@/lib/daily-report";
 import { collectDailyCategories } from "./daily-report-data";
+import { renderManagerBrief, sampleManagerBrief } from "@/lib/manager-brief";
+import { collectManagerBrief } from "./manager-brief-data";
 import { getDailyReportPlan } from "./daily-report-settings";
 import { MailDeliveryError, MailService } from "./MailService";
 
@@ -149,8 +151,13 @@ export async function schedulePeriodicReport(kind: "weekly" | "monthly", now = n
 async function deliver(day: string, test: boolean, requestedEmail?: string, clock = () => new Date(), queuedPlan?: string, kind: ReportPeriod = "daily"): Promise<Result> {
   if (!test && process.env.VERCEL_ENV !== "production") return outcome("non-production");
   if (!test && kind !== "daily" && !periodicDay(day, kind)) return outcome("not-due");
-  const { start, end, dateLabel, previousStart } = reportDates(day, kind);
   const settings = await getDailyReportPlan();
+  // At 23:59 the requested report concerns the day about to close. Other schedules
+  // still report the last completed period. A late retry keeps the scheduled day.
+  const closingDay = kind === "daily" && (test || settings.time === "23:59");
+  const dates = reportDates(day, kind);
+  const { start, end, dateLabel, previousStart } = closingDay
+    ? reportDates(calendar.format(new Date(+dates.end + dayMs))) : dates;
   const { email } = settings;
   const plan = planId(settings);
   const due = kind === "daily" ? scheduledAt(day, settings) : +end;
@@ -178,10 +185,15 @@ async function deliver(day: string, test: boolean, requestedEmail?: string, cloc
   const { run } = claimed;
   let sending = false;
   try {
-    const report = renderDailyReport({
-      ...(test ? exampleDailyReport(dateLabel, kind) : { dateLabel, categories: await collectDailyCategories(start, end, previousStart) }),
-      period: kind,
-    });
+    const report = kind === "daily"
+      ? renderManagerBrief(
+          test ? sampleManagerBrief() : await collectManagerBrief(start, new Date(Math.min(now, +end))),
+          dateLabel, calendar.format(start) === calendar.format(new Date(now)), test,
+        )
+      : renderDailyReport({
+          ...(test ? exampleDailyReport(dateLabel, kind) : { dateLabel, categories: await collectDailyCategories(start, end, previousStart) }),
+          period: kind,
+        });
     // The administrator can change the recipient/time while a large report is
     // being prepared. A stale queue item must never submit to the old address.
     const latest = await getDailyReportPlan();
@@ -226,7 +238,7 @@ export const processPeriodicReport = (kind: "weekly" | "monthly", day: string, c
 export async function sendDailyReportTest(requestedEmail?: string, kind: ReportPeriod = "daily") {
   const now = new Date();
   const day = calendar.format(now);
-  // A synthetic preview also describes a completed calendar period.
+  // Daily samples show today's date. Weekly and monthly samples use completed periods.
   const boundary = kind === "weekly" ? calendar.format(new Date(+now - new Date(day + "T00:00:00Z").getUTCDay() * dayMs))
     : kind === "monthly" ? day.slice(0, 7) + "-01" : day;
   const result = await deliver(boundary, true, requestedEmail, undefined, undefined, kind);

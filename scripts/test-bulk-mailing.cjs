@@ -92,7 +92,7 @@ async function main() {
     data: {
       categoryId: category.id,
       name: "Test",
-      content: "Merhaba {{authorizedPerson}}",
+      content: 'Merhaba {{authorizedPerson}} <a href="https://www.acentemuhasebe.com/#am-demo-1804">Demo</a>',
       subject: "{{companyName}}",
     },
   });
@@ -236,6 +236,11 @@ async function main() {
   await tick();
   assert.equal(received, 1);
   assert.match(wireMessages[0].replace(/=\r\n/g,""),/acentemuhasebe\.com/);
+  const demoLog = await prisma.mailLog.findFirstOrThrow({ where: { status:"SENT",trackingId:{startsWith:"amdemo_"} } });
+  assert.ok(demoLog.id.startsWith("bulk-"));
+  const sentJob = await prisma.bulkJob.findUniqueOrThrow({where:{id:demoLog.id.slice(5)}});
+  assert.equal(sentJob.agencyId,demoLog.agencyId);
+  assert.match(wireMessages[0].replace(/=\r\n/g,"").replace(/=3D/g,"="),/type=demo&(amp;)?tid=amdemo_/);
   assert.doesNotMatch(wireMessages[0],/KobiKolay B2B|Dijital Altyapı Çözümleri/);
   await next();
   await tick();
@@ -545,6 +550,26 @@ async function main() {
   await MailService.sendEmail({to:"report@example.invalid",subject:"Fixture",text:"Fixture"});
   assert.equal(await prisma.smtpDelivery.count({where:{accountId:systemId,status:"SENT"}}),1);
   console.log("Category sender isolation, independent limit, stale queued run and dedicated system sender PASS");
+
+  const { releaseTest } = require("./test-daily-report-release.cjs");
+  const plan=await prisma.systemSetting.create({data:{category:"reports",key:"dailyAdminDelivery",
+    value:JSON.stringify({email:"manager@example.invalid",time:"23:59"})}});
+  const revision=plan.updatedAt.getTime();
+  const production={VERCEL_ENV:"production",VERCEL_GIT_COMMIT_REF:"main",
+    VERCEL_GIT_COMMIT_MESSAGE:"Delivery fixture [daily-report-test:"+revision+"]"};
+  const beforeTest=received;
+  assert.equal(await releaseTest({...production,VERCEL_ENV:"preview"}),"disabled");
+  assert.equal(await releaseTest({...production,VERCEL_GIT_COMMIT_REF:"other"}),"disabled");
+  assert.equal(await releaseTest({...production,VERCEL_GIT_COMMIT_MESSAGE:"normal"}),"disabled");
+  assert.equal(await releaseTest({...production,VERCEL_GIT_COMMIT_MESSAGE:"[daily-report-test:"+(revision-1)+"]"}),"changed");
+  assert.equal(await releaseTest({...production,VERCEL_GIT_COMMIT_MESSAGE:"[daily-report-test:"+(revision-86400001)+"]"}),"expired");
+  assert.equal(received,beforeTest);
+  assert.deepEqual((await Promise.all([releaseTest(production),releaseTest(production)])).sort(),["already-claimed","sent"]);
+  assert.equal(await releaseTest(production),"already-claimed");
+  assert.equal(received,beforeTest+1);
+  assert.equal(await prisma.smtpDelivery.count({where:{accountId:systemId,recipient:"manager@example.invalid",
+    subject:{startsWith:"[TEST] "},status:"SENT"}}),1);
+  console.log("Single opt-in sample, registered manager only, no parallel or replay delivery PASS");
 }
 main()
   .catch((e) => {

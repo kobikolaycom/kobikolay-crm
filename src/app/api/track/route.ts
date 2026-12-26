@@ -1,13 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { isCrmOrigin } from "@/lib/utils";
+import { demoDestination, isDemoTrackingId } from "@/lib/demo-link";
 
 /**
  * ═══════════════════════════════════════════════════════════════
  *  E-posta Tracking API
  * ═══════════════════════════════════════════════════════════════
  *
- *  Bu endpoint iki tür izleme sağlar:
+ *  Bu endpoint açılma, genel bağlantı ve demo formu tıklamalarını izler.
  *
  *  1. OPEN (Pixel Tracking):
  *     GET /api/track?tid=xxx&type=open
@@ -62,8 +63,14 @@ export async function GET(request: NextRequest) {
   if (!trackingId || !/^[A-Za-z0-9_-]{1,128}$/.test(trackingId)) {
     return new NextResponse("Missing tracking ID", { status: 400 });
   }
-  if (type !== "open" && type !== "click") return new NextResponse("Invalid type", { status: 400 });
-  const destination = type === "click" && redirectUrl ? trackingDestination(redirectUrl) : null;
+  if (type !== "open" && type !== "click" && type !== "demo")
+    return new NextResponse("Invalid type", { status: 400 });
+  // A generic click must never register against a demo token, or vice versa.
+  if ((type === "demo" && (!isDemoTrackingId(trackingId) || redirectUrl !== null)) ||
+      (type === "click" && isDemoTrackingId(trackingId)))
+    return new NextResponse("Invalid tracking link", { status: 400 });
+  const destination = type === "demo" ? new URL(demoDestination)
+    : type === "click" && redirectUrl ? trackingDestination(redirectUrl) : null;
   if (type === "click" && redirectUrl && !destination) return new NextResponse("Invalid redirect URL", { status: 400 });
 
   try {
@@ -83,7 +90,7 @@ export async function GET(request: NextRequest) {
       return pixelResponse();
     }
 
-    if (type === "click") {
+    if (type === "click" || type === "demo") {
       // Record link click (only first click)
       await prisma.mailLog.updateMany({
         where: {

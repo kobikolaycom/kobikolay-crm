@@ -14,6 +14,7 @@ import { checkDomain } from "@/lib/bulk/dns";
 import { EmailTemplateService, mailingTemplateTypes } from "./EmailTemplateService";
 import { MailService, MailDeliveryError } from "./MailService";
 import { getBaseUrl } from "@/lib/utils";
+import { trackDemoLink } from "@/lib/demo-link";
 import { renderBulkEmail, renderBulkText, unsubscribeLinks } from "@/lib/bulk/email";
 import { categoryMailBrand } from "@/lib/category-mail-brand";
 import { bulkMessageId, parseBulkMessageId } from "@/lib/bulk/message-id";
@@ -368,9 +369,12 @@ export async function workOne(
   );
   const body = EmailTemplateService.parseTemplate(job.run.content, business);
   const links = unsubscribeLinks(getBaseUrl(), business.unsubscribeToken!, job.id);
-  const html = renderBulkEmail(body, account.fromName, account.fromEmail, links.visible,categoryMailBrand(business.category??{name:job.run.categoryName}));
+  const demo = trackDemoLink(body, getBaseUrl());
+  const html = renderBulkEmail(demo.html, account.fromName, account.fromEmail, links.visible,categoryMailBrand(business.category??{name:job.run.categoryName}));
   const log = await prisma.mailLog.create({
     data: {
+      // Each job has at most one dispatch. Keep the public tracking token independent of the job ID.
+      ...(demo.trackingId ? { id: "bulk-" + job.id, trackingId: demo.trackingId } : {}),
       agencyId: job.agencyId,
       sentById: job.run.ownerId,
       subject,
@@ -387,7 +391,8 @@ export async function workOne(
       messageId: bulkMessageId(job.id, claim.messageSender),
       mailLogId: log.id,
       subject,
-      text: renderBulkText(body, account.fromName, account.fromEmail, links.visible),
+      text: renderBulkText(demo.textUrl ? body + "\n\nDemo formu " + demo.textUrl : body,
+        account.fromName, account.fromEmail, links.visible),
       unsubscribeUrl: links.oneClick,
       html:
         html +

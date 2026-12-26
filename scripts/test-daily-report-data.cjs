@@ -127,6 +127,51 @@ async function run() {
   assert.equal(weekHotel.periodic.previous.calls,1);
   assert.equal(weekAgency.periodic.previous.calls,0);
   assert.equal(weekEmpty.periodic.previous.calls,0);
+  const { collectManagerBrief } = require("../src/services/manager-brief-data");
+  const { demoDestination } = require("../src/lib/demo-link");
+  const initial=await collectManagerBrief(start,end);
+  assert.equal(initial.mail.attempted,0);
+  assert.equal(initial.total,0);
+  assert.deepEqual(initial.backlog,[]);
+  await db.agency.createMany({data:[
+    {id:"example",documentNo:"TEST-AM-20300101",categoryId:"acente",companyName:"Example"},
+    {id:"removed",documentNo:"removed",categoryId:"acente",companyName:"Deleted",status:"DELETED"},
+  ]});
+  await db.bulkRun.create({data:{id:"demo",ownerId:"ada",categoryId:"acente",categoryName:"acente",
+    templateId:"demo",templateName:"Demo",subject:"Mail",content:'<a href="'+demoDestination+'">Demo</a>',accountIds:["smtp"]}});
+  const demoJobs=[
+    ["sent1","a","SENT"],["sent2","a","SENT"],["sent3","b","SENT"],["return","x","BOUNCED"],
+    ["reject","y","REJECTED"],["err","x","ERROR"],["skip","a","SKIPPED"],["untracked","orphan","SENT"],
+    ["test","example","SENT"],["del","removed","SENT"],["later","x","SENT",end],
+  ];
+  await db.bulkJob.createMany({data:demoJobs.map(([id,agencyId,state,attemptedAt=start])=>({
+    id,agencyId,state,attemptedAt,accountId:"smtp",runId:"demo",categoryId:"acente",companyName:"Fixture",
+    email:"fixture@example.invalid",templateId:"demo-"+id,finishedAt:attemptedAt,
+  }))});
+  await db.mailLog.createMany({data:demoJobs.filter(([id])=>id!=="untracked").map(([id,agencyId])=>({
+    id:"bulk-"+id,agencyId,trackingId:"amdemo_"+id,subject:"Demo",content:demoDestination,status:"SENT",
+    openedAt:start,clickedAt:id==="sent3"?end:start,sentAt:start,
+  }))});
+  const task=(id,agencyId,createdAt,status="PENDING",dueDate=null)=>({
+    id,agencyId,createdAt,creatorId:"ada",assignedToId:"can",type:"TASK_ASSIGNMENT",content:"Takip\n  et",status,dueDate,
+  });
+  await db.activity.createMany({data:[
+    task("today","a",start),task("done","a",start,"COMPLETED"),task("cancel","a",start,"CANCELLED"),
+    task("next-day","a",end),task("hidden","removed",start),task("test-task","example",before),
+    task("late","b",before,"PENDING",start),task("future","b",before,"PENDING",end),
+    task("no-date","a",before),task("closed","a",before,"COMPLETED",start),
+  ]});
+  const brief=await collectManagerBrief(start,end);
+  assert.deepEqual(brief.mail,{attempted:5,accepted:3,opened:2,clicked:1,bounced:1,rejected:1,uncertain:1,untracked:1});
+  assert.deepEqual([brief.total,brief.completed,brief.cancelled],[3,1,1]);
+  const first=brief.assignments[0];
+  assert.deepEqual([first.creator,first.assignee,first.status,first.content],["Ada","Can","PENDING","Takip et"]);
+  assert.deepEqual(brief.backlog,[{assignee:"Can",pending:3,overdue:1}]);
+  await db.activity.createMany({data:Array.from({length:9},(_,i)=>task("added-"+i,"a",start))});
+  const busy=await collectManagerBrief(start,end);
+  assert.equal(busy.total,12);
+  assert.equal(busy.assignments.length,8);
+  console.log("Manager brief, unique demo clicks, delivery states and team task boundaries PASS");
   console.log("PostgreSQL: 3 kategori, 150 deneme, İstanbul gün sınırları, izinli personel, tekrar sayımı ve uyarılar doğrulandı ("+Math.round(performance.now()-at)+" ms).");
 }
 
