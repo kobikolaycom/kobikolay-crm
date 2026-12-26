@@ -592,6 +592,9 @@ async function main() {
   await createTarget(10016,"another@example.invalid",{status:"REJECTED"});
   await createTarget(55555555,"badrecord@example.invalid");
   await prisma.bulkPolicy.update({where:{id:1},data:{paused:false,minSeconds:60,maxSeconds:61,nextAt:null,dailyLimit:350,weekends:false}});
+  // Isolate the schedule scenario from the deliberate spam, bounce and rejection
+  // scenarios above. Keep the real rate guard on, with a healthy prior window.
+  await seed(50,"SENT",new Date("2027-04-02T10:00:00+03:00"),"prior-healthy");
   const config={enabled:true,first:"2027-04-03",last:"2027-04-05",ownerId:actor.id,categoryId:intro.id,accountId:autoAccount,
     templateId:mail.id,templateRevision:mail.updatedAt.getTime(),sender:senderEmail,replyTo:reply};
   const automatic=()=>workOne(()=>new Date(now),async()=>true,true);
@@ -604,7 +607,12 @@ async function main() {
   now=new Date(+now+60000);
   await Promise.all([automatic(),automatic()]);
   assert.equal(received,initial+1);
-  for(let n=1;n<20;n++){now=new Date(+now+60000);assert.equal(await automatic(),60);}
+  for(let n=1;n<20;n++){
+    now=new Date(+now+60000);
+    const delay=await automatic();
+    if(delay!==60) console.log("Saturday step",n,await prisma.bulkPolicy.findFirst(),await prisma.bulkJob.count({where:{runId:"intro-am-2027-04-03"}}));
+    assert.equal(delay,60);
+  }
   now=new Date(+now+60000);
   assert.equal(await automatic(),null);
   assert.equal(received,initial+20);
