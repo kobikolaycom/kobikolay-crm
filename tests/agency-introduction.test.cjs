@@ -19,21 +19,17 @@ test("Istanbul opens staggered weekdays, Saturday 100, closed Sunday, inclusive 
   assert.deepEqual([0,1,49,50,51,100,150,200].map(introductionDelay),[60,60,60,600,60,600,600,600]);
 });
 
-test("release recovery only contacts the production CRM for a recent opt-in",async()=>{
+test("recovery requires explicit recent approval, main and an active queue deployment",async()=>{
   const {recover}=require("../scripts/recover-agency-runtime.cjs");
+  const live="dpl_abcdefghijk123456789",stamp=String(Date.now());
   const env={VERCEL_ENV:"production",VERCEL_GIT_COMMIT_REF:"main",CRM_BULK_RELEASE:"approved-v1",
-    CRON_SECRET:"fixture-only",VERCEL_GIT_COMMIT_MESSAGE:"[recover-intro:"+Date.now()+"]"};
+    VERCEL_GIT_COMMIT_MESSAGE:"[recover-intro:"+stamp+":"+live+"]"};
   const calls=[];
-  const request=async (url,options)=>{calls.push({url,options});return {status:204};};
-  for(const patch of [{VERCEL_ENV:"preview"},{VERCEL_GIT_COMMIT_REF:"dev"},{VERCEL_GIT_COMMIT_MESSAGE:"release"},
-    {VERCEL_GIT_COMMIT_MESSAGE:"[recover-intro:1000000000000]"}]) await recover({...env,...patch},request);
-  for(const patch of [{CRON_SECRET:""},{CRM_BULK_RELEASE:""},{VERCEL_PROJECT_PRODUCTION_URL:"example.invalid"}])
-    await assert.rejects(recover({...env,...patch},request));
+  const start=async (...args)=>calls.push(args);
+  for (const patch of [{VERCEL_ENV:"preview"},{VERCEL_GIT_COMMIT_REF:"dev"},{CRM_BULK_RELEASE:""},{VERCEL_GIT_COMMIT_MESSAGE:"release"},
+    {VERCEL_GIT_COMMIT_MESSAGE:"[recover-intro:1000000000000:"+live+"]"},
+    {VERCEL_GIT_COMMIT_MESSAGE:"[recover-intro:"+stamp+":bad]"}]) await recover({...env,...patch},start);
   assert.equal(calls.length,0);
-  await recover(env,request);
-  assert.equal(calls.length,1);
-  assert.equal(calls[0].url,"https://kobikolay-crm.vercel.app/api/bulk/recover?scope=intro");
-  assert.equal(calls[0].options.redirect,"error");
-  assert.equal(calls[0].options.headers.Authorization,"Bearer fixture-only");
-  await assert.rejects(recover(env,async()=>({status:403})));
+  await recover(env,start);
+  assert.deepEqual(calls,[[stamp,live]]);
 });
