@@ -53,3 +53,9 @@ esac
 case "${VERCEL_GIT_COMMIT_MESSAGE:-}" in
   *"[schedule-agency-intro]"*) node --import tsx scripts/schedule-agency-introduction.cjs ;;
 esac
+
+# Operators can re-arm an existing production consumer from a fresh release.
+# This call goes only to the active deployment's authenticated recovery path.
+case "${VERCEL_GIT_COMMIT_MESSAGE:-}" in
+  *"[recover-intro:"*) node scripts/recover-agency-runtime.cjs ;;
+esac
