@@ -591,6 +591,68 @@ async function main() {
   await createTarget(10015,"manager@example.invalid"); // Already received another message.
   await createTarget(10016,"another@example.invalid",{status:"REJECTED"});
   await createTarget(55555555,"badrecord@example.invalid");
+
+  // Marketing of another product must not exclude the same business, company
+  // name or email from this campaign. Use real linked SMTP and legacy campaign
+  // delivery records to exercise every source of the historical exclusion.
+  const { nextAgency }=require("../src/services/AgencyIntroduction");
+  const pastAt=new Date("2027-04-01T10:00:00+03:00");
+  const sameBusiness=await prisma.business.create({data:{companyName:"Intro 10010",documentNo:"10010"}});
+  await prisma.agency.update({where:{id:"intro10010"},data:{businessId:sameBusiness.id}});
+  const otherTarget=await prisma.agency.create({data:{
+    categoryId:otherCategory.id,companyName:"Intro 10010",documentNo:"10010",
+    businessId:sameBusiness.id,contacts:{create:{email:"intro10010@example.invalid"}}
+  }});
+  const otherTemplate=await prisma.emailTemplate.create({data:{categoryId:otherCategory.id,
+    name:"Other product",subject:"Other product",content:"Different product"}});
+  const otherRun=await prisma.bulkRun.create({data:{id:uuid(),ownerId:actor.id,
+    categoryId:otherCategory.id,categoryName:otherCategory.name,templateId:otherTemplate.id,
+    templateName:otherTemplate.name,subject:"Other product",content:"Different product",accountIds:[accounts[0]],createdAt:pastAt}});
+  await prisma.bulkJob.create({data:{runId:otherRun.id,agencyId:otherTarget.id,categoryId:otherCategory.id,
+    templateId:otherTemplate.id,companyName:otherTarget.companyName,email:"intro10010@example.invalid",
+    state:"SENT",accountId:accounts[0],attemptedAt:pastAt,finishedAt:pastAt}});
+  const oldLog=await prisma.mailLog.create({data:{agencyId:otherTarget.id,subject:"Other product",
+    content:"Different product",status:"SENT",sentAt:pastAt}});
+  await prisma.smtpDelivery.create({data:{accountId:accounts[0],accountName:"A",fromName:"A",
+    fromEmail:"A@example.invalid",mailLogId:oldLog.id,recipient:"intro10010@example.invalid",
+    subject:"Other product",status:"SENT",createdAt:pastAt}});
+  const otherCampaign=await prisma.campaign.create({data:{name:"Other product",subject:"Other product",
+    content:"Different product",categoryId:otherCategory.id,templateId:otherTemplate.id,ownerId:actor.id}});
+  await prisma.campaignLog.create({data:{campaignId:otherCampaign.id,agencyId:otherTarget.id,status:"SENT",sentAt:pastAt}});
+  assert.equal((await nextAgency(prisma,intro.id,mail.id,"","intro10010")).id,"intro10010");
+
+  // Within the target category even a different past template is still a
+  // prior contact. Pending activity and linked SMTP addresses also exclude.
+  const sameCategorySent=await createTarget(10017,"same-category-sent@example.invalid");
+  const sameCategoryLog=await prisma.mailLog.create({data:{agencyId:sameCategorySent.id,
+    subject:"Prior",content:"Prior",status:"SENT",sentAt:pastAt}});
+  const sameCategoryPending=await createTarget(10018,"same-category-pending@example.invalid");
+  await prisma.mailLog.create({data:{agencyId:sameCategoryPending.id,subject:"Prior",content:"Prior",status:"PENDING"}});
+  const linkedAddress=await createTarget(10019,"same-category-delivery@example.invalid");
+  await prisma.smtpDelivery.create({data:{accountId:autoAccount,accountName:"Intro",fromName:"Intro",
+    fromEmail:senderEmail,mailLogId:sameCategoryLog.id,recipient:"same-category-delivery@example.invalid",
+    subject:"Prior",status:"SENT",createdAt:pastAt}});
+  const legacySame=await createTarget(10020,"same-category-campaign@example.invalid");
+  const sameCampaign=await prisma.campaign.create({data:{name:"Previous",subject:"Previous",content:"Previous",
+    categoryId:intro.id,ownerId:actor.id}});
+  await prisma.campaignLog.create({data:{campaignId:sameCampaign.id,agencyId:legacySame.id,status:"SENT",sentAt:pastAt}});
+  const globallyOptedOut=await createTarget(10021,"cross-category-optout@example.invalid");
+  await prisma.agency.create({data:{categoryId:otherCategory.id,companyName:"Other optout",documentNo:"10021",
+    isUnsubscribed:true,contacts:{create:{email:"cross-category-optout@example.invalid"}}}});
+  const globallyBlocked=await createTarget(10022,"cross-category-blocked@example.invalid");
+  await prisma.agency.create({data:{categoryId:otherCategory.id,companyName:"Other blocked",documentNo:"10022",
+    status:"BLOCKED",contacts:{create:{email:"cross-category-blocked@example.invalid"}}}});
+  const providerBlock=await createTarget(10023,"global-provider-block@example.invalid");
+  await prisma.bulkSuppression.create({data:{email:"global-provider-block@example.invalid",reason:"COMPLAINT"}});
+  const ambiguousDelivery=await createTarget(10024,"unknown-category@example.invalid");
+  await prisma.smtpDelivery.create({data:{accountId:accounts[0],accountName:"A",fromName:"A",fromEmail:"A@example.invalid",
+    recipient:"unknown-category@example.invalid",subject:"Legacy unlinked",status:"SENT",createdAt:pastAt}});
+  for(const rejected of [sameCategorySent,sameCategoryPending,linkedAddress,legacySame,globallyOptedOut,globallyBlocked,providerBlock,ambiguousDelivery]){
+    assert.equal(await nextAgency(prisma,intro.id,mail.id,"",rejected.id),undefined,rejected.companyName);
+  }
+  assert.equal((await nextAgency(prisma,intro.id,mail.id)).id,"intro10010");
+  console.log("PASS: cross-category product delivery eligible, same-category and global safety exclusions preserved");
+
   await prisma.bulkPolicy.update({where:{id:1},data:{paused:false,minSeconds:60,maxSeconds:61,nextAt:null,dailyLimit:350,weekends:false}});
   // Isolate the schedule scenario from the deliberate spam, bounce and rejection
   // scenarios above. Keep the real rate guard on, with a healthy prior window.
