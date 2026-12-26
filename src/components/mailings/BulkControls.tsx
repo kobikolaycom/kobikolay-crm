@@ -15,6 +15,7 @@ type Policy = MailingWindow & {
 };
 type Usage = { name: string; limit: number; used: number };
 type Summary = {
+  intro?: {first:string; last:string; count:number; limit:number} | null;
   policy: Policy;
   released: boolean;
   releaseReason: string | null;
@@ -104,6 +105,15 @@ export function BulkControls() {
     <>
     <section className="min-w-0 bg-white rounded-xl border p-4 xl:p-5 space-y-4" aria-label="Toplu gönderim denetimi">
       <h2 className="font-semibold flex items-center gap-2"><ShieldCheck className="size-5 text-blue-600"/>Toplu gönderim denetimi</h2>
+      {data?.admin && data.intro && (
+        <div className="rounded-lg border border-blue-100 bg-blue-50 p-3 text-sm leading-6 text-slate-800">
+          <strong>Acente Muhasebe · Otomatik tanıtım</strong>
+          <p>Bugün {data.intro.count} gönderim denemesi{data.intro.limit ? " · Günlük sınır " + data.intro.limit : " · Gönderim saati dışında"}</p>
+          <p>Pzt 10.00 · Sal 10.10 · Çar 10.20 · Per 10.30 · Cum 11.00 (250 firma) · Cmt 17.00 (20 firma) · Pazar kapalı</p>
+          <p>TÜRSAB numarası büyükten küçüğe · En az 1 dakika aralık · Her 50 gönderimde 10 dakika mola</p>
+          <p>Son gün {data.intro.last.split("-").reverse().join(".")} · Genel duraklatma düğmesi otomatik gönderimi de durdurur.</p>
+        </div>
+      )}
       <div role="status" className="space-y-2 min-h-16 xl:min-h-0">
         <span className={"inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-sm font-medium "+(data?sendingAllowed?"bg-emerald-50 text-emerald-700":"bg-red-50 text-red-700":"bg-slate-100 text-slate-500")}>
           <span className="size-2.5 rounded-full bg-current shrink-0" aria-hidden="true"/>{!data?"Yükleniyor":sendingAllowed?"Gönderim açık":"Gönderim kapalı"}
@@ -186,7 +196,7 @@ export function BulkControls() {
                 name="weekends"
                 defaultChecked={data.policy.weekends}
               />{" "}
-              Hafta sonu gönder
+              Manuel kampanyalarda hafta sonu gönder
             </label>
             <Button disabled={busy} className="self-end">{busy?"İşleniyor…":"Ayarları kaydet"}</Button>
             <p className="basis-full col-span-full text-xs text-muted-foreground">Türkiye saati • 24 saat biçimi • Bitiş 24:00, gün sonunu ifade eder.</p>

@@ -30,6 +30,7 @@ export function windowStart(now: Date, p: MailingWindow) {
 export function accountLimit(
   a: { dailyLimit: number; warmStarted: Date | null; lastBulkAt: Date | null },
   now: Date,
+  approvedIntroduction = false,
 ) {
   const inactive =
     !a.lastBulkAt || now.getTime() - a.lastBulkAt.getTime() >= 30 * 86400000;
@@ -39,7 +40,7 @@ export function accountLimit(
       : Math.max(0, (now.getTime() - a.warmStarted.getTime()) / 86400000);
   return Math.min(
     a.dailyLimit,
-    [20, 40, 80, 150][Math.min(3, Math.floor(age / 7))],
+    [20, 40, 80, approvedIntroduction ? 250 : 150][Math.min(3, Math.floor(age / 7))],
   );
 }
 export function interval(min: number, max: number) {

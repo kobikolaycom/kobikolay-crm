@@ -1,6 +1,7 @@
 import prisma from "@/lib/prisma";
 import { productionReleased } from "@/services/BulkMailing";
 import { wakeWorker } from "@/lib/bulk/wake";
+import { scheduleIntroduction } from "@/services/agency-introduction-schedule";
 export async function GET(req: Request) {
   if (
     !process.env.CRON_SECRET ||
@@ -15,5 +16,6 @@ export async function GET(req: Request) {
     }))
   )
     await wakeWorker();
+  await scheduleIntroduction();
   return new Response(null, { status: 204 });
 }

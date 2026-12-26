@@ -9,6 +9,9 @@ import {
 } from "@/services/BulkMailing";
 import { changePause, recordFeedback } from "@/services/BulkWorker";
 import { wakeWorker } from "@/lib/bulk/wake";
+import { introductionPlan } from "@/services/AgencyIntroduction";
+import { introductionWindow } from "@/lib/bulk/agency-hours";
+import { scheduleIntroduction } from "@/services/agency-introduction-schedule";
 import { accountLimit, dayStart, minimumIntervalSeconds, safeInterval } from "@/lib/bulk/policy";
 import { validMailingWindow } from "@/lib/bulk/window";
 import { checkDomain } from "@/lib/bulk/dns";
@@ -147,9 +150,16 @@ export async function GET(req: Request) {
     prisma.bulkAudit.findMany({ orderBy: { createdAt: "desc" }, take: 20 }),
     prisma.campaign.count({ where: { status: "SENDING" } }),
   ]);
+  const plan=await introductionPlan(prisma);
+  const slot=plan && introductionWindow(now,plan.first,plan.last);
+  const intro=plan && {
+    first:plan.first, last:plan.last,
+    count:await prisma.bulkJob.count({where:{runId:"intro-am-"+new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Istanbul"}).format(now),attemptedAt}}),
+    limit:slot?.limit ?? 0,
+  };
   return Response.json(
     {
-      admin: true,
+      admin: true, intro,
       released: productionReleased(),
       releaseReason: releaseBlockReason(),
       policy: { ...p, ...safeInterval(p.minSeconds, p.maxSeconds) },
@@ -162,12 +172,12 @@ export async function GET(req: Request) {
       accounts: accounts.map((a) => ({
         name: a.name,
         used: accountCounts.find((g) => g.accountId === a.id)?._count || 0,
-        limit: accountLimit(a, now),
+        limit: accountLimit(a, now, plan?.accountId===a.id),
       })),
       categories: categories.map((c) => ({
         name: c.name,
         used: categoryCounts.find((g) => g.categoryId === c.id)?._count || 0,
-        limit: 150,
+        limit: plan?.categoryId===c.id ? 250 : 150,
       })),
     },
     { headers: { "Cache-Control": "no-store" } },
@@ -237,6 +247,7 @@ export async function POST(req: Request) {
           "Devam etmek için şifreli ve alan adı doğrulanmış etkin bir SMTP hesabı gerekli.",
         );
       await changePause(u.id, false);
+      await scheduleIntroduction();
       await wakeWorker();
     } else if (data.action === "policy") {
       if (!data.settings || !validMailingWindow(data.settings))
