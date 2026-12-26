@@ -109,7 +109,7 @@ export function BulkControls() {
         <div className="rounded-lg border border-blue-100 bg-blue-50 p-3 text-sm leading-6 text-slate-800">
           <strong>Acente Muhasebe · Otomatik tanıtım</strong>
           <p>Bugün {data.intro.count} gönderim denemesi{data.intro.limit ? " · Günlük sınır " + data.intro.limit : " · Gönderim saati dışında"}</p>
-          <p>Pzt 10.00 · Sal 10.10 · Çar 10.20 · Per 10.30 · Cum 11.00 (250 firma) · Cmt 17.00 (20 firma) · Pazar kapalı</p>
+          <p>Pzt 10.00 · Sal 10.10 · Çar 10.20 · Per 10.30 · Cum 11.00 (250 firma) · Cmt 17.00 (100 firma) · Pazar kapalı</p>
           <p>TÜRSAB numarası büyükten küçüğe · En az 1 dakika aralık · Her 50 gönderimde 10 dakika mola</p>
           <p>Son gün {data.intro.last.split("-").reverse().join(".")} · Genel duraklatma düğmesi otomatik gönderimi de durdurur.</p>
         </div>
