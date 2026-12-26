@@ -1,0 +1,57 @@
+name: Agency introduction clock
+on:
+  schedule:
+    - cron: '51 6 * * 1-5'
+    - cron: '51 13 * * 6'
+  push:
+    branches: [main]
+    paths: ['.github/workflows/agency-introduction.yml']
+  workflow_dispatch:
+
+permissions: {}
+concurrency:
+  group: production-introduction-clock
+  cancel-in-progress: false
+
+jobs:
+  clock:
+    if: github.repository == 'kobikolaycom/kobikolay-crm' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    permissions:
+      id-token: write
+    steps:
+      - name: Wake only the approved server-side campaign
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import {setTimeout as sleep} from "node:timers/promises";
+          const today = new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Istanbul"}).format(new Date());
+          if (today > "2027-02-10") process.exit(0);
+          const target="https://kobikolay-crm.vercel.app/api/bulk/scheduled-intro";
+          const url=new URL(process.env.ACTIONS_ID_TOKEN_REQUEST_URL);
+          url.searchParams.set("audience","urn:kobikolay-crm:production:agency-introduction");
+          const until=Date.now()+348*60000;
+          let errors=0;
+          while (Date.now()<until) {
+            let seconds=20, status=0;
+            try {
+              const oidc=await fetch(url,{redirect:"error",signal:AbortSignal.timeout(15000),
+                headers:{Authorization:"Bearer "+process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN}});
+              if (!oidc.ok) throw Error();
+              const {value}=await oidc.json();
+              if(!value) throw Error();
+              const response=await fetch(target,{method:"POST",redirect:"error",signal:AbortSignal.timeout(65000),
+                headers:{Authorization:"Bearer "+value}});
+              status=response.status;
+              if (status!==204) throw Error();
+              const next=Number(response.headers.get("Retry-After"));
+              if (!next) break;
+              seconds=Math.min(600,Math.max(1,next));
+              errors=0;
+            } catch {
+              if (++errors>24) throw Error("Campaign worker unavailable. HTTP "+status);
+            }
+            await sleep(seconds*1000);
+          }
+          NODE

@@ -33,3 +33,13 @@ test("recovery requires explicit recent approval, main and an active queue deplo
   await recover(env,start);
   assert.deepEqual(calls,[[stamp,live]]);
 });
+
+test("the dedicated timer is bound to one GitHub repository, workflow, event and main branch",()=>{
+  const {isIntroductionScheduler: valid}=load("lib/bulk/scheduler-auth.ts",{});
+  const claims={repository:"kobikolaycom/kobikolay-crm",repository_id:"1247578400",repository_owner_id:"270930144",
+    workflow_ref:"kobikolaycom/kobikolay-crm/.github/workflows/agency-introduction.yml@refs/heads/main",
+    ref:"refs/heads/main",event_name:"schedule"};
+  assert.equal(valid(claims),true);
+  for(const key of Object.keys(claims)) assert.equal(valid({...claims,[key]:"other"}),false);
+  assert.equal(valid({...claims,event_name:"pull_request"}),false);
+});
