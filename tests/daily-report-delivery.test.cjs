@@ -26,7 +26,7 @@ function fixture(db) {
     "./manager-brief-data": { collectManagerBrief: async (start,end) => {
       periods.push([start,end]);
       if (state.whilePreparing) await state.whilePreparing();
-      return {mail:{attempted:0},total:0,assignments:[],backlog:[]};
+      return {mail:{attempted:0},demo:{newAgencies:0},total:0,assignments:[],backlog:[]};
     }},
     "./daily-report-data": { collectDailyCategories: async (start,end,previousStart)=> { periods.push(previousStart ? [start,end,previousStart] : [start,end]); if (state.whilePreparing) await state.whilePreparing(); return []; } },
     "./daily-report-settings": { getDailyReportPlan: async()=>({email:state.email,time:state.time,revision:state.revision}) },
@@ -212,7 +212,7 @@ test("preview only permits an explicit test to the configured recipient, and nev
   assert.equal(f.messages[0].to,"yonetici@example.invalid");
   assert.match(f.messages[0].subject,/^\[TEST\]/);
   assert.match(f.messages[0].text,/Bu testteki sayılar ve görevler örnektir/);
-  assert.match(f.messages[0].text,/8 acente demo formuna tıkladı/);
+  assert.match(f.messages[0].text,/8 tekil acente için ilk demo bağlantısı tıklaması kaydedildi/);
   f.state.maintenance=true;
   assert.equal((await f.sendDailyReportTest()).success,false);
 });

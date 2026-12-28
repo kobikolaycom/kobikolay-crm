@@ -1,6 +1,7 @@
 // Run against a fresh local PostgreSQL database after prisma db push.
 const assert = require("node:assert/strict");
 const { performance } = require("node:perf_hooks");
+const { randomUUID } = require("node:crypto");
 const destination = new URL(process.env.DATABASE_URL || "about:blank");
 if (destination.hostname !== "127.0.0.1" || destination.pathname !== "/daily_report_fixture" ||
     process.env.VERCEL_ENV || process.env.CRM_YENI_DATABASE_URL) {
@@ -131,6 +132,7 @@ async function run() {
   const { demoDestination } = require("../src/lib/demo-link");
   const initial=await collectManagerBrief(start,end);
   assert.equal(initial.mail.attempted,0);
+  assert.equal(initial.demo.newAgencies,0);
   assert.equal(initial.total,0);
   assert.deepEqual(initial.backlog,[]);
   await db.agency.createMany({data:[
@@ -148,10 +150,12 @@ async function run() {
     id,agencyId,state,attemptedAt,accountId:"smtp",runId:"demo",categoryId:"acente",companyName:"Fixture",
     email:"fixture@example.invalid",templateId:"demo-"+id,finishedAt:attemptedAt,
   }))});
-  await db.mailLog.createMany({data:demoJobs.filter(([id])=>id!=="untracked").map(([id,agencyId])=>({
-    id:"bulk-"+id,agencyId,trackingId:"amdemo_"+id,subject:"Demo",content:demoDestination,status:"SENT",
-    openedAt:start,clickedAt:id==="sent3"?end:start,sentAt:start,
-  }))});
+  await db.mailLog.createMany({data:demoJobs.filter(([id])=>id!=="untracked").map(([id,agencyId,state])=>{
+    const sent = state === "SENT";
+    const sentAt = id === "later" ? end : start;
+    return { id:"bulk-"+id,agencyId,trackingId:"amdemo_"+randomUUID(),subject:"Demo",content:demoDestination,
+      status:sent?"SENT":"FAILED", openedAt:sentAt,clickedAt:id==="sent3"?end:sentAt,sentAt:sent?sentAt:null };
+  })});
   const task=(id,agencyId,createdAt,status="PENDING",dueDate=null)=>({
     id,agencyId,createdAt,creatorId:"ada",assignedToId:"can",type:"TASK_ASSIGNMENT",content:"Takip\n  et",status,dueDate,
   });
@@ -162,7 +166,8 @@ async function run() {
     task("no-date","a",before),task("closed","a",before,"COMPLETED",start),
   ]});
   const brief=await collectManagerBrief(start,end);
-  assert.deepEqual(brief.mail,{attempted:5,accepted:3,opened:2,clicked:1,bounced:1,rejected:1,uncertain:1,untracked:1});
+  assert.deepEqual(brief.mail,{attempted:5,accepted:3,opened:2,bounced:1,rejected:1,uncertain:1,untracked:1});
+  assert.deepEqual(brief.demo,{newAgencies:1});
   assert.deepEqual([brief.total,brief.completed,brief.cancelled],[3,1,1]);
   const first=brief.assignments[0];
   assert.deepEqual([first.creator,first.assignee,first.status,first.content],["Ada","Can","PENDING","Takip et"]);
@@ -171,7 +176,75 @@ async function run() {
   const busy=await collectManagerBrief(start,end);
   assert.equal(busy.total,12);
   assert.equal(busy.assignments.length,8);
-  console.log("Manager brief, unique demo clicks, delivery states and team task boundaries PASS");
+  // Late clicks, historical first click, exact boundaries, category separation,
+  // no-send day, generic/failed tokens, and weekly/monthly comparisons.
+  const dayMs=86400000;
+  const old=new Date(+start-40*dayMs);
+  const quietStart=new Date(+end+dayMs);
+  const quietEnd=new Date(+quietStart+dayMs);
+  const lastPeriodClick=new Date(+start-6*dayMs);
+  const previousMonth=new Date("2026-10-31T21:00:00Z");
+  const monthEnd=new Date("2026-12-31T21:00:00Z");
+  const [dc,oc]=["demo-acente","demo-diger"];
+  await db.businessCategory.createMany({data:[dc,oc].map((id,i)=>({id,name:id,slug:id,formType:"SHORT",sortOrder:10+i}))});
+  await db.business.create({data:{id:"demo-shared",companyName:"Ortak demo firması",createdAt:old}});
+  const ids=["delayed","prior","previous","quiet","edgeEnd","generic","malformed","failed","deleted","fixture","openOnly","cross"];
+  await db.agency.createMany({data:ids.map(id=>({
+    id:"reg-"+id,companyName:id,categoryId:id==="cross"?oc:dc,
+    documentNo:id==="fixture"?"TEST-AM-REGRESSION":id,
+    status:id==="deleted"?"DELETED":"ACTIVE",createdAt:old,
+    businessId:["delayed","cross"].includes(id)?"demo-shared":null,
+  }))});
+  await db.bulkRun.createMany({data:[dc,oc].map(categoryId=>({
+    id:"reg-run-"+categoryId,ownerId:"ada",categoryId,categoryName:categoryId,templateId:"reg-demo",
+    templateName:"Demo",subject:"Demo",content:'<a href="'+demoDestination+'">Demo</a>',accountIds:["smtp"],createdAt:old,
+  }))});
+  const rows=[
+    ["delayed",start], ["delayed",new Date(+start+500)],
+    ["prior",before], ["prior",new Date(+start+1000)],
+    ["previous",lastPeriodClick], ["previous",new Date(+start+2000)],
+    ["quiet",quietStart], ["edgeEnd",end], ["generic",start,"generic"],
+    ["malformed",start,"malformed"], ["failed",start,"demo","FAILED"],
+    ["deleted",start], ["fixture",start], ["openOnly",null], ["cross",new Date(+start+3000)],
+  ];
+  await db.bulkJob.createMany({data:rows.map(([id,_click,_type,status],i)=>({
+    id:"reg-job-"+i,agencyId:"reg-"+id,categoryId:id==="cross"?oc:dc,companyName:id,
+    runId:"reg-run-"+(id==="cross"?oc:dc),templateId:"reg-demo-"+i,email:"reg@fixture.invalid",
+    state:status==="FAILED"?"ERROR":"SENT",attemptedAt:old,finishedAt:old,
+  }))});
+  await db.mailLog.createMany({data:rows.map(([id,clickedAt,type="demo",status="SENT"],i)=>({
+    id:"bulk-reg-job-"+i,agencyId:"reg-"+id,subject:"Demo",content:demoDestination,
+    trackingId:type==="generic"?randomUUID():type==="malformed"?"amdemo_invalid":"amdemo_"+randomUUID(),
+    status,sentAt:status==="SENT"?old:null,createdAt:old,clickedAt,
+    openedAt:clickedAt??start,
+  }))});
+  const lateClicks=await collectManagerBrief(start,end);
+  assert.deepEqual(lateClicks.mail,brief.mail,"historical sends must not inflate current delivery counters");
+  assert.deepEqual(lateClicks.demo,{newAgencies:3},"one existing, one delayed, one other membership");
+  const quietReport=await collectManagerBrief(quietStart,quietEnd);
+  assert.equal(quietReport.mail.attempted,0);
+  assert.deepEqual(quietReport.demo,{newAgencies:1},"click on a day with no sends");
+  const nextReport=await collectManagerBrief(end,new Date(+end+dayMs));
+  assert.equal(nextReport.demo.newAgencies,2+1,"two original boundary clicks plus one old-send boundary click");
+  const weekly=await collectDailyCategories(weekStart,end,lastWeek);
+  const [regWeek,otherWeek]=[dc,oc].map(name=>weekly.find(c=>c.name===name));
+  assert.equal(regWeek.sent,0);
+  assert.equal(regWeek.periodic.demoClicked,2); // delayed + prior
+  assert.equal(regWeek.periodic.previous.demoClicked,1);
+  assert.equal(otherWeek.periodic.demoClicked,1);
+  assert.equal(otherWeek.periodic.previous.demoClicked,0);
+  assert.deepEqual([regWeek.periodic.opened,regWeek.periodic.clicked],[9,8]);
+  assert.deepEqual([regWeek.periodic.previous.opened,regWeek.periodic.previous.clicked],[1,1]);
+  const monthly=await collectDailyCategories(start,monthEnd,previousMonth);
+  const [regMonth,otherMonth]=[dc,oc].map(name=>monthly.find(c=>c.name===name));
+  assert.equal(regMonth.sent,0);
+  assert.equal(regMonth.periodic.demoClicked,3); // delayed + quiet + edgeEnd
+  assert.equal(regMonth.periodic.previous.demoClicked,2); // prior + previous
+  assert.equal(otherMonth.periodic.demoClicked,1);
+  assert.equal(otherMonth.periodic.previous.demoClicked,0);
+  assert.deepEqual([regMonth.periodic.opened,regMonth.periodic.clicked],[10,9]);
+  assert.deepEqual([regMonth.periodic.previous.opened,regMonth.periodic.previous.clicked],[2,2]);
+  console.log("Manager brief, late/first unique demo clicks, no-send days, period/category boundaries and team task boundaries PASS");
   console.log("PostgreSQL: 3 kategori, 150 deneme, İstanbul gün sınırları, izinli personel, tekrar sayımı ve uyarılar doğrulandı ("+Math.round(performance.now()-at)+" ms).");
 }
 

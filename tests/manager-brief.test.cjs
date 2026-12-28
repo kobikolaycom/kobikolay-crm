@@ -10,12 +10,12 @@ test("manager preview is short, escaped, and clearly distinguished from a live r
   const data = sampleManagerBrief();
   data.assignments[0].content = "<script>\n" + "🙂".repeat(250);
   const report = renderManagerBrief(data, date, true, true);
-  assert.match(report.subject, /8 acente demo formuna tıkladı, 2 görev gecikti/);
+  assert.match(report.subject, /8 acente için ilk demo tıklaması, 2 görev gecikti/);
   assert.match(report.text, /^Murat Bey, Onur Bey merhabalar,/);
   assert.match(report.text, /120 acenteye/);
   assert.match(report.text, /117 acente/);
   assert.match(report.text, /3 e-posta geri döndü/);
-  assert.match(report.text, /42 acente e-postayı açtı/);
+  assert.match(report.text, /42 acente için açılma kaydı var/);
   assert.match(report.text, /Deniz → Ece · Açık\n<script> 🙂/);
   assert.match(report.text, /Ece → Deniz · Tamamlandı/);
   assert.match(report.text, /5 görev açık kaldı/);
@@ -26,24 +26,38 @@ test("manager preview is short, escaped, and clearly distinguished from a live r
 });
 
 test("quiet days, unknown deliveries, cancellations and unmeasured clicks are explicit", () => {
-  const data = { ...sampleManagerBrief(), mail:{attempted:0}, total:0, assignments:[], backlog:[] };
+  const data = { ...sampleManagerBrief(), mail:{attempted:0}, demo:{newAgencies:0}, total:0, assignments:[], backlog:[] };
   const quiet = renderManagerBrief(data, date, true);
   assert.match(quiet.text, /göndermedik/);
   assert.match(quiet.text, /yeni görev ataması olmadı/);
   assert.match(quiet.text, /açık görev kalmadı/);
-  assert.doesNotMatch(quiet.text, /kapatmanızı|örnektir|demo formuna tıkladı/);
+  assert.doesNotMatch(quiet.text, /kapatmanızı|örnektir|tekil acente için ilk demo bağlantısı tıklaması kaydedildi/);
   const more = sampleManagerBrief();
-  Object.assign(more.mail,{accepted:1, untracked:1, clicked:0, opened:0, rejected:2, uncertain:1, attempted:7});
+  Object.assign(more.mail,{accepted:1, untracked:1, opened:0, rejected:2, uncertain:1, attempted:7});
+  more.demo.newAgencies=0;
   more.cancelled=1;
   more.assignments[0].status="CANCELLED";
   more.total=10;
   const result = renderManagerBrief(more, date, false);
   assert.match(result.text, /2 gönderim reddedildi/);
   assert.match(result.text, /sonucu henüz doğrulanamadı/);
-  assert.match(result.text, /ölçülemiyor/);
+  assert.match(result.text, /takipli demo bağlantısı doğrulanamadı/);
   assert.doesNotMatch(result.text, /Bugün|henüz tıklanmadı|0 acente demo/);
   assert.match(result.text, /1 görev iptal edildi, 8 görev açık/);
   assert.match(result.text, /Diğer 8 görevin/);
+});
+
+test("no sends does not hide newly recorded demo clicks in either body or subject", () => {
+  const data = { ...sampleManagerBrief(), mail:{attempted:0}, demo:{newAgencies:2},
+    total:0, completed:0, cancelled:0, assignments:[], backlog:[] };
+  const report = renderManagerBrief(data, date, true);
+  assert.match(report.subject, /2 acente için ilk demo tıklaması/);
+  for (const body of [report.text,report.html]) {
+    assert.match(body,/tanıtım e-postası göndermedik/);
+    assert.match(body,/2 tekil acente için ilk demo bağlantısı tıklaması kaydedildi/);
+    assert.match(body,/Güvenlik taramaları/);
+    assert.match(body,/doğrulanmış demo talebi değildir/);
+  }
 });
 
 test("only the exact demo CTA is rewritten, tokens are unique and destinations cannot be overridden", async t => {

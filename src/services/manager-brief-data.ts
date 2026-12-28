@@ -1,7 +1,8 @@
 import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
-import { demoDestination } from "@/lib/demo-link";
+import { demoDestination, demoTrackingIdPattern } from "@/lib/demo-link";
 import type { ManagerBrief } from "@/lib/manager-brief";
+import { firstDemoClicks } from "./demo-report-data";
 
 type AssignmentRow = ManagerBrief["assignments"][number] & Pick<ManagerBrief, "total" | "completed" | "cancelled">;
 
@@ -32,10 +33,15 @@ export async function collectManagerBrief(start: Date, end: Date): Promise<Manag
         (count(*) FILTER (WHERE state = 'BOUNCED'))::int AS bounced,
         (count(*) FILTER (WHERE state = 'REJECTED'))::int AS rejected,
         (count(*) FILTER (WHERE state NOT IN ('SENT', 'BOUNCED', 'COMPLAINT', 'REJECTED')))::int AS uncertain,
-        (count(*) FILTER (WHERE state IN ('SENT', 'COMPLAINT') AND tracking_id IS NULL))::int AS untracked,
-        (count(DISTINCT id) FILTER (WHERE state IN ('SENT', 'COMPLAINT') AND (opened OR clicked)))::int AS opened,
-        (count(DISTINCT id) FILTER (WHERE state IN ('SENT', 'COMPLAINT') AND clicked))::int AS clicked
+        (count(*) FILTER (WHERE state IN ('SENT', 'COMPLAINT')
+          AND (tracking_id IS NULL OR tracking_id !~ ${demoTrackingIdPattern.source})))::int AS untracked,
+        (count(DISTINCT id) FILTER (WHERE state IN ('SENT', 'COMPLAINT') AND (opened OR clicked)))::int AS opened
       FROM sends`;
+    // Engagement is independent of today's send cohort and of later delivery feedback.
+    const [{ newAgencies }] = await tx.$queryRaw<ManagerBrief["demo"][]>`
+      WITH first_demo AS (${firstDemoClicks(until)})
+      SELECT count(*)::int AS "newAgencies"
+      FROM first_demo WHERE first_clicked_at >= ${from} AND first_clicked_at < ${until}`;
     const assignments = await tx.$queryRaw<AssignmentRow[]>`
       SELECT coalesce(nullif(trim(author.name), ''), 'Personel') AS creator,
         coalesce(nullif(trim(owner.name), ''), 'Personel') AS assignee,
@@ -64,6 +70,6 @@ export async function collectManagerBrief(start: Date, end: Date): Promise<Manag
       GROUP BY owner.id, owner.name
       ORDER BY overdue DESC, pending DESC, assignee, owner.id`;
     const { total = 0, completed = 0, cancelled = 0 } = assignments[0] ?? {};
-    return { mail, total, completed, cancelled, assignments, backlog };
+    return { mail, demo: { newAgencies }, total, completed, cancelled, assignments, backlog };
   }, { isolationLevel: "RepeatableRead", timeout: 30000 });
 }

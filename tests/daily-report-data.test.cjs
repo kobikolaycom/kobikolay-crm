@@ -5,7 +5,7 @@ const load = require("./helpers/load-module.cjs");
 function collector(transaction) {
   return load("services/daily-report-data.ts", {
     "@/lib/prisma": { default: { $transaction: transaction } },
-    "@/lib/agency-labels": {}, "@/lib/bulk/policy": {}, "./BusinessCategoryService": {},
+    "./demo-report-data": {}, "@/lib/agency-labels": {}, "@/lib/bulk/policy": {}, "./BusinessCategoryService": {},
   }).collectDailyCategories;
 }
 
