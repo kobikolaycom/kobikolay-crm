@@ -207,7 +207,7 @@ async function run() {
     ["malformed",start,"malformed"], ["failed",start,"demo","FAILED"],
     ["deleted",start], ["fixture",start], ["openOnly",null], ["cross",new Date(+start+3000)],
   ];
-  await db.bulkJob.createMany({data:rows.map(([id,_click,_type,status],i)=>({
+  await db.bulkJob.createMany({data:rows.map(([id,,,status],i)=>({
     id:"reg-job-"+i,agencyId:"reg-"+id,categoryId:id==="cross"?oc:dc,companyName:id,
     runId:"reg-run-"+(id==="cross"?oc:dc),templateId:"reg-demo-"+i,email:"reg@fixture.invalid",
     state:status==="FAILED"?"ERROR":"SENT",attemptedAt:old,finishedAt:old,
