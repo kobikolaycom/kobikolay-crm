@@ -112,6 +112,7 @@ export function BulkControls() {
           <p>Pzt 10.00 · Sal 10.10 · Çar 10.20 · Per 10.30 · Cum 11.00 (250 firma) · Cmt 17.00 (100 firma) · Pazar kapalı</p>
           <p>TÜRSAB numarası büyükten küçüğe · En az 1 dakika aralık · Her 50 gönderimde 10 dakika mola</p>
           <p>Son gün {data.intro.last.split("-").reverse().join(".")} · Genel duraklatma düğmesi otomatik gönderimi de durdurur.</p>
+          <p>Ret denetimi: kalıcı alıcı hataları ayrı izlenir. Spam/politika reddinde anında durur. Yeni retler için son 50 denemede belirsiz ret sınırı %5, toplam ret sınırı %10 (en az 10 deneme).</p>
         </div>
       )}
       <div role="status" className="space-y-2 min-h-16 xl:min-h-0">
