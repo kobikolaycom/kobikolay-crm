@@ -7,13 +7,13 @@ import { BulkError, lockPolicy, productionReleased, releaseBlockReason, repeated
 import {
   accountLimit,
   categoryLimit,
-  badRate,
   interval,
   dayStart,
   windowStart,
   recipientProblem,
 } from "@/lib/bulk/policy";
 import { checkDomain } from "@/lib/bulk/dns";
+import { mailingRateRisk, permanentRecipientPrefix } from "@/lib/bulk/smtp-rejection";
 import { EmailTemplateService, mailingTemplateTypes } from "./EmailTemplateService";
 import { MailService, MailDeliveryError } from "./MailService";
 import { getBaseUrl } from "@/lib/utils";
@@ -62,7 +62,7 @@ export async function changePause(actor: string, paused: boolean) {
     });
   });
 }
-async function rateGuard(tx: Tx, accountId?: string | null) {
+async function rateGuard(tx: Tx, accountId?: string | null, checkUnknown = true) {
   const history = (id?: string) => tx.bulkJob.findMany({
     where: {
       attemptedAt: { not: null },
@@ -71,17 +71,18 @@ async function rateGuard(tx: Tx, accountId?: string | null) {
     },
     orderBy: [{ attemptedAt: "desc" }, { id: "desc" }],
     take: 50,
-    select: { state: true },
+    select: { state: true, detail: true },
   });
   const all = await history();
   const byAccount = accountId ? await history(accountId) : [];
-  const recent = badRate(all) ? all : badRate(byAccount) ? byAccount : null;
-  if (recent)
-    await pause(
-      tx,
-      "system",
-      "Son " + recent.length + " denemede ret ve geri dönüş oranı %5 üzerinde.",
-    );
+  const allRisk = mailingRateRisk(all, checkUnknown);
+  const accountRisk = mailingRateRisk(byAccount, checkUnknown);
+  const risk = allRisk || accountRisk;
+  if (risk) {
+    const recent = allRisk ? all : byAccount;
+    await pause(tx, "system", "Son " + recent.length + " denemede " +
+      (risk === "unknown" ? "belirsiz ret ve geri dönüş oranı %5 üzerinde." : "toplam ret ve geri dönüş oranı %10 üzerinde."));
+  }
 }
 export async function recordFeedback(
   actor: string,
@@ -434,7 +435,7 @@ export async function workOne(
         : "SENT";
       const detail = failure?.message || "";
       if (failure?.spam || state === "ERROR")
-        await pause(tx, "system", failure?.spam ? "SMTP spam reddi" : detail);
+        await pause(tx, "system", failure?.spam ? "SMTP spam/politika veya gönderici sınırı reddi." : detail);
       if (state === "REJECTED")
         await tx.bulkSuppression.upsert({
           where: { email: job.email },
@@ -463,7 +464,12 @@ export async function workOne(
           data: { representativeId: job.run.ownerId },
         });
       }
-      if (!p.paused && !failure?.spam && state !== "ERROR") await rateGuard(tx, accountId);
+      // Re-check the rolling thresholds on a new rejection or provider feedback,
+      // not on a successful delivery after the operator reviewed and resumed.
+      // A successful result cannot raise a rolling rejection rate. Retain all
+      // historical attempts so the next adverse result still sees them.
+      if (!p.paused && !failure?.spam && state === "REJECTED")
+        await rateGuard(tx, accountId, !detail.startsWith(permanentRecipientPrefix));
       const delay = automatic
         ? Math.max(p.minSeconds, introductionDelay(await tx.bulkJob.count({where:{runId:job.runId,attemptedAt:{not:null}}})))
         : interval(p.minSeconds, p.maxSeconds);

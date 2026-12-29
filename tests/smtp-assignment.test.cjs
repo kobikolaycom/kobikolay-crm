@@ -37,6 +37,7 @@ test("last SMTP lookup fails closed for foreign, unassigned, passive and system 
     }},
     "@/lib/crm-reset-maintenance":{crmResetPaused:async()=>false},
     "@/lib/integrations/smtp-assignment":assignments,
+    "@/lib/bulk/smtp-rejection":load("lib/bulk/smtp-rejection.ts",{}),
     "./SmtpService":{accountPassword:()=>undefined,createMailTransport:account=>({sendMail:async()=>used.push(account.id),close(){}})},
   });
   const mail={to:"recipient@example.invalid",subject:"Fixture",text:"Fixture"};

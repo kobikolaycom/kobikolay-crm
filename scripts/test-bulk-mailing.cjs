@@ -39,6 +39,10 @@ const smtp = new SMTPServer({
       return cb(Error("Unexpected address"));
     if (spam)
       return cb(Object.assign(Error("5.7.1 spam"), { responseCode: 550 }));
+    if (a.address.startsWith("hard-bounce-"))
+      return cb(Object.assign(Error("5.1.1 Recipient does not exist"), { responseCode: 550 }));
+    if (a.address.startsWith("undetermined-"))
+      return cb(Object.assign(Error("Rejected"), { responseCode: 550 }));
     cb();
   },
   onData: (stream, s, cb) => {
@@ -298,8 +302,12 @@ async function main() {
   await next();
   await seed(47, "SENT", new Date(+now - 62000), "history");
   await seed(3, "REJECTED", new Date(+now - 61000), "history");
+  // Historical rejections were reviewed by the operator. A new successful
+  // SMTP delivery cannot raise the rejection rate or re-latch that old stop.
+  await changePause(actor.id, true);
+  await changePause(actor.id, false);
   await tick();
-  assert.ok((await prisma.bulkPolicy.findUnique({ where: { id: 1 } })).paused);
+  assert.equal((await prisma.bulkPolicy.findUnique({ where: { id: 1 } })).paused, false);
   await changePause(actor.id, false);
   await next();
   spam = true;
@@ -764,6 +772,39 @@ async function main() {
   assert.ok(options.mailInteractions.includes("demo_clicked")&&options.mailInteractions.includes("demo_no_click"));
   assert.equal(received,initial+350);
   console.log("PASS: historical demo clicks, live handler, first recorded click, category permissions, no false generic clicks, filter/selection/export and no extra SMTP.");
+  // Real loopback SMTP: three proven invalid recipients in a 50-attempt
+  // window must be isolated, not mistaken for a sender-policy problem.
+  await prisma.systemSetting.update({where:{category_key:{category:"bulk_automation",key:"agency_intro_v2"}},
+    data:{value:JSON.stringify({...config,last:"2027-04-07"})}});
+  await seed(50,"SENT",new Date("2027-04-07T10:17:00+03:00"),"prior-healthy");
+  const fixtures=[];
+  for(let n=0;n<7;n++){
+    const address=(n<3?"hard-bounce-":n<6?"undetermined-":"valid-")+n+"@example.invalid";
+    fixtures.push({address,agency:await createTarget(12007-n,address)});
+  }
+  now=new Date("2027-04-07T10:19:00+03:00");
+  assert.equal(await automatic(),60);
+  const beforeRejects=received;
+  for(let n=0;n<6;n++){
+    now=new Date(+now+60000);
+    assert.equal(await automatic(),60);
+    const rejected=await prisma.bulkJob.findFirstOrThrow({where:{agencyId:fixtures[n].agency.id}});
+    assert.equal(rejected.state,"REJECTED");
+    assert.match(rejected.detail,n<3?/SMTP kalıcı alıcı reddi.*5\.1\.1/:/nedeni doğrulanamadı/);
+    assert.ok(await prisma.bulkSuppression.findUnique({where:{email:fixtures[n].address}}));
+    const policy=await prisma.bulkPolicy.findUniqueOrThrow({where:{id:1}});
+    assert.equal(policy.paused,n===5);
+    if(n===5) assert.match(policy.reason,/belirsiz ret.*%5/);
+  }
+  assert.equal(received,beforeRejects);
+  now=new Date(+now+60000);
+  assert.equal(await automatic(),null);
+  await changePause(actor.id,false);
+  assert.equal(await automatic(),60);
+  assert.equal(received,beforeRejects+1);
+  assert.equal((await prisma.bulkPolicy.findUniqueOrThrow({where:{id:1}})).paused,false);
+  assert.equal(await prisma.bulkJob.count({where:{runId:"intro-am-2027-04-07",attemptedAt:{not:null}}}),7);
+  console.log("PASS: proven invalid recipients isolated, unknown 550 guard retained, reviewed pause resumes on new eligible recipient.");
 }
 main()
   .catch((e) => {

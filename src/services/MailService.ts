@@ -3,6 +3,7 @@ import prisma from "@/lib/prisma";
 import { crmResetPaused, crmResetMessage } from "@/lib/crm-reset-maintenance";
 import { accountPassword, createMailTransport, smtpFailure } from "./SmtpService";
 import { SYSTEM_SMTP_ROLE } from "@/lib/integrations/smtp-assignment";
+import { classifySmtpRejection } from "@/lib/bulk/smtp-rejection";
 
 export interface MailAttachment {
   filename: string;
@@ -80,10 +81,15 @@ export class MailService {
         replyTo: account.replyTo || undefined, to, subject, html, text, attachments, messageId, headers,
       });
     } catch (error) {
-      const reason = smtpFailure(error);
+      const classification = classifySmtpRejection(error);
+      const responseCode = Number((error as {responseCode?:number}).responseCode);
+      const command = (error as {command?:string}).command || "";
+      const reason = classification.kind !== "unknown" ||
+        (responseCode >= 400 && responseCode < 600 && /RCPT|DATA/i.test(command))
+        ? classification.detail : smtpFailure(error);
       await markFailed(delivery.id);
       const response = error as {responseCode?:number;response?:string;command?:string;code?:string;errno?:number};
-      const spam = /\bspam\b|5\.7\.1|unsolicited/i.test(response.response || "");
+      const spam = classification.kind === "policy";
       // A negative SMTP reply or failure before DATA is known not to have
       // delivered. Timeout/reset after DATA can mean the remote accepted it.
       const code = Number(response.responseCode);
