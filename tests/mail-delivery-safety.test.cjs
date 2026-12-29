@@ -77,6 +77,7 @@ test("marketing messages carry standard opt-out headers; internal reports do not
     "@/lib/prisma":{default:{smtpAccount:{findFirst:async()=>account},smtpDelivery:{create:async()=>({id:"delivery"}),update:async()=>{}}}},
     "@/lib/crm-reset-maintenance":{crmResetPaused:async()=>false},
     "@/lib/integrations/smtp-assignment":load("lib/integrations/smtp-assignment.ts",{}),
+    "@/lib/bulk/smtp-rejection":load("lib/bulk/smtp-rejection.ts",{}),
     "./SmtpService":{accountPassword:()=>undefined,createMailTransport:()=>({sendMail:async mail=>sent.push(mail),close(){}})},
   });
   const url="https://example.invalid/api/unsubscribe?token=fixture-token&jobId=fixture-job";
