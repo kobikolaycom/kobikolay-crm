@@ -233,6 +233,7 @@ test("mail transport distinguishes preparation and known rejection from ambiguou
       }},
       "@/lib/crm-reset-maintenance":{crmResetPaused:async()=>false},
       "@/lib/integrations/smtp-assignment":load("lib/integrations/smtp-assignment.ts",{}),
+      "@/lib/bulk/smtp-rejection":load("lib/bulk/smtp-rejection.ts",{}),
       "./SmtpService":{
         accountPassword:()=>{if(failAt==="decrypt")throw Error("fixture decrypt"); return "fixture";},
         createMailTransport:()=>{
