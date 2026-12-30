@@ -28,7 +28,7 @@
     },
     {
       "path": "/api/bulk/recover?scope=intro&slot=weekday",
-      "schedule": "10 8 * * 1-5"
+      "schedule": "10 8 * * *"
     }
   ],
   "functions": {

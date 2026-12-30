@@ -18,3 +18,16 @@ test("Istanbul opens staggered weekdays, Saturday 100, closed Sunday, inclusive 
   });
   assert.deepEqual([0,1,49,50,51,100,150,200].map(introductionDelay),[60,60,60,600,60,600,600,600]);
 });
+
+test("approved daily plan starts at 10:20 Istanbul on all seven days and expires",()=>{
+  const daily=day=>introductionWindow(new Date(day+"T09:00:00+03:00"),"2027-01-01","2027-02-10",true);
+  assert.equal(daily("2026-12-31"),null);
+  for (let i=1;i<=7;i++) {
+    const day="2027-01-0"+i;
+    assert.equal(daily(day).limit,250);
+    assert.equal(daily(day).start,+new Date(day+"T10:20:00+03:00"));
+    assert.equal(daily(day).end,+new Date(day+"T17:00:00+03:00"));
+  }
+  assert.equal(daily("2027-02-10").limit,250);
+  assert.equal(daily("2027-02-11"),null);
+});

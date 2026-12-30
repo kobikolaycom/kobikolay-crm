@@ -27,6 +27,7 @@ const { editAccount, assignCategorySender, activeSenders }=require("../src/servi
 const { SYSTEM_SMTP_ROLE }=require("../src/lib/integrations/smtp-assignment");
 let received = 0,
   spam = false,
+  dailyQuota = false,
   recipientAttempts = 0;
 const wireMessageIds = [];
 const wireMessages = [];
@@ -49,6 +50,8 @@ const smtp = new SMTPServer({
     const chunks = [];
     stream.on("data", chunk => chunks.push(chunk));
     stream.on("end", () => {
+      if (dailyQuota)
+        return cb(Object.assign(Error("5.4.5 Daily user sending limit exceeded"), { responseCode: 550 }));
       const wire = Buffer.concat(chunks).toString("utf8");
       wireMessages.push(wire);
       const headers = wire.split("\r\n\r\n", 1)[0];
@@ -315,11 +318,9 @@ async function main() {
   const rejected = await prisma.bulkJob.findFirstOrThrow({
     where: { categoryId: category.id, state: "REJECTED" },
   });
-  assert.ok(
-    await prisma.bulkSuppression.findUnique({
-      where: { email: rejected.email },
-    }),
-  );
+  assert.match(rejected.detail,/spam\/politika/);
+  assert.equal(await prisma.bulkSuppression.count({where:{email:rejected.email}}),0);
+  assert.equal(rejected.quotaAttempt,"");
   assert.ok((await prisma.bulkPolicy.findUnique({ where: { id: 1 } })).paused);
   console.log("T-7 PASS");
   const job = await prisma.bulkJob.findFirstOrThrow({
@@ -805,6 +806,58 @@ async function main() {
   assert.equal((await prisma.bulkPolicy.findUniqueOrThrow({where:{id:1}})).paused,false);
   assert.equal(await prisma.bulkJob.count({where:{runId:"intro-am-2027-04-07",attemptedAt:{not:null}}}),7);
   console.log("PASS: proven invalid recipients isolated, unknown 550 guard retained, reviewed pause resumes on new eligible recipient.");
+  // A 550 5.4.5 after DATA is a definitive sender refusal, never a hard bounce.
+  // Keep the refused attempt in the report. Retry through the ordinary scheduler.
+  const daily={...config,daily1020:true,first:"2027-04-09",last:"2027-04-12"};
+  await prisma.systemSetting.update({where:{category_key:{category:"bulk_automation",key:"agency_intro_v2"}},
+    data:{value:JSON.stringify(daily)}});
+  const quotaAddress="quota-target@example.invalid";
+  const owed=await createTarget(13000,quotaAddress);
+  const beforeQuota=received;
+  dailyQuota=true;
+  now=new Date("2027-04-08T12:00:00+03:00");
+  assert.equal(await automatic(),null);
+  now=new Date("2027-04-09T10:19:00+03:00");
+  assert.equal(await automatic(),60);
+  now=new Date("2027-04-09T10:20:07+03:00");
+  assert.equal(await automatic(),null);
+  dailyQuota=false;
+  const failedQuota=await prisma.bulkJob.findFirstOrThrow({where:{agencyId:owed.id}});
+  assert.equal(failedQuota.quotaAttempt,failedQuota.id);
+  assert.equal(failedQuota.state,"REJECTED");
+  assert.match(failedQuota.detail,/5\.4\.5.*DATA/);
+  assert.equal(await prisma.bulkSuppression.count({where:{email:quotaAddress}}),0);
+  assert.equal((await prisma.bulkPolicy.findUniqueOrThrow({where:{id:1}})).paused,false);
+  assert.equal(received,beforeQuota);
+  now=new Date("2027-04-09T11:25:00+03:00");
+  assert.equal(await automatic(),null);
+  now=new Date("2027-04-10T10:20:00+03:00");
+  assert.equal(await automatic(),7);
+  assert.equal(received,beforeQuota);
+  now=new Date(+now+7000);
+  await changePause(actor.id,true);
+  assert.equal(await automatic(),null);
+  assert.equal(received,beforeQuota);
+  await changePause(actor.id,false);
+  await Promise.all([automatic(),automatic()]);
+  const quotaJobs=await prisma.bulkJob.findMany({where:{agencyId:owed.id},orderBy:{attemptedAt:"asc"}});
+  assert.deepEqual(quotaJobs.map(j=>j.state),["REJECTED","SENT"]);
+  assert.equal(quotaJobs[1].quotaAttempt,"");
+  assert.equal(quotaJobs[1].email,quotaAddress);
+  assert.equal(received,beforeQuota+1);
+  const {nextAgency:nextEligible}=require("../src/services/AgencyIntroduction");
+  assert.equal(await nextEligible(prisma,intro.id,mail.id,"",owed.id),undefined);
+  const opted=await createTarget(13001,"quota-optout@example.invalid");
+  now=new Date(+now+60000);dailyQuota=true;
+  assert.equal(await automatic(),null);
+  dailyQuota=false;
+  await prisma.agency.update({where:{id:opted.id},data:{isUnsubscribed:true}});
+  now=new Date(+now+86400000);
+  assert.equal(await automatic(),60);
+  assert.equal(await prisma.bulkJob.count({where:{agencyId:opted.id}}),1);
+  assert.equal(received,beforeQuota+2);
+  console.log("PASS: sender quota cooldown, weekend recovery, opt-out, pause, unique claims and no duplicate deliveries");
+
 }
 main()
   .catch((e) => {

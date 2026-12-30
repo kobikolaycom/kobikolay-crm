@@ -15,7 +15,7 @@ type Policy = MailingWindow & {
 };
 type Usage = { name: string; limit: number; used: number };
 type Summary = {
-  intro?: {first:string; last:string; count:number; limit:number} | null;
+  intro?: {first:string; last:string; count:number; limit:number; daily1020:boolean; heldUntil:number|null} | null;
   policy: Policy;
   released: boolean;
   releaseReason: string | null;
@@ -109,10 +109,13 @@ export function BulkControls() {
         <div className="rounded-lg border border-blue-100 bg-blue-50 p-3 text-sm leading-6 text-slate-800">
           <strong>Acente Muhasebe · Otomatik tanıtım</strong>
           <p>Bugün {data.intro.count} gönderim denemesi{data.intro.limit ? " · Günlük sınır " + data.intro.limit : " · Gönderim saati dışında"}</p>
-          <p>Pzt 10.00 · Sal 10.10 · Çar 10.20 · Per 10.30 · Cum 11.00 (250 firma) · Cmt 17.00 (100 firma) · Pazar kapalı</p>
+          {data.intro.daily1020
+            ? <p>Her gün 10.20–17.00 · İstanbul saati · Günlük en fazla 250 deneme · Başlangıç {data.intro.first.split("-").reverse().join(".")}</p>
+            : <p>Pzt 10.00 · Sal 10.10 · Çar 10.20 · Per 10.30 · Cum 11.00 (250 firma) · Cmt 17.00 (100 firma) · Pazar kapalı</p>}
+          {data.intro.heldUntil && <p className="font-medium text-amber-800">Göndericinin günlük kotası doldu. {new Date(data.intro.heldUntil).toLocaleString("tr-TR",{timeZone:"Europe/Istanbul"})} sonrasında uygun ilk gönderim saatinde yeniden denenecek.</p>}
           <p>TÜRSAB numarası büyükten küçüğe · En az 1 dakika aralık · Her 50 gönderimde 10 dakika mola</p>
           <p>Son gün {data.intro.last.split("-").reverse().join(".")} · Genel duraklatma düğmesi otomatik gönderimi de durdurur.</p>
-          <p>Ret denetimi: kalıcı alıcı hataları ayrı izlenir. Spam/politika reddinde anında durur. Yeni retler için son 50 denemede belirsiz ret sınırı %5, toplam ret sınırı %10 (en az 10 deneme).</p>
+          <p>Gönderici kotası dolduğunda ilgili hesap 24 saat bekler. Kalıcı alıcı hataları ayrı izlenir. Spam/politika reddinde anında durur. Yeni retler için son 50 denemede belirsiz ret sınırı %5, toplam ret sınırı %10 (en az 10 deneme).</p>
         </div>
       )}
       <div role="status" className="space-y-2 min-h-16 xl:min-h-0">

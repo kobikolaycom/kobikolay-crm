@@ -4,10 +4,11 @@ import { accountLimit, dayStart } from "@/lib/bulk/policy";
 import { introductionDelay, introductionWindow } from "@/lib/bulk/agency-hours";
 import { mayDispatchToCategory } from "@/lib/agency-role";
 import { mailingTemplateTypes } from "./EmailTemplateService";
-import { earliestAfterLastAttempt } from "./BulkMailing";
+import { earliestAfterLastAttempt, senderCooldowns } from "./BulkMailing";
 
 type Tx = Prisma.TransactionClient;
 const planSchema = z.object({
+  daily1020: z.boolean().optional(),
   enabled: z.literal(true), first: z.iso.date(), last: z.iso.date(),
   categoryId: z.string().min(1), accountId: z.string().min(1), templateId: z.string().min(1),
   ownerId: z.string().min(1), templateRevision: z.number().int(),
@@ -30,7 +31,7 @@ export async function nextAgency(tx: Tx, categoryId: string, templateId: string,
       -- Delivery history is scoped to the product/category, not the whole CRM.
       SELECT j."agencyId" AS agency_id, lower(trim(j.email)) AS email
       FROM bulk_jobs j
-      WHERE j."categoryId"=${categoryId} AND j.id<>${ignore} AND j.state NOT IN ('CANCELLED','SKIPPED')
+      WHERE j.quota_attempt='' AND j."categoryId"=${categoryId} AND j.id<>${ignore} AND j.state NOT IN ('CANCELLED','SKIPPED')
       UNION ALL
       SELECT l.agency_id,NULL FROM mail_logs l JOIN agencies a ON a.id=l.agency_id
       WHERE (a.category_id=${categoryId} OR a.category_id IS NULL) AND l.status IN ('SENT','PENDING')
@@ -71,7 +72,7 @@ export async function nextAgency(tx: Tx, categoryId: string, templateId: string,
       AND NOT EXISTS (SELECT 1 FROM prior p WHERE p.id=a.id)
       AND NOT EXISTS (SELECT 1 FROM prior p WHERE p.business_id=a.business_id)
       AND NOT EXISTS (SELECT 1 FROM prior p WHERE p.company=lower(trim(a.company_name)))
-      AND NOT EXISTS (SELECT 1 FROM bulk_jobs j WHERE j."templateId"=${templateId} AND j."agencyId"=a.id AND j.id<>${ignore})
+      AND NOT EXISTS (SELECT 1 FROM bulk_jobs j WHERE j.quota_attempt='' AND j."templateId"=${templateId} AND j."agencyId"=a.id AND j.id<>${ignore})
     ORDER BY CASE WHEN trim(a.document_no) ~ '^[1-9][0-9]{0,4}$' THEN trim(a.document_no)::int END DESC,
       a.id,c.created_at,c.id LIMIT 1`;
   return rows[0];
@@ -82,7 +83,7 @@ export async function reserveIntroduction(tx:Tx, now:Date, policy:BulkPolicy):Pr
   const stop = {delay:null};
   const plan = await introductionPlan(tx);
   if (!plan || policy.paused) return stop;
-  const window = introductionWindow(now,plan.first,plan.last);
+  const window = introductionWindow(now,plan.first,plan.last,plan.daily1020);
   if (!window) return stop;
   const { categoryId,accountId,templateId,ownerId }=plan;
   const { runId,limit }=window;
@@ -97,7 +98,8 @@ export async function reserveIntroduction(tx:Tx, now:Date, policy:BulkPolicy):Pr
   ]);
   if (count>=limit || total>=policy.dailyLimit || category>=250) return stop;
   const last=latest?.finishedAt ?? latest?.attemptedAt;
-  const due=Math.max(window.start,earliest,+(policy.nextAt ?? 0),
+  const cooldown=(await senderCooldowns(tx,now,accountId)).get(accountId) ?? 0;
+  const due=Math.max(window.start,earliest,cooldown,+(policy.nextAt ?? 0),
     last ? +last + Math.max(policy.minSeconds,introductionDelay(count))*1000 : 0);
   if (due>=window.end) return stop;
   if (due>+now) return {delay:Math.ceil((due-Number(now))/1000)};
@@ -131,7 +133,7 @@ export async function recheckIntroduction(tx:Tx, now:Date, job:BulkJob, revision
   const plan=await introductionPlan(tx);
   if (!plan || !revision || +revision!==plan.templateRevision || from!==plan.sender || replyTo!==plan.replyTo ||
       job.categoryId!==plan.categoryId || job.templateId!==plan.templateId || job.accountId!==plan.accountId) return false;
-  const window=introductionWindow(now,plan.first,plan.last);
+  const window=introductionWindow(now,plan.first,plan.last,plan.daily1020);
   if (!window || +now<window.start || window.runId!==job.runId) return false;
   const current=await nextAgency(tx,plan.categoryId,plan.templateId,job.id,job.agencyId);
   return current?.id===job.agencyId && current.email===job.email;

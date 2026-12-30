@@ -614,7 +614,10 @@ model BulkJob {
   attemptedAt DateTime?
   finishedAt DateTime?
   detail String?
-  @@unique([agencyId, templateId])
+  // Empty for every normal claim. Only a definitive sender quota refusal
+  // can release its slot, retaining its own id and immutable attempt history.
+  quotaAttempt String @default("") @map("quota_attempt")
+  @@unique([agencyId, templateId, quotaAttempt], map: "bulk_jobs_dedup_key")
   @@index([state, categoryId])
   @@index([attemptedAt, categoryId])
   @@index([accountId, attemptedAt])

@@ -3,7 +3,7 @@ import { introductionDelay } from "@/lib/bulk/agency-hours";
 import { crmResetPaused } from "@/lib/crm-reset-maintenance";
 import prisma from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
-import { BulkError, lockPolicy, productionReleased, releaseBlockReason, repeatedAddressReason, usedTemplateAddresses, earliestAfterLastAttempt } from "./BulkMailing";
+import { BulkError, lockPolicy, productionReleased, releaseBlockReason, repeatedAddressReason, usedTemplateAddresses, earliestAfterLastAttempt, senderCooldowns, quotaCooldownMs } from "./BulkMailing";
 import {
   accountLimit,
   categoryLimit,
@@ -67,6 +67,7 @@ async function rateGuard(tx: Tx, accountId?: string | null, checkUnknown = true)
     where: {
       attemptedAt: { not: null },
       state: { notIn: ["DISPATCHING", "SKIPPED"] },
+      quotaAttempt: "",
       ...(id ? { accountId: id } : {}),
     },
     orderBy: [{ attemptedAt: "desc" }, { id: "desc" }],
@@ -203,8 +204,9 @@ async function reserve(now: Date, automatic: boolean) {
           { id: "asc" },
         ],
       });
+      const held = await senderCooldowns(tx, now);
       const available = accounts.filter(
-        (a) =>
+        (a) => !held.has(a.id) &&
           (byAccount.find((g) => g.accountId === a.id)?._count || 0) <
           accountLimit(a, now),
       );
@@ -433,10 +435,11 @@ export async function workOne(
           ? "REJECTED"
           : "ERROR"
         : "SENT";
+      const quota = state === "REJECTED" && failure?.senderQuota === true && failure.retrySafe && !failure.spam;
       const detail = failure?.message || "";
       if (failure?.spam || state === "ERROR")
         await pause(tx, "system", failure?.spam ? "SMTP spam/politika veya gönderici sınırı reddi." : detail);
-      if (state === "REJECTED")
+      if (state === "REJECTED" && !quota && !failure?.spam)
         await tx.bulkSuppression.upsert({
           where: { email: job.email },
           create: { email: job.email, reason: state },
@@ -450,10 +453,20 @@ export async function workOne(
           errorMessage: detail || null,
         },
       });
-      await tx.bulkJob.updateMany({
+      const finishedAt = clock();
+      const closed = await tx.bulkJob.updateMany({
         where: { id: job.id, state: "DISPATCHING" },
-        data: { state, detail, finishedAt: clock() },
+        data: { state, detail, finishedAt, ...(quota ? { quotaAttempt: job.id } : {}) },
       });
+      if (quota && closed.count === 1) {
+        await tx.bulkAudit.create({ data: {
+          actor: "system", action: "SENDER_QUOTA",
+          detail: { jobId: job.id, accountId, until: new Date(+finishedAt + quotaCooldownMs).toISOString() },
+        } });
+        // No retry loop. A later scheduled tick rechecks the sender, eligibility
+        // and all global stops under the policy lock before creating a new job.
+        return null;
+      }
       if (state === "SENT") {
         await tx.agency.updateMany({
           where: { id: job.agencyId },
@@ -468,7 +481,7 @@ export async function workOne(
       // not on a successful delivery after the operator reviewed and resumed.
       // A successful result cannot raise a rolling rejection rate. Retain all
       // historical attempts so the next adverse result still sees them.
-      if (!p.paused && !failure?.spam && state === "REJECTED")
+      if (!p.paused && !failure?.spam && !quota && state === "REJECTED")
         await rateGuard(tx, accountId, !detail.startsWith(permanentRecipientPrefix));
       const delay = automatic
         ? Math.max(p.minSeconds, introductionDelay(await tx.bulkJob.count({where:{runId:job.runId,attemptedAt:{not:null}}})))
