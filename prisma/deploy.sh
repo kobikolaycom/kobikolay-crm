@@ -27,6 +27,7 @@ export DATABASE_URL="$DIRECT_URL"
 node scripts/verify-business-migration-backup.cjs
 npx --no-install prisma db execute --schema prisma/schema.prisma --file prisma/migrations/20261130_category_logo/migration.sql
 node scripts/apply-bulk-schema.cjs
+npx --no-install prisma db execute --schema prisma/schema.prisma --file prisma/migrations/20261231_bulk_sender_quota/migration.sql
 node prisma/migrations/20261130_category_reports/apply.cjs
 npx --no-install prisma db execute --schema prisma/schema.prisma --file prisma/migrations/20261130_category_document_numbers/migration.sql
 npx --no-install prisma db execute --schema prisma/schema.prisma --file prisma/migrations/20261130_agency_sector/migration.sql

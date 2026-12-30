@@ -43,3 +43,20 @@ test("3 known hard bounces in 50 continue; 3 unclassified rejections in 50 stop"
   assert.equal(mailingRateRisk([...sent(9),{state:"COMPLAINT",detail:permanentRecipientPrefix}]),"unknown");
   assert.equal(mailingRateRisk([...sent(9),{state:"BOUNCED",detail:permanentRecipientPrefix}]),"unknown");
 });
+
+test("only an unambiguous sender quota refusal is eligible for a fresh claim",()=>{
+  const responseCode=550,command="DATA";
+  const gmail=response=>classifySmtpRejection({response,responseCode,command},"smtp.gmail.com");
+  assert.equal(gmail("550-5.4.5 Daily user sending limit exceeded").kind,"quota");
+  assert.equal(gmail("550 5.4.5").kind,"quota");
+  assert.equal(smtp("550 5.4.5 Daily SMTP relay limit exceeded for user",550,"MAIL FROM").kind,"quota");
+  assert.equal(smtp("550 5.4.5").kind,"policy");
+  assert.equal(gmail("550 5.4.5 5.7.1 spam").kind,"policy");
+  assert.equal(gmail("550 5.4.5 sender blocked").kind,"policy");
+  assert.equal(gmail("550 5.4.5 5.1.1").kind,"policy");
+  assert.equal(gmail("550 Daily user sending limit exceeded").kind,"policy");
+  assert.notEqual(smtp("5.4.5 Daily user sending limit exceeded",450,"DATA").kind,"quota");
+  assert.notEqual(smtp("5.4.5 Daily user sending limit exceeded",550,"AUTH").kind,"quota");
+  assert.notEqual(classifySmtpRejection({code:"ETIMEDOUT",command},"smtp.gmail.com").kind,"quota");
+  assert.doesNotMatch(gmail("550 5.4.5 personal@example.invalid").detail,/personal/);
+});

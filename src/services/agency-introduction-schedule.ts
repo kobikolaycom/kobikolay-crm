@@ -10,7 +10,7 @@ export async function scheduleIntroduction(now = new Date()) {
   if (process.env.VERCEL_ENV!=="production" || !productionReleased()) return;
   const plan=await introductionPlan(prisma);
   if (!plan) return;
-  const window=introductionWindow(now,plan.first,plan.last);
+  const window=introductionWindow(now,plan.first,plan.last,plan.daily1020);
   if (!window || (await prisma.bulkPolicy.findUniqueOrThrow({where:{id:1}})).paused) return;
   const delay=Math.max(0,Math.ceil((window.start-Number(now))/1000));
   if (+now+delay*1000>=window.end) return;
@@ -38,7 +38,7 @@ export async function runIntroductionTick(source: "queue" | "recovery") {
     const plan=await introductionPlan(prisma);
     if (!plan) return;
     const now=new Date();
-    const window=introductionWindow(now,plan.first,plan.last);
+    const window=introductionWindow(now,plan.first,plan.last,plan.daily1020);
     if (!window || +now<window.start) return;
     // Do not start an extra chain while an ordinary wakeup or group break is due.
     const last=await prisma.systemSetting.findUnique({

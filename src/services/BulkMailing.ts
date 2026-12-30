@@ -41,7 +41,7 @@ export async function usedTemplateAddresses(
   if (!addresses.length) return new Set<string>();
   const history = await db.$queryRaw<{ email: string }[]>`
     SELECT lower(btrim(j.email)) AS email FROM bulk_jobs j
-    WHERE j."templateId" = ${templateId} AND lower(btrim(j.email)) = ANY(${addresses}::text[])
+    WHERE j.quota_attempt = '' AND j."templateId" = ${templateId} AND lower(btrim(j.email)) = ANY(${addresses}::text[])
       AND j.state NOT IN ('SKIPPED', 'CANCELLED')
       ${currentJobId ? Prisma.sql`AND j.id <> ${currentJobId} AND j.state <> 'QUEUED'` : Prisma.empty}
     UNION
@@ -57,6 +57,27 @@ export async function usedTemplateAddresses(
 }
 
 export const repeatedAddressReason = "Bu şablon aynı e-posta adresi için seçildi, kuyruğa alındı veya gönderildi.";
+
+// A definitive quota refusal is a sender event. Keep its original job,
+// message id and timestamps for reports. It never becomes a recipient block.
+export const quotaCooldownMs = 24 * 60 * 60 * 1000;
+export async function senderCooldowns(db: Prisma.TransactionClient, now: Date, accountId?: string) {
+  const rows = await db.bulkJob.groupBy({
+    by: ["accountId"],
+    where: {
+      accountId: accountId ?? { not: null },
+      quotaAttempt: { not: "" },
+      finishedAt: { gt: new Date(+now - quotaCooldownMs) },
+    },
+    _max: { finishedAt: true },
+  });
+  const held = new Map<string, number>();
+  for (const row of rows) {
+    if (row.accountId && row._max.finishedAt)
+      held.set(row.accountId, +row._max.finishedAt + quotaCooldownMs);
+  }
+  return held;
+}
 
 // Apply the minimum even to a queue whose old settings scheduled the next
 // callback too early. The worker may be invoked several times in one minute.
@@ -136,7 +157,7 @@ export async function inspectSelection(
       select: { email: true },
     }),
     db.bulkJob.findMany({
-      where: { agencyId: { in: ids }, templateId },
+      where: { agencyId: { in: ids }, templateId, quotaAttempt: "" },
       select: { agencyId: true },
     }),
     db.campaignLog.findMany({

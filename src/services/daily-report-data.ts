@@ -81,7 +81,7 @@ async function attentionRows(tx: Tx, { from, until }: Period) {
       ORDER BY category_id,agency_id,created_at DESC,note
     ), feedback AS (
       SELECT j."categoryId" AS category_id,lower(trim(j.email)) AS email,j."finishedAt" AS at
-      FROM bulk_jobs j WHERE j.state IN ('BOUNCED','REJECTED') AND j."finishedAt">=${from} AND j."finishedAt"<${until}
+      FROM bulk_jobs j WHERE j.quota_attempt='' AND j.state IN ('BOUNCED','REJECTED') AND j."finishedAt">=${from} AND j."finishedAt"<${until}
       UNION ALL
       SELECT j."categoryId",lower(trim(j.email)),h."createdAt" FROM bulk_audit h JOIN bulk_jobs j ON j.id=h.detail->>'jobId'
       WHERE h.action IN ('BOUNCED','REJECTED') AND h."createdAt">=${from} AND h."createdAt"<${until}

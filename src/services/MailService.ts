@@ -25,7 +25,7 @@ export interface SendEmailArgs {
   unsubscribeUrl?: string;
 }
 export class MailDeliveryError extends Error {
-  constructor(message:string, public rejected=false, public spam=false, public retrySafe=false) { super(message); }
+  constructor(message:string, public rejected=false, public spam=false, public retrySafe=false, public senderQuota=false) { super(message); }
 }
 
 async function markFailed(id: string) {
@@ -81,7 +81,7 @@ export class MailService {
         replyTo: account.replyTo || undefined, to, subject, html, text, attachments, messageId, headers,
       });
     } catch (error) {
-      const classification = classifySmtpRejection(error);
+      const classification = classifySmtpRejection(error, account.host);
       const responseCode = Number((error as {responseCode?:number}).responseCode);
       const command = (error as {command?:string}).command || "";
       const reason = classification.kind !== "unknown" ||
@@ -96,7 +96,8 @@ export class MailService {
       const retrySafe = (code >= 400 && code < 600) || ["EAUTH","EDNS","ENOTFOUND","ECONNREFUSED"].includes(response.code || "")
         || response.errno === -osConstants.errno.ECONNREFUSED
         || /^(?:STARTTLS|AUTH|EHLO|HELO|MAIL|RCPT)/i.test(response.command || "");
-      throw new MailDeliveryError(reason, spam || (Number(response.responseCode)>=500 && /RCPT|DATA/i.test(response.command || "")), spam, retrySafe);
+      const quota = classification.kind === "quota";
+      throw new MailDeliveryError(reason, quota || spam || (Number(response.responseCode)>=500 && /RCPT|DATA/i.test(response.command || "")), spam, retrySafe, quota);
     } finally {
       transport.close();
     }

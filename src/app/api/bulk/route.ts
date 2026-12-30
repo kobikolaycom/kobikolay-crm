@@ -6,6 +6,7 @@ import {
   releaseBlockReason,
   BulkError,
   lockPolicy,
+  senderCooldowns,
 } from "@/services/BulkMailing";
 import { changePause, recordFeedback } from "@/services/BulkWorker";
 import { wakeWorker } from "@/lib/bulk/wake";
@@ -151,9 +152,10 @@ export async function GET(req: Request) {
     prisma.campaign.count({ where: { status: "SENDING" } }),
   ]);
   const plan=await introductionPlan(prisma);
-  const slot=plan && introductionWindow(now,plan.first,plan.last);
+  const slot=plan && introductionWindow(now,plan.first,plan.last,plan.daily1020);
   const intro=plan && {
-    first:plan.first, last:plan.last,
+    first:plan.first, last:plan.last, daily1020:plan.daily1020 ?? false,
+    heldUntil:(await senderCooldowns(prisma,now,plan.accountId)).get(plan.accountId) ?? null,
     count:await prisma.bulkJob.count({where:{runId:"intro-am-"+new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Istanbul"}).format(now),attemptedAt}}),
     limit:slot?.limit ?? 0,
   };
