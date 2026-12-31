@@ -4,6 +4,7 @@ import { callLabels } from "@/lib/agency-labels";
 import { accountLimit, categoryLimit } from "@/lib/bulk/policy";
 import type { DailyReportCategory } from "@/lib/daily-report";
 import { businessCategoryOrder } from "./BusinessCategoryService";
+import { firstDemoClicks } from "./demo-report-data";
 
 type Tx = Prisma.TransactionClient;
 type StaffRow = {
@@ -163,8 +164,8 @@ type CountRow = { categoryId: string; metric: string; count: number };
 type PeriodicAlert = { categoryId: string; kind: "hotLeads" | "overdue" | "limits"; label: string };
 
 function emptyPeriodic(): PeriodicDetails {
-  return { opened: 0, clicked: 0, tasksCreated: 0, tasksCompleted: 0, notes: 0,
-    previous: { calls: 0, sent: 0, newBusinesses: 0, tasksCompleted: 0, opened: 0 },
+  return { opened: 0, clicked: 0, demoClicked: 0, tasksCreated: 0, tasksCompleted: 0, notes: 0,
+    previous: { calls: 0, sent: 0, newBusinesses: 0, tasksCompleted: 0, opened: 0, clicked: 0, demoClicked: 0 },
     hotLeads: [], overdue: [] };
 }
 
@@ -178,11 +179,15 @@ async function periodicCounts(tx: Tx, {from, until}: Period, previous: Prisma.Sq
       UNION ALL
       SELECT a.category_id,coalesce(l.sent_at,l.created_at),NULL::timestamp,NULL::timestamp
       FROM campaign_logs l JOIN eligible a ON a.id=l.agency_id WHERE l.status='SENT'
+    ), first_demo AS (
+      ${firstDemoClicks(until)}
     ), metrics AS (
       SELECT category_id,'opened' AS metric,count(*)::int AS count FROM mail
-        WHERE sent_at>=${from} AND sent_at<${until} AND opened_at<${until} GROUP BY category_id
+        WHERE opened_at>=${from} AND opened_at<${until} GROUP BY category_id
       UNION ALL SELECT category_id,'clicked',count(*)::int FROM mail
-        WHERE sent_at>=${from} AND sent_at<${until} AND clicked_at<${until} GROUP BY category_id
+        WHERE clicked_at>=${from} AND clicked_at<${until} GROUP BY category_id
+      UNION ALL SELECT category_id,'demoClicked',count(*)::int FROM first_demo
+        WHERE category_id IS NOT NULL AND first_clicked_at>=${from} AND first_clicked_at<${until} GROUP BY category_id
       UNION ALL SELECT a.category_id,'tasksCreated',count(*)::int FROM activities v JOIN eligible a ON a.id=v.agency_id
         WHERE v.type='TASK_ASSIGNMENT' AND v.created_at>=${from} AND v.created_at<${until} GROUP BY a.category_id
       UNION ALL SELECT a.category_id,'tasksCompleted',count(*)::int FROM activities v JOIN eligible a ON a.id=v.agency_id
@@ -194,7 +199,11 @@ async function periodicCounts(tx: Tx, {from, until}: Period, previous: Prisma.Sq
       UNION ALL SELECT category_id,'previous.sent',count(*)::int FROM mail
         WHERE sent_at>=${previous} AND sent_at<${from} GROUP BY category_id
       UNION ALL SELECT category_id,'previous.opened',count(*)::int FROM mail
-        WHERE sent_at>=${previous} AND sent_at<${from} AND opened_at<${from} GROUP BY category_id
+        WHERE opened_at>=${previous} AND opened_at<${from} GROUP BY category_id
+      UNION ALL SELECT category_id,'previous.clicked',count(*)::int FROM mail
+        WHERE clicked_at>=${previous} AND clicked_at<${from} GROUP BY category_id
+      UNION ALL SELECT category_id,'previous.demoClicked',count(*)::int FROM first_demo
+        WHERE category_id IS NOT NULL AND first_clicked_at>=${previous} AND first_clicked_at<${from} GROUP BY category_id
       UNION ALL SELECT category_id,'previous.newBusinesses',count(*)::int FROM eligible
         WHERE created_at>=${previous} AND created_at<${from} GROUP BY category_id
       UNION ALL SELECT a.category_id,'previous.tasksCompleted',count(*)::int FROM activities v JOIN eligible a ON a.id=v.agency_id
@@ -295,7 +304,7 @@ export async function collectDailyCategories(start: Date, end: Date, previousSta
         const key = row.metric.slice(9) as keyof PeriodicDetails["previous"];
         if (Object.hasOwn(p.previous, key)) p.previous[key] = row.count;
       } else {
-        const key = row.metric as "opened" | "clicked" | "tasksCreated" | "tasksCompleted" | "notes";
+        const key = row.metric as "opened" | "clicked" | "demoClicked" | "tasksCreated" | "tasksCompleted" | "notes";
         if (typeof p[key] === "number") p[key] = row.count;
       }
     }

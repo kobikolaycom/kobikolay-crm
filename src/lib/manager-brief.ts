@@ -3,8 +3,9 @@ import { escapeHtml } from "./utils";
 export type ManagerBrief = {
   mail: {
     attempted: number; accepted: number; bounced: number; rejected: number;
-    uncertain: number; untracked: number; opened: number; clicked: number;
+    uncertain: number; untracked: number; opened: number;
   };
+  demo: { newAgencies: number };
   total: number;
   completed: number;
   cancelled: number;
@@ -29,26 +30,30 @@ function campaign(m: ManagerBrief["mail"], when: string) {
   if (m.bounced) lines.push(`${number(m.bounced)} e-posta geri döndü.`);
   if (m.rejected) lines.push(`${number(m.rejected)} gönderim reddedildi.`);
   if (m.uncertain) lines.push(`${number(m.uncertain)} gönderimin sonucu henüz doğrulanamadı.`);
-  if (m.accepted && (m.untracked === 0 || m.opened || m.clicked)) {
-    lines.push(m.opened ? `${number(m.opened)} acente e-postayı açtı.` : "Henüz açılma kaydedilmedi.");
-    lines.push(m.clicked ? `${number(m.clicked)} acente demo formuna tıkladı.` : "Demo formuna henüz tıklanmadı.");
+  if (m.accepted && (m.untracked === 0 || m.opened)) {
+    lines.push(m.opened ? `Bu dönemde gönderimi denenen e-postalarda ${number(m.opened)} acente için açılma kaydı var.` : "Bu gönderimlerde henüz açılma kaydedilmedi.");
   }
-  if (m.untracked) lines.push(`${number(m.untracked)} gönderim için açılma ve demo tıklaması ölçülemiyor.`);
+  if (m.untracked) lines.push(`${number(m.untracked)} kabul edilen gönderimde takipli demo bağlantısı doğrulanamadı.`);
   return lines.join(" ");
 }
 
 export function renderManagerBrief(data: ManagerBrief, dateLabel: string, today: boolean, sample = false) {
-  const { mail, total, completed, cancelled, assignments, backlog } = data;
+  const { mail, demo, total, completed, cancelled, assignments, backlog } = data;
   const when = today ? "Bugün" : dateLabel + " günü";
   const outstanding = backlog.reduce((n, item) => n + item.pending, 0);
   const late = backlog.reduce((n, item) => n + item.overdue, 0);
   const highlights = [];
-  if (mail.clicked) highlights.push(`${number(mail.clicked)} acente demo formuna tıkladı`);
+  if (demo.newAgencies) highlights.push(`${number(demo.newAgencies)} acente için ilk demo tıklaması`);
   if (late) highlights.push(`${number(late)} görev gecikti`);
   if (!highlights.length && total) highlights.push(`${number(total)} yeni görev`);
   if (!highlights.length && outstanding) highlights.push(`${number(outstanding)} görev bekliyor`);
   const subject = dateLabel + " | " + (highlights.join(", ") || "Günlük ekip özeti");
-  const parts = ["Murat Bey, Onur Bey merhabalar,", campaign(mail, when)];
+  const demoSummary = demo.newAgencies
+    ? `${when} ${number(demo.newAgencies)} tekil acente için ilk demo bağlantısı tıklaması kaydedildi.`
+    : `${when} ilk kez demo bağlantısı tıklaması kaydedilen acente yok.`;
+  const parts = ["Murat Bey, Onur Bey merhabalar,", campaign(mail, when),
+    demoSummary + " Takip edilebilen bağlantılarda gönderim tarihinden bağımsız olarak ilk kayıtlar rapor aralığına göre sayılır. " +
+      "Güvenlik taramaları tıklamaya neden olabilir; bu kayıtlar doğrulanmış demo talebi değildir."];
 
   if (total) {
     const status = [];
@@ -93,11 +98,12 @@ export function renderManagerBrief(data: ManagerBrief, dateLabel: string, today:
 
 export function sampleManagerBrief(): ManagerBrief {
   return {
-    mail: { attempted: 120, accepted: 117, bounced: 3, rejected: 0, uncertain: 0, untracked: 0, opened: 42, clicked: 8 },
+    mail: { attempted: 120, accepted: 117, bounced: 3, rejected: 0, uncertain: 0, untracked: 0, opened: 42 },
+    demo: { newAgencies: 8 },
     total: 2, completed: 1, cancelled: 0,
     assignments: [
       { creator: "Deniz", assignee: "Ece", status: "PENDING",
-        content: "Demo formuna tıklayan 8 acenteyi arayıp görüşme sonuçlarını CRM’ye kaydedelim." },
+        content: "Demo bağlantısı tıklaması kaydedilen 8 acentenin ilgisini telefonla teyit edip CRM’ye kaydedelim." },
       { creator: "Ece", assignee: "Deniz", status: "COMPLETED",
         content: "Geri dönen 3 e-postanın alıcı adresleri kontrol edildi." },
     ],

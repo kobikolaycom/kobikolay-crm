@@ -14,8 +14,8 @@ export type DailyReportCategory = {
   }[];
   attention: { waiting: string[]; bounced: string[]; limits: string[] };
   periodic?: {
-    opened: number; clicked: number; tasksCreated: number; tasksCompleted: number; notes: number;
-    previous: { calls: number; sent: number; newBusinesses: number; tasksCompleted: number; opened: number };
+    opened: number; clicked: number; demoClicked: number; tasksCreated: number; tasksCompleted: number; notes: number;
+    previous: { calls: number; sent: number; newBusinesses: number; tasksCompleted: number; opened: number; clicked: number; demoClicked: number };
     hotLeads: string[]; overdue: string[];
   };
 };
@@ -81,7 +81,7 @@ function renderCategory(category: DailyReportCategory, period: ReportPeriod) {
     key === "limits" && period !== "daily" ? "Kategori günlük limiti dolan günler" : label,
     category.attention[key],
   ]);
-  if (category.periodic) attentionEntries.push(["Sıcak fırsatlar", category.periodic.hotLeads], ["Geciken görevler", category.periodic.overdue]);
+  if (category.periodic) attentionEntries.push(["Bağlantı tıklaması kaydedilen işletmeler (doğrulanmamış)", category.periodic.hotLeads], ["Geciken görevler", category.periodic.overdue]);
   const attention = attentionEntries.map(([label, entries]) => {
     const items = entries.slice(0, 5).map(oneLine).filter(Boolean);
     text.push(label, ...(items.length ? items.map(item => "  " + item) : ["  Yok"]));
@@ -92,15 +92,18 @@ function renderCategory(category: DailyReportCategory, period: ReportPeriod) {
   let comparison = "";
   if (category.periodic) {
     const p = category.periodic;
-    const extra = `${format.format(p.opened)} açılan mail · ${format.format(p.clicked)} tıklama · ${format.format(p.tasksCreated)} yeni görev · ${format.format(p.tasksCompleted)} tamamlanan görev · ${format.format(p.notes)} not`;
+    const extra = `${format.format(p.opened)} açılan mail · ${format.format(p.clicked)} mailde ilk bağlantı tıklaması · ${format.format(p.demoClicked)} yeni demo tıklaması (tekil acente) · ${format.format(p.tasksCreated)} yeni görev · ${format.format(p.tasksCompleted)} tamamlanan görev · ${format.format(p.notes)} not`;
     const rows = [
       ["Görüşme", category.calls, p.previous.calls], ["Mail", category.sent, p.previous.sent],
-      ["Açılan mail", p.opened, p.previous.opened], ["Yeni kayıt", category.newBusinesses, p.previous.newBusinesses],
+      ["Açılan mail", p.opened, p.previous.opened], ["Bağlantısı tıklanan mail", p.clicked, p.previous.clicked],
+      ["İlk demo tıklaması (acente)", p.demoClicked, p.previous.demoClicked], ["Yeni kayıt", category.newBusinesses, p.previous.newBusinesses],
       ["Tamamlanan görev", p.tasksCompleted, p.previous.tasksCompleted],
     ] as const;
-    text.push("", extra, "Önceki dönem → Bu dönem", ...rows.map(([label, current, previous]) => `${label}: ${format.format(previous)} → ${format.format(current)}`));
+    const engagementNote = "Açılma ve tıklamalar kayıt tarihine göre, gönderimden bağımsız sayılır. Demo sayısı, ilk kayıt tarihi bu dönemde olan tekil acentelerdir. Güvenlik taramaları olabilir; doğrulanmış demo talebi değildir.";
+    text.push("", extra, engagementNote, "Önceki dönem → Bu dönem", ...rows.map(([label, current, previous]) => `${label}: ${format.format(previous)} → ${format.format(current)}`));
     comparison = `<tr><td style="${padding};${topBorder}"><h3 style="${heading}">Dönem karşılaştırması</h3>
       <p style="${muted};margin-top:5px">${extra}</p>
+      <p style="${muted};margin-top:5px">${engagementNote}</p>
       <p style="${muted};margin-top:8px">Önceki dönem → Bu dönem</p>${rows.map(([label, current, previous]) => `<p style="${muted}">${label}: <strong>${format.format(previous)} → ${format.format(current)}</strong></p>`).join("")}</td></tr>`;
   }
 
@@ -122,7 +125,7 @@ export function renderDailyReport(report: DailyReport) {
   const sent = report.categories.reduce((total, item) => total + item.sent, 0);
   const subject = `${title} – ${date} | ${format.format(calls)} görüşme, ${format.format(sent)} mail`;
   const sections = report.categories.map(category => renderCategory(category, period));
-  const emptyDay = !report.categories.some(item => item.calls || item.newBusinesses || item.sent || item.positive || item.periodic?.tasksCreated || item.periodic?.tasksCompleted || item.periodic?.notes);
+  const emptyDay = !report.categories.some(item => item.calls || item.newBusinesses || item.sent || item.positive || item.periodic?.opened || item.periodic?.clicked || item.periodic?.demoClicked || item.periodic?.tasksCreated || item.periodic?.tasksCompleted || item.periodic?.notes);
   const message = emptyDay ? (period === "daily" ? "Bugün işlem yok" : "Bu dönemde işlem yok") : "";
   const text = [title, date, message, ...sections.map(item => item.text)].filter(Boolean).join("\n\n");
   const html = `<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title></head>
@@ -161,8 +164,8 @@ export function exampleDailyReport(dateLabel: string, period: ReportPeriod = "da
     report.period = period;
     report.categories.forEach((category, index) => {
       category.periodic = {
-        opened: index ? 0 : 2, clicked: index ? 0 : 1, tasksCreated: index ? 0 : 2, tasksCompleted: index ? 0 : 1, notes: index ? 0 : 1,
-        previous: { calls: index ? 0 : 1, sent: index ? 0 : 3, newBusinesses: 0, tasksCompleted: 0, opened: index ? 0 : 1 },
+        opened: index ? 0 : 2, clicked: index ? 0 : 1, demoClicked: index ? 0 : 1, tasksCreated: index ? 0 : 2, tasksCompleted: index ? 0 : 1, notes: index ? 0 : 1,
+        previous: { calls: index ? 0 : 1, sent: index ? 0 : 3, newBusinesses: 0, tasksCompleted: 0, opened: index ? 0 : 1, clicked: 0, demoClicked: 0 },
         hotLeads: index ? [] : ["Örnek Tur Ofisi"], overdue: index ? [] : ["Örnek Tur Ofisi — Teklif takibi"],
       };
     });
